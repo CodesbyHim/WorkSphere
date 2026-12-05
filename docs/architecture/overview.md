@@ -2,6 +2,12 @@
 
 This describes the approved design and planned service boundaries.
 
+## Repository foundation
+
+`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. Each contains a package manifest. `services/analytics` is reserved for the separate Python service and metrics package. `tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
+
+## Planned service architecture
+
 ```mermaid
 flowchart LR
     Browser["Browser"] <-->|HTTPS| Proxy["Reverse proxy"]
