@@ -4,7 +4,11 @@ This describes the approved design and planned service boundaries.
 
 ## Repository foundation
 
-`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. The web workspace serves a static landing page from the Next.js App Router in `apps/web/src/app`. The Express API exposes `/health`, `/ready`, and `/api/v1`. The application factory configures routes and middleware, while the server entry point validates configuration and manages the listener. API readiness currently reflects the process lifecycle. During shutdown, the server stops accepting connections and allows up to ten seconds for active requests to finish. `services/analytics` is reserved for the separate Python service and metrics package. `tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
+`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. The web workspace serves a static landing page from the Next.js App Router in `apps/web/src/app`. The Express API exposes `/health`, `/ready`, and `/api/v1`. The application factory configures routes and middleware, while the server entry point validates configuration and manages the listener. API readiness currently reflects the process lifecycle. During shutdown, the server stops accepting connections and allows up to ten seconds for active requests to finish.
+
+`services/analytics` is a separate Python 3.11 distribution. Uvicorn serves the FastAPI application, which exposes health, readiness, API identification, and OpenAPI documentation. Readiness tracks the FastAPI lifespan. The distribution also includes `worksphere_metrics`, which is importable without loading the HTTP service. Express retains ownership of core business data. See the [local analytics setup](../../README.md#run-analytics-locally) for installation, startup, documentation URLs, and checks.
+
+`tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
 
 ## Planned service architecture
 

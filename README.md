@@ -2,7 +2,7 @@
 
 WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
 
-**Current status:** The Next.js frontend serves an initial landing page. The Express API serves health, readiness, and version information. Application workflows and supporting services are planned.
+**Current status:** The Next.js frontend serves an initial landing page. The Express API and FastAPI analytics service provide health, readiness, and version endpoints. Application workflows and analytics calculations are planned.
 
 ## Planned capabilities
 
@@ -19,7 +19,7 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | --- | --- |
 | `apps/web` | Next.js frontend with the App Router, TypeScript, Tailwind CSS, and ESLint |
 | `services/api` | Express API foundation with TypeScript and HTTP tests |
-| `services/analytics` | Placeholder for the planned FastAPI service and reusable Python metrics package |
+| `services/analytics` | FastAPI service foundation and reusable Python metrics package |
 | `tests/e2e` | Placeholder for Playwright browser tests |
 | `infra` | Placeholder for deployment and infrastructure configuration |
 | `docs` | Product requirements, architecture, and engineering documentation |
@@ -44,7 +44,7 @@ Run these commands from the repository root:
 | `npm.cmd run build:web` | Create the production build |
 | `npm.cmd run start:web` | Serve the production build after it succeeds |
 
-npm manages both JavaScript workspaces through the root `package-lock.json`. The analytics service will manage its Python dependencies separately.
+npm manages both JavaScript workspaces through the root `package-lock.json`. The analytics service manages its Python dependencies separately.
 
 ## Run the API locally
 
@@ -72,6 +72,43 @@ Check liveness with `Invoke-RestMethod http://127.0.0.1:4000/health`. Responses 
 | `npm.cmd run test:api` | Run Vitest and Supertest checks |
 | `npm.cmd run build:api` | Compile API source code to `services/api/dist` |
 | `npm.cmd run start:api` | Start the compiled API after a successful build |
+
+## Run analytics locally
+
+Use Python 3.11 with pip. The following commands run from the repository root in PowerShell and were verified with Python 3.11.9:
+
+```powershell
+python -m venv services/analytics/.venv
+$analyticsPython = ".\services\analytics\.venv\Scripts\python.exe"
+& $analyticsPython -m pip install -c services/analytics/constraints-py311.txt -e "./services/analytics[dev]"
+& $analyticsPython -m app.main
+```
+
+The local API listens on `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or fetch the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). Press `Ctrl+C` to stop Uvicorn.
+
+The service reads `.env` from the current directory, so start it from the repository root to use the shared configuration. Copy `.env.example` to `.env` if you need to override `ANALYTICS_HOST` or `ANALYTICS_PORT`. The host accepts IPv4 or IPv6 addresses and the port accepts integers from 1 through 65535. Values already set in the shell take precedence.
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /health` | HTTP 200 with `{"status":"ok"}` |
+| `GET /ready` | HTTP 200 with `{"status":"ready"}` after application startup, or HTTP 503 while it is unready |
+| `GET /api/v1` | HTTP 200 with the analytics service name and API version |
+
+Readiness covers the FastAPI application lifecycle. Responses carry an `X-Request-Id` header and errors use the shared WorkSphere JSON envelope.
+
+`pyproject.toml` declares the build backend, runtime dependencies, and optional development tools. `constraints-py311.txt` pins the transitive versions resolved on Python 3.11, including AnyIO, which also provides the pytest plugin for HTTPX tests. The editable install lets Uvicorn and pytest load changes from the source tree.
+
+```powershell
+Push-Location services/analytics
+try {
+    & .\.venv\Scripts\python.exe -m pip check
+    & .\.venv\Scripts\python.exe -m pytest
+    & .\.venv\Scripts\python.exe -m ruff check .
+    & .\.venv\Scripts\python.exe -m ruff format --check .
+} finally {
+    Pop-Location
+}
+```
 
 Commit only placeholder environment templates. The root `.dockerignore` applies when the build context is the repository root. A build context is the directory Docker can read during a build. If a service uses its own directory as the context, add equivalent exclusions there and check whether a Dockerfile-specific ignore file takes precedence.
 
