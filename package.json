@@ -6,6 +6,13 @@
     "apps/web",
     "services/api"
   ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=@worksphere/web --",
+    "build:web": "npm run build --workspace=@worksphere/web",
+    "start:web": "npm run start --workspace=@worksphere/web --",
+    "lint:web": "npm run lint --workspace=@worksphere/web",
+    "typecheck:web": "npm run typecheck --workspace=@worksphere/web"
+  },
   "engines": {
     "node": "24.x",
     "npm": "11.x"

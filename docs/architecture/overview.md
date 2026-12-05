@@ -4,7 +4,7 @@ This describes the approved design and planned service boundaries.
 
 ## Repository foundation
 
-`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. Each contains a package manifest. `services/analytics` is reserved for the separate Python service and metrics package. `tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
+`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. The web workspace serves a static landing page from the Next.js App Router in `apps/web/src/app`. The API workspace contains a package manifest. `services/analytics` is reserved for the separate Python service and metrics package. `tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
 
 ## Planned service architecture
 
