@@ -1,0 +1,21 @@
+# 0001. WorkSphere architecture
+
+**Status:** Approved for design. Prisma 7 compatibility verification and provider and hosting selection are pending.
+
+## Decisions
+
+| Decision | Alternatives and trade-offs |
+| --- | --- |
+| Use an npm-workspaces monorepo with `apps/web`, `services/api`, and `services/analytics`. Keep `tests/e2e`, `infra`, and `docs` at the repository root. | Separate repositories allow independent release practices but make cross-service changes and review more involved. npm workspaces share one JavaScript lockfile. Python keeps its own dependency setup. |
+| Use Next.js App Router, React, TypeScript, and Tailwind CSS. Use TanStack Query for API data, React Hook Form for form state, and Zod for input schemas. | A client-only app or global state store could work. App Router supports server-rendered layouts, and the selected libraries handle API state and forms with less shared application state. |
+| Use Express 5 and TypeScript for the business API. Use PostgreSQL as the system of record and Prisma 7 if it passes compatibility checks. | Handwritten SQL gives direct query control. Prisma provides types and migrations, with explicit database constraints and migration review still needed. Verify the driver adapter, TypeScript module setup, and migration workflow before locking versions. |
+| Use Python 3.11, FastAPI, and Pydantic for analytics and keep a reusable streaming metrics package. | Analytics in Express would reduce service calls. The separate Python component meets the processing requirements and enables reuse, while adding a service contract, authentication, and failure handling. |
+| Use short-lived access tokens, refresh rotation, and server-side role and resource checks. | Server sessions are another way to manage identity. Token rotation requires durable session tracking and explicit revocation and reuse behavior. Tenant and resource permissions still require a server check. |
+| Use Redis and BullMQ with a worker entry point inside `services/api`, launched separately. Use a PostgreSQL transactional outbox for durable events. | Direct queue publishing is simpler but leaves a failure gap after a database commit. The outbox adds dispatch and replay logic. Durable idempotency means retrying a job can produce the same result without duplicating its effect. |
+| Use optimistic locking for task edits. | Holding a lock while a person edits can block others. Checking the last-read version at save time allows parallel editing and requires the UI to handle conflicts. |
+| Use Server-Sent Events for live task and project changes. | Polling is simple but delays updates and repeats requests. WebSockets support two-way messaging. SSE fits server-to-browser updates alongside REST writes and needs reconnect and proxy timeout handling. |
+| Use Vitest for both TypeScript applications, React Testing Library, Supertest, pytest, HTTPX, and Playwright. | Jest can cover JavaScript tests. One runner keeps the JavaScript setup common. API, database, Python, and browser tools cover the behavior at their respective boundaries. |
+| Use Docker Compose in `compose.yaml` and GitHub Actions for checks and release automation. Publish OpenAPI/Swagger and a Postman collection. | Larger orchestration systems add setup and operating cost. Compose is suitable for a small deployment but needs explicit migration, rollback, persistence, and backup procedures. |
+| Use private object storage, sandbox email, and signed webhooks. Exclude subscription plans and payments from the current scope. Provider and hosting choices are provisional. | Calendar integration supports scheduling, while signed delivery callbacks support verification and retry recovery for the notification workflow. Sandbox and deployment verification depend on account access. |
+
+See the [architecture overview](../architecture/overview.md) for ownership and data flow.

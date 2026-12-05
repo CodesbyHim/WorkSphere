@@ -1,0 +1,80 @@
+# Local planning, notes, and confidential material
+/.planning/
+/docs/reference/
+learning-notes/
+assessment-evidence/
+confidential-assessment/
+
+# Environment files, local credentials, and keys
+.env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+.secrets/
+secrets/
+.aws/
+.ssh/
+credentials.local.*
+.npmrc.local
+.pypirc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# JavaScript dependencies, caches, and build outputs
+node_modules/
+.next/
+.turbo/
+.vite/
+.cache/
+out/
+dist/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Python environments, caches, and packaging
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.egg-info/
+
+# Test runs and coverage
+coverage/
+.coverage
+.coverage.*
+htmlcov/
+playwright-report/
+playwright/.cache/
+playwright/.auth/
+test-results/
+coverage.xml
+junit.xml
+
+# Local data and generated artifacts
+*.sqlite*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.dump
+*.sql.gz
+pgdata/
+redis-data/
+backups/
+artifacts/
+generated/
+tmp/
+*.log
+
+# Local OS metadata
+.DS_Store
+Thumbs.db
