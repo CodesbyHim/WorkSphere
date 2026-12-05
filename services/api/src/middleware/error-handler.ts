@@ -1,0 +1,56 @@
+import type { ErrorRequestHandler } from "express";
+
+const invalidBody = {
+  status: 400,
+  code: "INVALID_BODY",
+  message: "Request body is invalid.",
+};
+
+const unsupportedBody = {
+  status: 415,
+  code: "UNSUPPORTED_BODY",
+  message: "Request body encoding is unsupported.",
+};
+
+const errors = new Map([
+  ["entity.parse.failed", {
+    status: 400,
+    code: "INVALID_JSON",
+    message: "Request body must contain valid JSON.",
+  }],
+  ["request.size.invalid", invalidBody],
+  ["request.aborted", invalidBody],
+  ["entity.too.large", {
+    status: 413,
+    code: "PAYLOAD_TOO_LARGE",
+    message: "Request body exceeds the 100 KB limit.",
+  }],
+  ["charset.unsupported", unsupportedBody],
+  ["encoding.unsupported", unsupportedBody],
+  ["route.not-found", { status: 404, code: "NOT_FOUND", message: "Route not found." }],
+  ["api.not-ready", { status: 503, code: "NOT_READY", message: "API is not ready." }],
+]);
+
+const internalError = {
+  status: 500,
+  code: "INTERNAL_ERROR",
+  message: "An unexpected error occurred.",
+};
+
+export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+  if (res.headersSent) {
+    next(new Error("Response could not be completed."));
+    return;
+  }
+
+  const type = typeof error === "object" && error && "type" in error ? error.type : undefined;
+  const details = (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
+
+  res.status(details.status).json({
+    error: {
+      code: details.code,
+      message: details.message,
+      requestId: res.getHeader("X-Request-Id"),
+    },
+  });
+};

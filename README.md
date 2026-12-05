@@ -2,7 +2,7 @@
 
 WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
 
-**Current status:** The Next.js frontend serves an initial landing page. Application workflows, supporting services, and test suites are planned.
+**Current status:** The Next.js frontend serves an initial landing page. The Express API serves health, readiness, and version information. Application workflows and supporting services are planned.
 
 ## Planned capabilities
 
@@ -18,7 +18,7 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | Path | Purpose |
 | --- | --- |
 | `apps/web` | Next.js frontend with the App Router, TypeScript, Tailwind CSS, and ESLint |
-| `services/api` | npm workspace for the planned Express API and separate BullMQ worker |
+| `services/api` | Express API foundation with TypeScript and HTTP tests |
 | `services/analytics` | Placeholder for the planned FastAPI service and reusable Python metrics package |
 | `tests/e2e` | Placeholder for Playwright browser tests |
 | `infra` | Placeholder for deployment and infrastructure configuration |
@@ -46,7 +46,32 @@ Run these commands from the repository root:
 
 npm manages both JavaScript workspaces through the root `package-lock.json`. The analytics service will manage its Python dependencies separately.
 
-The landing page requires no environment variables.
+## Run the API locally
+
+Use the same Node.js and npm prerequisites as the frontend. From the repository root in PowerShell:
+
+```powershell
+npm.cmd ci
+npm.cmd run dev:api
+```
+
+The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to stop it. To customize the address or port, copy `.env.example` to `.env` at the repository root. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535. Values already set in the shell take precedence. The landing page requires no environment variables.
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /health` | HTTP 200 with `{"status":"ok"}` when the API can respond |
+| `GET /ready` | HTTP 200 with `{"status":"ready"}` when the process is ready to accept requests. Readiness currently covers the API process only |
+| `GET /api/v1` | HTTP 200 with the API name and version |
+
+Check liveness with `Invoke-RestMethod http://127.0.0.1:4000/health`. Responses include an `X-Request-Id` header. Error responses include a stable code, a safe message, and the same request ID in the response body.
+
+| Command | Purpose |
+| --- | --- |
+| `npm.cmd run lint:api` | Check API code with ESLint |
+| `npm.cmd run typecheck:api` | Check TypeScript for source code, tests, and test configuration |
+| `npm.cmd run test:api` | Run Vitest and Supertest checks |
+| `npm.cmd run build:api` | Compile API source code to `services/api/dist` |
+| `npm.cmd run start:api` | Start the compiled API after a successful build |
 
 Commit only placeholder environment templates. The root `.dockerignore` applies when the build context is the repository root. A build context is the directory Docker can read during a build. If a service uses its own directory as the context, add equivalent exclusions there and check whether a Dockerfile-specific ignore file takes precedence.
 

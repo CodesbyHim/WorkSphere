@@ -11,7 +11,13 @@
     "build:web": "npm run build --workspace=@worksphere/web",
     "start:web": "npm run start --workspace=@worksphere/web --",
     "lint:web": "npm run lint --workspace=@worksphere/web",
-    "typecheck:web": "npm run typecheck --workspace=@worksphere/web"
+    "typecheck:web": "npm run typecheck --workspace=@worksphere/web",
+    "dev:api": "npm run dev --workspace=@worksphere/api",
+    "build:api": "npm run build --workspace=@worksphere/api",
+    "start:api": "npm run start --workspace=@worksphere/api",
+    "lint:api": "npm run lint --workspace=@worksphere/api",
+    "typecheck:api": "npm run typecheck --workspace=@worksphere/api",
+    "test:api": "npm run test --workspace=@worksphere/api"
   },
   "engines": {
     "node": "24.x",
