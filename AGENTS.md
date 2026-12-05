@@ -25,5 +25,5 @@
 
 - Run relevant checks and say exactly what ran. For changed behavior, cover success, invalid input, authorization or boundary cases, and a failure path. Use real PostgreSQL and Redis for behavior that depends on their constraints, transactions, or retries.
 - Use Vitest with React Testing Library for UI components and Supertest for Express HTTP tests. Use pytest and HTTPX for Python, and Playwright for critical browser journeys.
-- When Git work is authorized, use a focused branch and pull request linked to an issue. Make meaningful commits, follow the review checklist and branch rules, and keep evidence of collaboration and conflict resolution.
+- When Git work is authorized, follow the [contribution workflow](docs/contributing.md) for focused branches, issue-linked pull requests, Conventional Commits, review, and conflict resolution.
 - Update setup steps, API contracts, runbooks, and architectural decisions when behavior changes. Link actual checks and sanitized evidence in the relevant issue, pull request, or project documentation. Label mocks and partial work explicitly.

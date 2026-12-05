@@ -32,6 +32,7 @@ Commit only placeholder environment templates. The root `.dockerignore` applies 
 ## Project documentation
 
 - [Engineering instructions](AGENTS.md)
+- [Contribution workflow](docs/contributing.md)
 - [Product and engineering requirements](docs/requirements.md)
 - [Architecture overview](docs/architecture/overview.md)
 - [Approved architecture decision](docs/decisions/0001-architecture.md)
