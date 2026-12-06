@@ -4,7 +4,8 @@ import { createApp } from "../src/app.js";
 import { parseEnvironment } from "../src/config/env.js";
 
 const healthy = { postgres: async () => true, redis: async () => true, analytics: async () => true };
-const credentials = { POSTGRES_PASSWORD: "synthetic-pg", REDIS_PASSWORD: "synthetic-redis" };
+const credentials = { POSTGRES_PASSWORD: "synthetic-pg", REDIS_PASSWORD: "synthetic-redis",
+  AUTH_JWT_SECRET: Buffer.alloc(32, 7).toString("base64url"), AUTH_TRUSTED_ORIGIN: "http://localhost:3000" };
 const available = { postgres: "available", redis: "available", analytics: "available" };
 const app = createApp(healthy);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -167,7 +168,7 @@ describe("API environment", () => {
       data: {
         API_HOST: "127.0.0.1", API_PORT: 4000, POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: 5432,
         POSTGRES_DB: "worksphere_dev", POSTGRES_USER: "worksphere_dev", REDIS_HOST: "127.0.0.1",
-        REDIS_PORT: 6379, ANALYTICS_BASE_URL: "http://127.0.0.1:8000", ...credentials,
+        REDIS_PORT: 6379, ANALYTICS_BASE_URL: "http://127.0.0.1:8000", NODE_ENV: "development", ...credentials,
       },
     });
   });
@@ -209,5 +210,15 @@ describe("API environment", () => {
     const result = parseEnvironment({ ...credentials, [field]: value });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.issues[0].path).toEqual([field]);
+  });
+
+  it("requires a dedicated JWT secret and trusted browser origin", () => {
+    for (const input of [
+      { ...credentials, AUTH_JWT_SECRET: "short" },
+      { ...credentials, AUTH_TRUSTED_ORIGIN: "https://evil.example/path" },
+      { ...credentials, AUTH_JWT_SECRET: undefined },
+    ]) {
+      expect(parseEnvironment(input).success).toBe(false);
+    }
   });
 });

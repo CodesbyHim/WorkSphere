@@ -57,6 +57,7 @@ export function createDependencies(config: ApiEnvironment) {
   return {
     checks,
     prisma,
+    redis,
     close: () => closing ??= closeConnections(),
   };
 }

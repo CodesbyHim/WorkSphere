@@ -23,5 +23,13 @@
     "node": "24.x",
     "npm": "11.x"
   },
-  "packageManager": "npm@11.12.1"
+  "packageManager": "npm@11.12.1",
+  "devDependencies": {
+    "@prisma/config": "7.10.1"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.6"
+    }
+  }
 }

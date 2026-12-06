@@ -27,7 +27,7 @@ it.each([Response.json({ status: "ok" }), Response.json({ status: "ready" }, { s
 );
 
 it("closes the owned PostgreSQL pool and Redis connection", async () => {
-  const result = parseEnvironment({ POSTGRES_PASSWORD: "test-only", REDIS_PASSWORD: "test-only" });
+  const result = parseEnvironment({ POSTGRES_PASSWORD: "test-only", REDIS_PASSWORD: "test-only", AUTH_JWT_SECRET: Buffer.alloc(32, 7).toString("base64url"), AUTH_TRUSTED_ORIGIN: "http://localhost:3000" });
   if (!result.success) throw new Error("Invalid test configuration");
   const end = vi.spyOn(Pool.prototype, "end");
   const disconnect = vi.spyOn(Redis.prototype, "disconnect");
@@ -41,7 +41,7 @@ it("closes the owned PostgreSQL pool and Redis connection", async () => {
 });
 
 it("still ends the external pool once when Prisma disconnect fails", async () => {
-  const result = parseEnvironment({ POSTGRES_PASSWORD: "test-only", REDIS_PASSWORD: "test-only" });
+  const result = parseEnvironment({ POSTGRES_PASSWORD: "test-only", REDIS_PASSWORD: "test-only", AUTH_JWT_SECRET: Buffer.alloc(32, 7).toString("base64url"), AUTH_TRUSTED_ORIGIN: "http://localhost:3000" });
   if (!result.success) throw new Error("Invalid test configuration");
   const dependencies = createDependencies(result.data);
   vi.spyOn(dependencies.prisma, "$disconnect").mockRejectedValue(new Error("simulated disconnect failure"));

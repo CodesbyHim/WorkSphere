@@ -167,6 +167,7 @@ it("shares a live bounded pool between readiness and Prisma and closes it once",
     POSTGRES_HOST: url.hostname.replace(/^\[|\]$/g, ""), POSTGRES_PORT: url.port || "5432",
     POSTGRES_DB: "worksphere_test", POSTGRES_USER: decodeURIComponent(url.username),
     POSTGRES_PASSWORD: decodeURIComponent(url.password) || "trust-fixture", REDIS_PASSWORD: "unused-fixture",
+    AUTH_JWT_SECRET: Buffer.alloc(32, 7).toString("base64url"), AUTH_TRUSTED_ORIGIN: "http://localhost:3000",
   });
   if (!environment.success) throw new Error("Invalid integration configuration");
   const deps = createDependencies(environment.data);
@@ -195,6 +196,7 @@ it("looks up a canonical identity through Prisma on real PostgreSQL", async () =
     POSTGRES_HOST: url.hostname.replace(/^\[|\]$/g, ""), POSTGRES_PORT: url.port || "5432",
     POSTGRES_DB: "worksphere_test", POSTGRES_USER: decodeURIComponent(url.username),
     POSTGRES_PASSWORD: decodeURIComponent(url.password) || "trust-fixture", REDIS_PASSWORD: "unused-fixture",
+    AUTH_JWT_SECRET: Buffer.alloc(32, 7).toString("base64url"), AUTH_TRUSTED_ORIGIN: "http://localhost:3000",
   });
   if (!environment.success) throw new Error("Invalid integration configuration");
   const deps = createDependencies(environment.data);
