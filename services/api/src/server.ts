@@ -19,7 +19,7 @@ function startServer() {
   const server = createServer();
   server.on("request", createApp(dependencies.checks, () => server.listening && !shuttingDown,
     { sessions: createSessionService(dependencies.prisma, environment.data.AUTH_JWT_SECRET),
-      redis: dependencies.redis, config: environment.data }));
+      redis: dependencies.redis, config: environment.data, prisma: dependencies.prisma }));
 
   server.once("error", (error: NodeJS.ErrnoException) => {
     console.error(error.code === "EADDRINUSE" ? "API address is already in use." : "API server could not start.");

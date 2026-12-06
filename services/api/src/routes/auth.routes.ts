@@ -6,12 +6,14 @@ import type { createSessionService } from "../identity/sessions.js";
 import { AuthenticationError } from "../identity/credentials.js";
 import { normalizeEmail } from "../identity/email.js";
 import type { ApiEnvironment } from "../config/env.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 
 export interface AuthDependencies {
   sessions: ReturnType<typeof createSessionService>;
   redis: Redis;
   config: ApiEnvironment;
+  prisma?: PrismaClient;
 }
 const loginBody = z.object({ email: z.string().max(320), password: z.string() }).strict();
 const cookie = (req: Request, name: string) => req.get("cookie")?.split(";").map((part) => part.trim())
