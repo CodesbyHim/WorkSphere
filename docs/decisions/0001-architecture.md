@@ -6,7 +6,7 @@
 
 | Decision | Alternatives and trade-offs |
 | --- | --- |
-| Use an npm-workspaces monorepo with `apps/web`, `services/api`, and `services/analytics`. Keep `tests/e2e`, `infra`, and `docs` at the repository root. | Separate repositories allow independent release practices but make cross-service changes and review more involved. npm workspaces share one JavaScript lockfile. Python keeps its own dependency setup. |
+| Use a monorepo with npm workspaces for `apps/web` and `services/api`. Keep the Python service in `services/analytics`, and keep `tests/e2e`, `infra`, and `docs` at the repository root. | Separate repositories allow independent release practices but make cross-service changes and review more involved. npm workspaces share one JavaScript lockfile. Python keeps its own dependency setup. |
 | Use Next.js App Router, React, TypeScript, and Tailwind CSS. Use TanStack Query for API data, React Hook Form for form state, and Zod for input schemas. | A client-only app or global state store could work. App Router supports server-rendered layouts, and the selected libraries handle API state and forms with less shared application state. |
 | Use Express 5 and TypeScript for the business API. Use PostgreSQL as the system of record and Prisma 7 if it passes compatibility checks. | Handwritten SQL gives direct query control. Prisma provides types and migrations, with explicit database constraints and migration review still needed. Verify the driver adapter, TypeScript module setup, and migration workflow before locking versions. |
 | Use Python 3.11, FastAPI, and Pydantic for analytics and keep a reusable streaming metrics package. | Analytics in Express would reduce service calls. The separate Python component meets the processing requirements and enables reuse, while adding a service contract, authentication, and failure handling. |
@@ -19,3 +19,5 @@
 | Use private object storage, sandbox email, and signed webhooks. Exclude subscription plans and payments from the current scope. Provider and hosting choices are provisional. | Calendar integration supports scheduling, while signed delivery callbacks support verification and retry recovery for the notification workflow. Sandbox and deployment verification depend on account access. |
 
 See the [architecture overview](../architecture/overview.md) for ownership and data flow.
+
+The local Compose stack builds production-style images for the three application services. Web reaches Express on the frontend bridge. Express also joins the infrastructure bridge for PostgreSQL, Redis, and FastAPI. Host access uses loopback publications. The same Compose project also supports starting only the data services for native development. See the [application container design](../architecture/overview.md#application-containers).
