@@ -1,6 +1,12 @@
 # Identity and tenancy database
 
-Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. The HTTP API currently exposes its foundation endpoints. Login, invitation acceptance, authorization, ownership transfer and token rotation still require transactional services.
+Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. The HTTP API currently exposes its foundation endpoints. Password and credential services are available internally. Login, invitation acceptance, authorization, ownership transfer and token rotation still require transactional services.
+
+## Password and credential services
+
+New passwords must contain 15–128 Unicode characters. They are used exactly as supplied: no trimming, case conversion or truncation. `hashPassword` produces Argon2id PHC verifiers with an independent 16-byte random salt, 19,456 KiB memory, two iterations and one lane. The API pins `argon2` 0.45.2 and verifies the native package in its compiled Linux image. Stored verifiers are checked for type, format and bounded cost before native verification; malformed verifiers fail closed. Verification runs at most two native jobs concurrently with a queue of 16; excess work receives a capacity error.
+
+The internal credential service trims and lowercases email before a Prisma lookup. It checks the password and rejects disabled users. Unknown users run a synthetic dummy verifier to reduce timing-based enumeration. Unknown users, wrong passwords, locked fixture verifiers and disabled users all produce the same generic authentication failure. Successful results contain only user ID, canonical email, display name and the platform administrator flag. No public registration or login route exists yet. Session creation, JWT issuance, refresh rotation, logout, rate limiting at the eventual HTTP boundary and RBAC remain future work.
 
 ## Implemented relationships
 

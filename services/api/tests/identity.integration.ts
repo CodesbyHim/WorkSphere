@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { seedFixtures } from "../prisma/fixtures.js";
 import { localDatabase } from "../prisma/targets.js";
 import { normalizeEmail } from "../src/identity/email.js";
+import { createIdentityRepository } from "../src/identity/identity.repository.js";
+import { createCredentialService, AuthenticationError } from "../src/identity/credentials.js";
 import { parseEnvironment } from "../src/config/env.js";
 import { createDependencies } from "../src/dependencies/index.js";
 
@@ -185,5 +187,24 @@ it("shares a live bounded pool between readiness and Prisma and closes it once",
     await deps.close();
     connect.mockRestore();
     end.mockRestore();
+  }
+});
+
+it("looks up a canonical identity through Prisma on real PostgreSQL", async () => {
+  const environment = parseEnvironment({
+    POSTGRES_HOST: url.hostname.replace(/^\[|\]$/g, ""), POSTGRES_PORT: url.port || "5432",
+    POSTGRES_DB: "worksphere_test", POSTGRES_USER: decodeURIComponent(url.username),
+    POSTGRES_PASSWORD: decodeURIComponent(url.password) || "trust-fixture", REDIS_PASSWORD: "unused-fixture",
+  });
+  if (!environment.success) throw new Error("Invalid integration configuration");
+  const deps = createDependencies(environment.data);
+  try {
+    const repository = createIdentityRepository(deps.prisma);
+    const record = await repository.findByEmail(normalizeEmail(" SHARED@EXAMPLE.TEST "));
+    expect(record).toMatchObject({ id: sharedUser, normalizedEmail: "shared@example.test", passwordHash: "!" });
+    await expect(createCredentialService(repository).verifyCredentials("SHARED@EXAMPLE.TEST", "synthetic-secret-15"))
+      .rejects.toEqual(new AuthenticationError());
+  } finally {
+    await deps.close();
   }
 });
