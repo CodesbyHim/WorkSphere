@@ -2,7 +2,7 @@
 
 WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
 
-**Current status:** The Next.js frontend serves an initial landing page. The Express API and FastAPI analytics service provide health, readiness, and version endpoints. Application workflows and analytics calculations are planned.
+The Next.js landing page displays core API readiness. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Application workflows and analytics calculations are planned.
 
 ## Planned capabilities
 
@@ -75,6 +75,30 @@ Run these commands from the repository root:
 
 npm manages both JavaScript workspaces through the root `package-lock.json`. The analytics service manages its Python dependencies separately.
 
+## Start the connected services
+
+After installing the JavaScript and Python dependencies described in this guide, start the services from the repository root. Keep a separate PowerShell terminal open for each application.
+
+| Order | Command | What to check |
+| --- | --- | --- |
+| 1 | `docker compose up -d --wait postgres redis` | Both stores show `healthy` in `docker compose ps`. |
+| 2 | `& .\services\analytics\.venv\Scripts\python.exe -m app.main` | FastAPI answers on port 8000. It can also start later. |
+| 3 | `npm.cmd run dev:api` | `(Invoke-WebRequest http://127.0.0.1:4000/ready).Content` shows dependency availability. |
+| 4 | `npm.cmd run dev:web` | Open the landing page on port 3000 and refresh to check again. |
+
+Use the root `.env` described in the [local data service setup](#run-postgresql-and-redis-locally). Express loads it at startup and reuses the Compose database name, login, passwords, and published ports. `POSTGRES_HOST` and `REDIS_HOST` both default to `127.0.0.1`. FastAPI reads the root file when launched from the root and selects its own settings. Compose uses the root file for interpolation. For these tools, existing shell variables take precedence.
+
+Express uses `ANALYTICS_BASE_URL` (default `http://127.0.0.1:8000`). Next.js reads only `CORE_API_BASE_URL` from the shared file if the variable is absent from its process environment. The default is `http://127.0.0.1:4000`. A shell setting or an already-loaded Next.js workspace setting takes precedence. Use HTTP or HTTPS origins without embedded credentials, paths, query strings, or fragments. Restart the affected app after changing settings. The frontend fetches readiness on the server when a page is requested. The browser receives the status label, and the production build works offline from both application backends.
+
+If application services later join the Compose network under names `api` and `analytics`, their corresponding origins would be `http://api:4000` and `http://analytics:8000`, using listeners reachable on that network. From a container, set the data hosts to `postgres` and `redis` and use their internal ports (5432 and 6379). A Windows process uses the loopback addresses and published ports.
+
+### Troubleshoot readiness
+
+- If Express exits on startup, check the **field names** in its diagnostic and the root template. Both store passwords must be present. Check for stale shell overrides before editing the file.
+- If `/health` answers but `/ready` returns 503, read the `dependencies` object in the JSON response. Check the named store with `docker compose ps`. Verify host port and login settings and start a stopped store with `docker compose start --wait postgres` or `docker compose start --wait redis`. Refresh readiness after recovery.
+- If only analytics is unavailable, check `http://127.0.0.1:8000/ready` directly and compare its origin with `ANALYTICS_BASE_URL`. Core API work can continue while analytics is down.
+- If the page shows **Core API unavailable**, check Express readiness directly, confirm `CORE_API_BASE_URL`, then refresh. The page uses the same fallback for an unreachable API, a 503, a timeout, or an invalid response.
+
 ## Run the API locally
 
 Use the same Node.js and npm prerequisites as the frontend. From the repository root in PowerShell:
@@ -84,12 +108,12 @@ npm.cmd ci
 npm.cmd run dev:api
 ```
 
-The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to stop it. To customize the address or port, edit the root `.env`, copying `.env.example` only if the file is missing. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535. Values already set in the shell take precedence. The landing page requires no environment variables.
+The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to drain requests and close its dependency connections. Configure the store passwords before starting Express. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535.
 
 | Endpoint | Response |
 | --- | --- |
 | `GET /health` | HTTP 200 with `{"status":"ok"}` when the API can respond |
-| `GET /ready` | HTTP 200 with `{"status":"ready"}` when the process is ready to accept requests. Readiness currently covers the API process only |
+| `GET /ready` | HTTP 200 when the listener, PostgreSQL, and Redis are ready. HTTP 503 with the standard `NOT_READY` error during shutdown or a core outage. Completed checks report `available` or `unavailable` for each dependency, including optional analytics. |
 | `GET /api/v1` | HTTP 200 with the API name and version |
 
 Check liveness with `Invoke-RestMethod http://127.0.0.1:4000/health`. Responses include an `X-Request-Id` header. Error responses include a stable code, a safe message, and the same request ID in the response body.

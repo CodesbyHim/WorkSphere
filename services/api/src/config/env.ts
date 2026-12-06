@@ -1,14 +1,31 @@
 import { z } from "zod";
 
+const port = z
+  .string()
+  .regex(/^[0-9]+$/)
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(65535));
+const host = z.union([z.ipv4(), z.ipv6(), z.hostname()]);
+const httpOrigin = z.url({ protocol: /^https?$/ }).refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
+});
 const environment = z.object({
   API_HOST: z.union([z.ipv4(), z.ipv6()]).default("127.0.0.1"),
-  API_PORT: z
-    .string()
-    .regex(/^[0-9]+$/)
-    .transform(Number)
-    .pipe(z.number().int().min(1).max(65535))
-    .default(4000),
+  API_PORT: port.default(4000),
+  POSTGRES_HOST: host.default("127.0.0.1"),
+  POSTGRES_PORT: port.default(5432),
+  POSTGRES_DB: z.string().trim().min(1).default("worksphere_dev"),
+  POSTGRES_USER: z.string().trim().min(1).default("worksphere_dev"),
+  POSTGRES_PASSWORD: z.string().min(1),
+  REDIS_HOST: host.default("127.0.0.1"),
+  REDIS_PORT: port.default(6379),
+  REDIS_PASSWORD: z.string().min(1),
+  ANALYTICS_BASE_URL: httpOrigin.default("http://127.0.0.1:8000"),
 });
+
+export type ApiEnvironment = z.infer<typeof environment>;
 
 export function parseEnvironment(input: NodeJS.ProcessEnv) {
   return environment.safeParse(input);

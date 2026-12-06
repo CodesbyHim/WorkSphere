@@ -47,6 +47,7 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, nex
   const details = (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
 
   res.status(details.status).json({
+    dependencies: details.code === "NOT_READY" ? res.locals.dependencies : undefined,
     error: {
       code: details.code,
       message: details.message,

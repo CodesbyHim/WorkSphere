@@ -4,7 +4,7 @@ This describes the approved design and planned service boundaries.
 
 ## Repository foundation
 
-`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. The web workspace serves a static landing page from the Next.js App Router in `apps/web/src/app`. The Express API exposes `/health`, `/ready`, and `/api/v1`. The application factory configures routes and middleware, while the server entry point validates configuration and manages the listener. API readiness currently reflects the process lifecycle. During shutdown, the server stops accepting connections and allows up to ten seconds for active requests to finish.
+`apps/web` and `services/api` are npm workspaces managed by the root `package.json` and `package-lock.json`. The Next.js App Router renders the landing page for each request. The Express API exposes `/health`, `/ready`, and `/api/v1`. The server entry point validates configuration, owns the dependency connections, and injects the checks into the application factory. Tests can supply the same check functions with controlled results and run independently of Docker.
 
 `services/analytics` is a separate Python 3.11 distribution. Uvicorn serves the FastAPI application, which exposes health, readiness, API identification, and OpenAPI documentation. Readiness tracks the FastAPI lifespan. The distribution also includes `worksphere_metrics`, which is importable without loading the HTTP service. Express retains ownership of core business data. See the [local analytics setup](../../README.md#run-analytics-locally) for installation, startup, documentation URLs, and checks.
 
@@ -12,7 +12,7 @@ This describes the approved design and planned service boundaries.
 
 ## Local data services
 
-The root [Compose file](../../compose.yaml) runs two data services under the `worksphere` project. Windows clients use loopback port mappings. A future application container can join `worksphere_infrastructure` and connect using the service name and internal port. Express and FastAPI currently report process readiness independently of these stores. The [local setup guide](../../README.md#run-postgresql-and-redis-locally) covers Docker prerequisites, credentials, addresses, health, startup, and safe shutdown.
+The root [Compose file](../../compose.yaml) runs two data services under the `worksphere` project. Windows clients use loopback port mappings. A future application container can join `worksphere_infrastructure` and connect using the service name and internal port. The [local setup guide](../../README.md#run-postgresql-and-redis-locally) covers Docker prerequisites, credentials, addresses, health, startup, and safe shutdown.
 
 | Service | Storage and recovery |
 | --- | --- |
@@ -22,6 +22,33 @@ The root [Compose file](../../compose.yaml) runs two data services under the `wo
 At a configured memory limit, `maxmemory-policy noeviction` makes Redis reject writes that need more memory. Evicting arbitrary keys could otherwise delete pending jobs or queue metadata. PostgreSQL will remain the authoritative record for recovering and deduplicating business effects. Redis authenticates its default user with a password hash supplied at startup.
 
 Both services use compact, patch-versioned official Alpine images. PostgreSQL 17 is supported through November 2029 and appears in Prisma's supported database matrix. Redis 7.4 has long-term support through December 2029 and meets BullMQ's Redis 6.2 minimum. Application-level migration and queue checks belong to their respective integration tasks. [PostgreSQL version policy](https://www.postgresql.org/support/versioning/) · [Prisma database support](https://docs.prisma.io/docs/orm/reference/supported-databases) · [Redis database lifecycle](https://redis.io/docs/latest/operate/rs/installing-upgrading/product-lifecycle/) · [BullMQ compatibility](https://docs.bullmq.io/guide/redis-tm-compatibility/) · [BullMQ persistence and eviction guidance](https://docs.bullmq.io/guide/going-to-production)
+
+## Service connectivity and readiness
+
+Express liveness answers whether its HTTP process can respond. Readiness answers whether the core API can accept work. It requires a listening process, an authenticated PostgreSQL query returning 1, and an authenticated Redis PING returning PONG. A FastAPI outage affects analytics only. The checks run concurrently with a two-second ceiling per check, so one slow service can delay a readiness response by at most its check budget under normal scheduling.
+
+- The PostgreSQL driver translates JavaScript queries into the database protocol. A process-owned pool reuses up to five connections and releases idle ones after ten seconds. Acquisition and server statement deadlines are 750 ms each, with a one-second client query timeout. The pool factory returns a standard `pg.Pool` so the future Prisma adapter can share its configuration and ownership.
+- The Redis client authenticates once per connection. Concurrent readiness requests share a connection attempt. A later request may reconnect after a failure. Connection and command timeouts are 750 ms, with a one-second socket timeout for pending commands. Offline buffering and automatic command retries are disabled. Future BullMQ workers may need dedicated connections and different retry settings for blocking jobs.
+- Express sends an HTTP GET to FastAPI's `/ready` with the validated inbound request ID (or one generated by middleware). The one-second fetch deadline includes response reading. The client checks the HTTP status and JSON body. A timeout, transport error, or unexpected body becomes a sanitized unavailable status. Introduce service authentication before adding protected analytics operations.
+- Next.js allows three seconds for Express readiness and renders the result on the server. The build can complete with all application servers stopped. On shutdown Express drains active HTTP requests, closes remaining HTTP connections at ten seconds, disconnects Redis, and ends the pool.
+
+See the [startup and troubleshooting guide](../../README.md#start-the-connected-services) for environment precedence, addresses, and manual checks.
+
+### Local outage verification
+
+Task 010 used the production Next.js build, compiled Express server, FastAPI, and the existing WorkSphere data containers. The page built with the application backends stopped. Each live check requested fresh server-rendered HTML.
+
+| Observed condition | Express liveness / readiness | Landing page |
+| --- | --- | --- |
+| All services running | 200 / 200, all three dependencies available | Core API ready |
+| PostgreSQL stopped | 200 / 503, PostgreSQL unavailable | Core API unavailable |
+| Same PostgreSQL container restarted | 200 / 200, all available | Core API ready |
+| Redis stopped | 200 / 503, Redis unavailable | Core API unavailable |
+| Same Redis container restarted | 200 / 200, all available | Core API ready |
+| FastAPI stopped | 200 / 200, analytics unavailable | Core API ready |
+| Express stopped | Listener closed | HTTP 200, Core API unavailable |
+
+The API retained the supplied request ID in the outage responses. After the drill, both original container IDs were healthy and the three temporary application listeners were closed.
 
 ## Planned service architecture
 
