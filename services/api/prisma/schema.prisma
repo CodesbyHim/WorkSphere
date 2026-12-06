@@ -34,6 +34,8 @@ model Organization {
   memberships Membership[]
   invitations Invitation[]
   auditEvents AuditEvent[]
+  teams Team[]
+  projects Project[]
 
   @@map("organizations")
 }
@@ -50,6 +52,8 @@ model Membership {
   sponsored      Invitation[] @relation("Sponsor")
   accepted       Invitation[] @relation("AcceptedMember")
   auditEvents    AuditEvent[]
+  teamMemberships TeamMembership[]
+  projectMemberships ProjectMembership[]
 
   @@unique([organizationId, userId])
   @@unique([organizationId, id])
@@ -128,4 +132,59 @@ model AuditEvent {
   @@index([organizationId, occurredAt, id])
   @@index([actorUserId, occurredAt])
   @@map("audit_events")
+}
+
+model Team {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  name String
+  canonicalName String @map("canonical_name")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberships TeamMembership[]
+  @@unique([organizationId, canonicalName])
+  @@unique([organizationId, id])
+  @@index([organizationId, archivedAt, id])
+  @@map("teams")
+}
+
+model TeamMembership {
+  organizationId String @map("organization_id") @db.Uuid
+  teamId String @map("team_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  joinedAt DateTime @default(now()) @map("joined_at") @db.Timestamptz(3)
+  team Team @relation(fields: [organizationId, teamId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  member Membership @relation(fields: [organizationId, memberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@id([organizationId, teamId, memberId])
+  @@index([organizationId, memberId])
+  @@map("team_memberships")
+}
+
+model Project {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectKey String @map("project_key")
+  title String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberships ProjectMembership[]
+  @@unique([organizationId, projectKey])
+  @@unique([organizationId, id])
+  @@index([organizationId, archivedAt, id])
+  @@map("projects")
+}
+
+model ProjectMembership {
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  grantedAt DateTime @default(now()) @map("granted_at") @db.Timestamptz(3)
+  endedAt DateTime? @map("ended_at") @db.Timestamptz(3)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  member Membership @relation(fields: [organizationId, memberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@id([organizationId, projectId, memberId])
+  @@index([organizationId, memberId, endedAt, projectId])
+  @@map("project_memberships")
 }

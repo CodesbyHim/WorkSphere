@@ -169,5 +169,5 @@ it("exercises endpoint authentication, CSRF, validation, isolation and owner aut
   actingUser = apiInvitee.id;
   await mutation("post", "/api/v1/organizations/invitations/accept").send({ token: issued.body.token }).expect(200);
   actingUser = users.owner;
-  expect((await prisma.membership.findFirstOrThrow({ where: { organizationId: orgId } })).role).toBe("owner");
+  expect((await prisma.membership.findFirstOrThrow({ where: { organizationId: orgId, userId: users.owner } })).role).toBe("owner");
 });

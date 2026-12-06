@@ -47,6 +47,20 @@ export async function seedFixtures(connectionString: string | undefined) {
           }),
         } });
       }
+      for (const [index, slug] of organizations.entries()) {
+        const organizationId = fixtureId(index + 1);
+        const teamId = fixtureId(index + 51);
+        const projectId = fixtureId(index + 61);
+        await tx.team.upsert({ where: { id: teamId }, update: {}, create: {
+          id: teamId, organizationId, name: `Fixture ${slug} team`, canonicalName: `fixture ${slug} team`,
+        } });
+        await tx.project.upsert({ where: { id: projectId }, update: {}, create: {
+          id: projectId, organizationId, projectKey: `FIXTURE-${index + 1}`, title: `Fixture ${slug} project`,
+        } });
+        const memberId = fixtureId(index + 21);
+        await tx.teamMembership.upsert({ where: { organizationId_teamId_memberId: { organizationId, teamId, memberId } }, update: {}, create: { organizationId, teamId, memberId } });
+        await tx.projectMembership.upsert({ where: { organizationId_projectId_memberId: { organizationId, projectId, memberId } }, update: {}, create: { organizationId, projectId, memberId } });
+      }
       const organizationId = fixtureId(1);
       const inviterId = fixtureId(21);
       const issued = new Date("2025-01-01T00:00:00Z");
