@@ -22,6 +22,24 @@ Use Conventional Commits in the form `type(scope): summary`, with an optional sc
 
 Prefer small changes with clear names and stable service boundaries. Put unrelated cleanup into a separate issue. Update setup instructions, API contracts, or operational notes alongside changes that affect them.
 
+## Run the CI checks locally
+
+The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. The stable job names are **Frontend**, **Express**, and **Python**. Docker, running services, and credentials are unnecessary for these checks. In PowerShell, use Node.js 24.15.0 and its bundled npm 11.12.1. From the repository root, run `npm.cmd ci`, then the relevant scripts below.
+
+| Job | Local commands |
+| --- | --- |
+| Frontend | `npm.cmd run lint:web`, `npm.cmd run typecheck:web`, `npm.cmd run build:web` |
+| Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, `npm.cmd run build:api` |
+
+For **Python**, first [set up the Python 3.11 environment](../README.md#run-analytics-locally) through the dependency installation step. Then run the following from `services/analytics`.
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip check
+& .\.venv\Scripts\python.exe -m ruff check .
+& .\.venv\Scripts\python.exe -m ruff format --check .
+& .\.venv\Scripts\python.exe -m pytest -W error
+```
+
 ## Resolve merge conflicts
 
 Update your branch against the latest `main` when a conflict occurs. Read both versions and preserve their intended behavior. Ask the contributor or owner when the correct resolution is unclear. Remove conflict markers, inspect the resolved diff, rerun affected checks, and explain material choices in the PR. Follow the repository's merge or rebase convention when updating a shared branch.

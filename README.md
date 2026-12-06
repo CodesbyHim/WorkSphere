@@ -11,7 +11,7 @@ The Next.js landing page displays core API readiness. Express checks PostgreSQL,
 - Automate notifications and reminders with workflow rules, follow live updates, and review activity and audit history.
 - Analyze project health, workload, cycle time, and delivery through dashboards and reports.
 
-Next.js renders the interface. Express owns business rules and permissions, backed by PostgreSQL. Redis and BullMQ support a separate worker for asynchronous jobs. FastAPI processes organization-scoped inputs for analytics. GitHub Actions will run checks and release workflows.
+Next.js renders the interface. Express owns business rules and permissions, backed by PostgreSQL. Redis and BullMQ support a separate worker for asynchronous jobs. FastAPI processes organization-scoped inputs for analytics. The CI workflow defines checks for all three application services.
 
 ## Repository layout
 
@@ -191,6 +191,10 @@ try {
 ```
 
 Commit only placeholder environment templates. The root `.dockerignore` applies when the build context is the repository root. A build context is the directory Docker can read during a build. If a service uses its own directory as the context, add equivalent exclusions there and check whether a Dockerfile-specific ignore file takes precedence.
+
+## Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, and **Python** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally).
 
 ## Project documentation
 
