@@ -20,9 +20,38 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | `apps/web` | Next.js frontend with the App Router, TypeScript, Tailwind CSS, and ESLint |
 | `services/api` | Express API foundation with TypeScript and HTTP tests |
 | `services/analytics` | FastAPI service foundation and reusable Python metrics package |
+| `compose.yaml` | Local PostgreSQL and Redis services, network, and persistent volumes |
 | `tests/e2e` | Placeholder for Playwright browser tests |
 | `infra` | Placeholder for deployment and infrastructure configuration |
 | `docs` | Product requirements, architecture, and engineering documentation |
+
+## Run PostgreSQL and Redis locally
+
+On Windows, start Docker Desktop with the WSL2 Linux engine and the Docker Compose plugin. Run `docker version` and `docker compose version` in PowerShell. The first command should show both Client and Server versions. Run the commands below from the repository root.
+
+1. Run `if (!(Test-Path .env)) { Copy-Item .env.example .env }`. If you already have a root `.env`, add any missing infrastructure settings from the template.
+2. Set `POSTGRES_PASSWORD` and `REDIS_PASSWORD` to different randomly generated local passwords. The example leaves both blank so startup requires an explicit choice. Hex strings work without dotenv escaping.
+3. The first PostgreSQL startup creates the database and login specified by `POSTGRES_DB` and `POSTGRES_USER` (both default to `worksphere_dev`). These settings and the initial password apply when the volume is empty. For an existing database, change credentials in PostgreSQL and update the local configuration together.
+4. If a default host port is in use, set `POSTGRES_PORT` or `REDIS_PORT` to an available port in `.env`.
+
+```powershell
+docker compose config --quiet
+docker compose up -d --wait postgres redis
+docker compose ps
+```
+
+An **image** packages a program and its runtime. A **container** is a running instance of an image. Each **service** in Compose describes how Docker runs one of these programs. The first startup downloads missing images. `--wait` waits for both health checks to pass. PostgreSQL uses `pg_isready` to check that it accepts connections. Redis must return `PONG` to an authenticated client. The `unless-stopped` restart policy brings an exited service back up when Docker is running and respects a manual stop.
+
+| Service | From Windows (default) | From a future container on the Compose network | Named volume and mount |
+| --- | --- | --- | --- |
+| PostgreSQL | `127.0.0.1:5432` | `postgres:5432` | `postgres_data` at `/var/lib/postgresql/data` |
+| Redis | `127.0.0.1:6379` | `redis:6379` | `redis_data` at `/data` |
+
+A **port mapping** forwards connections from a Windows port to the service's port inside Docker. Binding to `127.0.0.1` limits that entry point to this computer. Docker's dedicated `infrastructure` network lets containers find each other by service name. Inside a container, `127.0.0.1` means that container itself. Changing a host port leaves the internal address in the table intact.
+
+Use the local PostgreSQL login and database from `.env`. Redis uses the default user and `REDIS_PASSWORD`. The ignored `.env` stores plaintext, and anyone with Docker administrative access can inspect container environments. Keep file access local and use `docker compose config --quiet` for validation because the full configuration can display passwords. These credentials are for development. PostgreSQL's initial login has administrative privileges.
+
+To stop the services and keep their containers, run `docker compose stop postgres redis`. To remove the project containers and network while keeping their named volumes, run `docker compose down`. Use the startup command above to bring them back. **Adding `--volumes` to `down` deletes the stored database and Redis data.** A named volume outlives a container. Keep separate backups for recovery from volume or disk loss. See the [storage and queue settings](docs/architecture/overview.md#local-data-services) for how each service uses its volume.
 
 ## Run the frontend locally
 
@@ -55,7 +84,7 @@ npm.cmd ci
 npm.cmd run dev:api
 ```
 
-The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to stop it. To customize the address or port, copy `.env.example` to `.env` at the repository root. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535. Values already set in the shell take precedence. The landing page requires no environment variables.
+The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to stop it. To customize the address or port, edit the root `.env`, copying `.env.example` only if the file is missing. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535. Values already set in the shell take precedence. The landing page requires no environment variables.
 
 | Endpoint | Response |
 | --- | --- |
@@ -86,7 +115,7 @@ $analyticsPython = ".\services\analytics\.venv\Scripts\python.exe"
 
 The local API listens on `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or fetch the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). Press `Ctrl+C` to stop Uvicorn.
 
-The service reads `.env` from the current directory, so start it from the repository root to use the shared configuration. Copy `.env.example` to `.env` if you need to override `ANALYTICS_HOST` or `ANALYTICS_PORT`. The host accepts IPv4 or IPv6 addresses and the port accepts integers from 1 through 65535. Values already set in the shell take precedence.
+The service reads `.env` from the current directory, so start it from the repository root to use the shared configuration. To override `ANALYTICS_HOST` or `ANALYTICS_PORT`, edit the root `.env`, copying `.env.example` only if the file is missing. The host accepts IPv4 or IPv6 addresses and the port accepts integers from 1 through 65535. Values already set in the shell take precedence.
 
 | Endpoint | Response |
 | --- | --- |

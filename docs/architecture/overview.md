@@ -10,6 +10,19 @@ This describes the approved design and planned service boundaries.
 
 `tests/e2e` and `infra` are reserved for browser tests and deployment configuration.
 
+## Local data services
+
+The root [Compose file](../../compose.yaml) runs two data services under the `worksphere` project. Windows clients use loopback port mappings. A future application container can join `worksphere_infrastructure` and connect using the service name and internal port. Express and FastAPI currently report process readiness independently of these stores. The [local setup guide](../../README.md#run-postgresql-and-redis-locally) covers Docker prerequisites, credentials, addresses, health, startup, and safe shutdown.
+
+| Service | Storage and recovery |
+| --- | --- |
+| PostgreSQL 17 | The server stores its database files and write-ahead log in `worksphere_postgres_data` at `/var/lib/postgresql/data`. A replacement container mounts the same cluster and can read previously committed transactions. |
+| Redis 7.4 | Redis keeps keys in memory and records writes in an append-only file (AOF) on `worksphere_redis_data` at `/data`. On startup, Redis replays that file. With `appendfsync everysec`, a sudden host failure can lose roughly the last second of writes. |
+
+At a configured memory limit, `maxmemory-policy noeviction` makes Redis reject writes that need more memory. Evicting arbitrary keys could otherwise delete pending jobs or queue metadata. PostgreSQL will remain the authoritative record for recovering and deduplicating business effects. Redis authenticates its default user with a password hash supplied at startup.
+
+Both services use compact, patch-versioned official Alpine images. PostgreSQL 17 is supported through November 2029 and appears in Prisma's supported database matrix. Redis 7.4 has long-term support through December 2029 and meets BullMQ's Redis 6.2 minimum. Application-level migration and queue checks belong to their respective integration tasks. [PostgreSQL version policy](https://www.postgresql.org/support/versioning/) · [Prisma database support](https://docs.prisma.io/docs/orm/reference/supported-databases) · [Redis database lifecycle](https://redis.io/docs/latest/operate/rs/installing-upgrading/product-lifecycle/) · [BullMQ compatibility](https://docs.bullmq.io/guide/redis-tm-compatibility/) · [BullMQ persistence and eviction guidance](https://docs.bullmq.io/guide/going-to-production)
+
 ## Planned service architecture
 
 ```mermaid
