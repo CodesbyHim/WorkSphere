@@ -1,6 +1,6 @@
 # 0001. WorkSphere architecture
 
-**Status:** Approved for design. Prisma 7 compatibility verification and provider and hosting selection are pending.
+**Status:** Approved for design. Prisma 7.10.1 is integrated. Provider and hosting selection are pending.
 
 ## Decisions
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | Use a monorepo with npm workspaces for `apps/web` and `services/api`. Keep the Python service in `services/analytics`, and keep `tests/e2e`, `infra`, and `docs` at the repository root. | Separate repositories allow independent release practices but make cross-service changes and review more involved. npm workspaces share one JavaScript lockfile. Python keeps its own dependency setup. |
 | Use Next.js App Router, React, TypeScript, and Tailwind CSS. Use TanStack Query for API data, React Hook Form for form state, and Zod for input schemas. | A client-only app or global state store could work. App Router supports server-rendered layouts, and the selected libraries handle API state and forms with less shared application state. |
-| Use Express 5 and TypeScript for the business API. Use PostgreSQL as the system of record and Prisma 7 if it passes compatibility checks. | Handwritten SQL gives direct query control. Prisma provides types and migrations, with explicit database constraints and migration review still needed. Verify the driver adapter, TypeScript module setup, and migration workflow before locking versions. |
+| Use Express 5, TypeScript, PostgreSQL and Prisma 7.10.1 with the process-owned pg pool. | Generated ESM types and reviewed SQL migrations support scoped compound foreign keys. SQL adds checks, filtered unique indexes and audit immutability. See the [implemented schema and approved access decisions](../architecture/identity-database.md). |
 | Use Python 3.11, FastAPI, and Pydantic for analytics and keep a reusable streaming metrics package. | Analytics in Express would reduce service calls. The separate Python component meets the processing requirements and enables reuse, while adding a service contract, authentication, and failure handling. |
 | Use short-lived access tokens, refresh rotation, and server-side role and resource checks. | Server sessions are another way to manage identity. Token rotation requires durable session tracking and explicit revocation and reuse behavior. Tenant and resource permissions still require a server check. |
 | Use Redis and BullMQ with a worker entry point inside `services/api`, launched separately. Use a PostgreSQL transactional outbox for durable events. | Direct queue publishing is simpler but leaves a failure gap after a database commit. The outbox adds dispatch and replay logic. Durable idempotency means retrying a job can produce the same result without duplicating its effect. |

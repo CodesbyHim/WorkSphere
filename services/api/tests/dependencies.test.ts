@@ -31,7 +31,22 @@ it("closes the owned PostgreSQL pool and Redis connection", async () => {
   if (!result.success) throw new Error("Invalid test configuration");
   const end = vi.spyOn(Pool.prototype, "end");
   const disconnect = vi.spyOn(Redis.prototype, "disconnect");
-  await createDependencies(result.data).close();
+  const dependencies = createDependencies(result.data);
+  const disconnectPrisma = vi.spyOn(dependencies.prisma, "$disconnect");
+  await Promise.all([dependencies.close(), dependencies.close()]);
+  expect(disconnectPrisma).toHaveBeenCalledOnce();
+  expect(disconnectPrisma.mock.invocationCallOrder[0]).toBeLessThan(end.mock.invocationCallOrder[0]);
   expect(end).toHaveBeenCalledOnce();
   expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("still ends the external pool once when Prisma disconnect fails", async () => {
+  const result = parseEnvironment({ POSTGRES_PASSWORD: "test-only", REDIS_PASSWORD: "test-only" });
+  if (!result.success) throw new Error("Invalid test configuration");
+  const dependencies = createDependencies(result.data);
+  vi.spyOn(dependencies.prisma, "$disconnect").mockRejectedValue(new Error("simulated disconnect failure"));
+  const end = vi.spyOn(Pool.prototype, "end");
+  await expect(dependencies.close()).rejects.toThrow("simulated disconnect failure");
+  await expect(dependencies.close()).rejects.toThrow("simulated disconnect failure");
+  expect(end).toHaveBeenCalledOnce();
 });

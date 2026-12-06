@@ -1,0 +1,106 @@
+# Identity and tenancy database
+
+Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. The HTTP API currently exposes its foundation endpoints. Login, invitation acceptance, authorization, ownership transfer and token rotation still require transactional services.
+
+## Implemented relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ MEMBERSHIPS : joins
+    ORGANIZATIONS ||--o{ MEMBERSHIPS : contains
+    ORGANIZATIONS ||--o{ INVITATIONS : issues
+    MEMBERSHIPS ||--o{ INVITATIONS : sponsors
+    MEMBERSHIPS o|--o{ INVITATIONS : accepts
+    USERS ||--o{ AUTH_SESSIONS : opens
+    AUTH_SESSIONS ||--o{ REFRESH_TOKENS : groups
+    REFRESH_TOKENS o|--o| REFRESH_TOKENS : succeeds
+    ORGANIZATIONS o|--o{ AUDIT_EVENTS : scopes
+    USERS o|--o{ AUDIT_EVENTS : acts
+    MEMBERSHIPS o|--o{ AUDIT_EVENTS : authors
+```
+
+| Record | PostgreSQL guarantee | Application responsibility |
+| --- | --- | --- |
+| User and organization | Unique canonical email and slug. Writes must supply trimmed, lowercase email without whitespace. Platform administrator is a global flag. | Normalize email on entry. Verify user identity, email syntax and credential hashes. A platform administrator needs a separate authorized membership to read private tenant content. |
+| Membership | Unique organization/user pair, stable user and tenant identity, restricted role values. Foreign keys preserve referenced history when a member leaves. | Check active user, organization and membership on each request. Lock the organization for transfer, demotion or removal, and commit the successor owner and audit entry together. Protect each tenant's last active owner when disabling a global user. |
+| Invitation | Sponsor and optional accepter reference (organization, membership). State checks require the accepter on acceptance. Unique 32-byte token digest and one pending offer per canonical address per organization. | Generate and hash an unpredictable token. Verify identity, email, expiry and authority and consume the offer atomically. Explicitly resolve an expired pending offer before reissue. |
+| Session and refresh token | One session belongs to one user. Unique digest, same-session predecessor, immutable lineage, one successor per predecessor, and at most one unspent token per session. | Persist only a digest of a high-entropy token. Lock the session, consume the current token and insert its successor atomically. Revoke on reuse and retain spent digests throughout the applicable session lifetime and reuse-detection window. A 32-byte check validates representation. The issuing service must perform the hashing. |
+| Audit event | Member actors require both tenant and scoped membership. User/platform actors require a global user. System events carry neither actor FK. Global actions are allowlisted. A trigger rejects UPDATE, DELETE and TRUNCATE, including owner-issued ordinary DML. | Derive the actor, subject and tenant from the authorized mutation, allowlist details and commit the event with the change. Use a separate runtime login with SELECT/INSERT on audit and without DDL or table ownership. A privileged administrator can alter triggers. |
+
+Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
+
+For later migrations, owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members may comment, upload and edit permitted fields on assigned tasks. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Those project, task and event tables are planned.
+
+## Generate and build
+
+Use the repository root lockfile and the API workspace. The CLI, client and adapter are pinned to 7.10.1. The client generator writes ESM TypeScript with .js import specifiers into the ignored `services/api/src/generated/prisma` directory. TypeScript compiles it into `dist`. The dev, typecheck, test, seed and build scripts regenerate the client. Generation requires no database connection or credentials.
+
+```powershell
+npm.cmd ci
+npm.cmd run db:validate --workspace=@worksphere/api
+npm.cmd run db:generate --workspace=@worksphere/api
+npm.cmd run typecheck:api
+npm.cmd run build:api
+```
+
+The API injects one Prisma client backed by its existing five-connection pg pool. Readiness queries that pool directly. Shutdown drains HTTP, disconnects Redis and Prisma, and closes the external pg pool once. The migration CLI runs in a separate process with its own directly supplied connection.
+
+## Author, deploy and test a migration
+
+Use a dedicated local PostgreSQL 17 cluster with fresh storage on a separate loopback port. Provision empty databases named `worksphere_verify`, `worksphere_shadow` and `worksphere_test`. For example, with an isolated PostgreSQL container named `worksphere-schema-check` and its local administrative login `postgres`, run the following once after it is ready.
+
+```powershell
+docker exec worksphere-schema-check createdb -U postgres worksphere_verify
+docker exec worksphere-schema-check createdb -U postgres worksphere_shadow
+docker exec worksphere-schema-check createdb -U postgres worksphere_test
+```
+
+Supply direct PostgreSQL URLs through process environment variables. Encode credential components and use a secret store or ignored local configuration. An explicit Node invocation such as `node --env-file=.env node_modules/prisma/build/index.js migrate status --config services/api/prisma.config.ts` loads a local environment file from the repository root. The npm migration scripts read the caller's environment.
+
+| Variable | Purpose |
+| --- | --- |
+| MIGRATION_DATABASE_URL | Direct DDL login for the explicitly selected database. Use the verification database while authoring. Use a dedicated deployment credential for release. |
+| SHADOW_DATABASE_URL | Authoring only. Use the separate loopback worksphere_shadow database alongside worksphere_verify. Unset this for other targets. |
+| TEST_DATABASE_URL | Restricted test-writer login on loopback worksphere_test. The suite validates the URL and checks current_database() before setup. |
+| SEED_DATABASE_URL | Explicit fixture login on loopback worksphere_verify or worksphere_test. The seeder checks the server database before writes. |
+
+1. **Author a future change.** Set the verification and shadow URLs. Run `npm.cmd run db:migrate:dev -w @worksphere/api -- --create-only --name change_name`. Review generated SQL, indexes, constraints, triggers, transaction boundaries and data impact. Apply the reviewed SQL to verification with `npm.cmd run db:migrate:dev -w @worksphere/api`. Stop and investigate any drift or reset prompt. The existing initial migration can be replayed directly.
+2. **Replay from empty.** Unset the shadow URL, select the integration database as the migration target and verify its database name, port, cluster and role. Run the commands below. On a repeated deploy, expect no pending migrations.
+
+```powershell
+npm.cmd run db:deploy -w @worksphere/api
+npm.cmd run db:status -w @worksphere/api
+npm.cmd run db:deploy -w @worksphere/api
+```
+
+3. **Provision the test writer once per isolated cluster.** Run the test-role SQL in the migrated worksphere_test database as the migrator. It grants business-table DML and limits audit access to SELECT/INSERT. On local SCRAM installations set the test writer's password using the interactive psql password prompt. Use its URL for TEST_DATABASE_URL and SEED_DATABASE_URL. CI uses trust authentication only in its ephemeral PostgreSQL service, published on runner loopback.
+
+```powershell
+Get-Content -Raw services/api/tests/database-role.sql | docker exec -i worksphere-schema-check psql -X -v ON_ERROR_STOP=1 -U postgres -d worksphere_test
+docker exec -it worksphere-schema-check psql -X -U postgres -d worksphere_test -c '\password worksphere_fixture_writer'
+npm.cmd run db:seed -w @worksphere/api
+npm.cmd run db:seed -w @worksphere/api
+npm.cmd run test:db -w @worksphere/api
+npm.cmd run test:api
+```
+
+The seed serializes concurrent runs and uses stable IDs in one transaction. Expect two organizations, six users, six memberships covering all four roles, one expired invitation and one audit event. The fixtures include a former member and a platform administrator with no tenant grant. One user is a manager in Cobalt and a member in Willow. Seeded identities have a locked password verifier. The expired invitation contains only a digest. The suite rolls back individual test writes and retains the synthetic fixtures.
+
+4. **Deploy to a retained database.** After isolated verification, check the direct target with `SELECT current_database(), current_user` and match host, port and cluster to the intended deployment. Inspect existing tables and migration history. Run deploy once and check status in a serialized migration job before rolling out the API. For Docker, build the API Dockerfile with `--target migrate` and run that image on the database network with MIGRATION_DATABASE_URL injected. Its default command deploys committed migrations. The API runtime image starts the server independently.
+
+## Recovery
+
+Migration 1 wraps DDL in a PostgreSQL transaction. On failure stop the rollout, inspect the actual schema and the failed row in _prisma_migrations, and check whether the transaction rolled back. Verify any repair on an isolated copy first. Use `prisma migrate resolve --rolled-back <name>` only after confirming or restoring the prior database state, or `--applied` only after verifying an independently completed repair. Resolve updates migration history. Re-deploy reviewed SQL and check catalog constraints and known rows. For data loss, restore backup/PITR to a separate database, verify contents and plan cutover. App rollback requires schema compatibility. Keep applied migration files immutable and use a new migration for later changes.
+
+The Express CI job exercises the real database suite. API tests with injected readiness checks remain runnable independently. The [initial SQL](../../services/api/prisma/migrations/20261206131311_identity_tenancy/migration.sql) is authoritative for checks, filtered unique indexes and triggers that extend the [Prisma schema](../../services/api/prisma/schema.prisma).
+
+## Local verification on 6 December 2026
+
+| Check | Observed result |
+| --- | --- |
+| PostgreSQL 17.12 migration | Applied to an empty verification database using a separate shadow, then to an empty integration database. Repeat deploy had no pending migrations. Development deploy succeeded after its cluster and existing volume were identified. All three catalogs contained seven application tables, 38 named constraints, 17 explicit indexes and three enabled triggers. |
+| Fixtures and tests | Repeated seeds retained two organizations, six users, six memberships, one expired invitation and one audit event. The restricted test writer passed 29 database checks. The Express suite passed 43 tests. API lint, typecheck, validation, generation and build passed locally. |
+| Runtime and pool | Native tsx, compiled Windows Node 24.15.0 and Linux Node 24.23.0 under UID 1000 each queried both fixture organizations. The shared-pool test observed readiness and Prisma acquiring from the same pg pool. Concurrent close and simulated Prisma shutdown failure each ended the pool once. |
+| Recovery drill | Stopping the isolated PostgreSQL container returned readiness 503 and liveness 200. Restart restored readiness 200. The verification API exited 0 after SIGTERM. All five original Compose services retained their identities and were healthy after the drill. |
+
+Hosted CI for this database change remains pending.

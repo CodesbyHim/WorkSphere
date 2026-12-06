@@ -1,0 +1,131 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  normalizedEmail String       @unique @map("normalized_email")
+  displayName     String       @map("display_name")
+  passwordHash    String       @map("password_hash")
+  platformAdmin   Boolean      @default(false) @map("platform_admin")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  disabledAt      DateTime?    @map("disabled_at") @db.Timestamptz(3)
+  memberships     Membership[]
+  sessions        AuthSession[]
+  auditEvents     AuditEvent[]
+
+  @@map("users")
+}
+
+model Organization {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug        String       @unique
+  name        String
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt  DateTime?    @map("archived_at") @db.Timestamptz(3)
+  memberships Membership[]
+  invitations Invitation[]
+  auditEvents AuditEvent[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  role           String
+  joinedAt       DateTime     @default(now()) @map("joined_at") @db.Timestamptz(3)
+  removedAt      DateTime?    @map("removed_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sponsored      Invitation[] @relation("Sponsor")
+  accepted       Invitation[] @relation("AcceptedMember")
+  auditEvents    AuditEvent[]
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId, removedAt])
+  @@index([organizationId, role])
+  @@map("memberships")
+}
+
+model Invitation {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String       @map("organization_id") @db.Uuid
+  normalizedEmail  String       @map("normalized_email")
+  offeredRole      String       @map("offered_role")
+  inviterId        String       @map("inviter_id") @db.Uuid
+  acceptedMemberId String?      @map("accepted_member_id") @db.Uuid
+  tokenDigest      Bytes        @unique @map("token_digest")
+  state            String       @default("pending")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime     @map("expires_at") @db.Timestamptz(3)
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  inviter          Membership   @relation("Sponsor", fields: [organizationId, inviterId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  acceptedMember   Membership?  @relation("AcceptedMember", fields: [organizationId, acceptedMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, state, expiresAt])
+  @@map("invitations")
+}
+
+model AuthSession {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime?      @map("revoked_at") @db.Timestamptz(3)
+  revokeReason String?        @map("revoke_reason")
+  user         User           @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tokens       RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model RefreshToken {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId     String         @map("session_id") @db.Uuid
+  digest        Bytes          @unique
+  predecessorId String?        @map("predecessor_id") @db.Uuid
+  issuedAt      DateTime       @default(now()) @map("issued_at") @db.Timestamptz(3)
+  expiresAt     DateTime       @map("expires_at") @db.Timestamptz(3)
+  usedAt        DateTime?      @map("used_at") @db.Timestamptz(3)
+  session       AuthSession    @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  predecessor   RefreshToken?  @relation("Rotation", fields: [sessionId, predecessorId], references: [sessionId, id], onDelete: Restrict, onUpdate: Restrict)
+  successors    RefreshToken[] @relation("Rotation")
+
+  @@unique([sessionId, id])
+  @@map("refresh_tokens")
+}
+
+model AuditEvent {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String?       @map("organization_id") @db.Uuid
+  actorKind      String        @map("actor_kind")
+  actorMemberId  String?       @map("actor_member_id") @db.Uuid
+  actorUserId    String?       @map("actor_user_id") @db.Uuid
+  action         String
+  subjectType    String        @map("subject_type")
+  subjectKey     String?       @map("subject_key") @db.Uuid
+  requestId      String        @map("request_id")
+  occurredAt     DateTime      @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  detail         Json          @default("{}")
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorMember    Membership?   @relation(fields: [organizationId, actorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  actorUser      User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, occurredAt, id])
+  @@index([actorUserId, occurredAt])
+  @@map("audit_events")
+}
