@@ -1,11 +1,12 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { Router, type Request, type Response, type RequestHandler } from "express";
+import { Router, type Request, type Response } from "express";
 import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { createSessionService } from "../identity/sessions.js";
 import { AuthenticationError } from "../identity/credentials.js";
 import { normalizeEmail } from "../identity/email.js";
 import type { ApiEnvironment } from "../config/env.js";
+import { requireAuthentication } from "../middleware/authorization.js";
 
 export interface AuthDependencies {
   sessions: ReturnType<typeof createSessionService>;
@@ -55,14 +56,7 @@ export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) 
       return true;
     } catch { fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable."); return false; }
   };
-  const requireAuth: RequestHandler = async (req, res, next) => {
-    try {
-      const token = cookie(req, "ws_access");
-      if (!token) { unauthorized(res); return; }
-      res.locals.auth = await sessions.authenticate(token);
-      next();
-    } catch (error) { if (error instanceof AuthenticationError) unauthorized(res); else next(error); }
-  };
+  const requireAuth = requireAuthentication(sessions);
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.options(["/login", "/refresh", "/logout"], (req, res) => {
     if (req.get("Origin") !== config.AUTH_TRUSTED_ORIGIN) { fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return; }

@@ -1,6 +1,16 @@
 # Identity and tenancy database
 
-Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. Password and credential services are available internally. Login and session rotation are implemented. Invitation acceptance, tenant authorization and ownership transfer remain pending.
+Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. Password and credential services are available internally. Login and session rotation are implemented. Organization authorization is available as an internal service and middleware. Invitation acceptance and ownership transfer remain pending.
+
+## Organization authorization foundation
+
+`authorization/policy.ts` defines the approved owner, manager, member and auditor roles. Only an owner can manage organization settings, invitations, roles, teams, project creation and archive, explicit project grants, and organization security audit. All four roles can view their own membership. The platform administrator flag grants none of these tenant capabilities; a platform administrator needs an independent active membership. These capabilities are service policy names, not client claims or a new database permission system.
+
+`createOrganizationAuthorization` resolves each request against PostgreSQL using user ID, organization ID, unremoved membership, enabled user and unarchived organization. It never accepts a client role or permission. A missing or inaccessible organization returns the same 404, and an active member lacking a capability receives 403. Authentication failures return 401. Errors use the normal request-ID envelope. Invalid UUIDs fail closed. The reusable authentication and organization middleware place verified context in `res.locals` for future routes; no organization CRUD routes are added here.
+
+The invitation lookup demonstrates resource scoping: authorize the caller first, then query by both invitation ID and verified organization ID. A foreign invitation and a missing invitation both return 404. Future repositories must apply the same tenant predicate to lists, counts, cursors, nested resources and mutations. A checked context is a snapshot, so mutation services must recheck and lock the actor's membership and relevant grants inside the write transaction. Do not use a previous request's context to authorize later writes. Revocation and role changes take effect on the next authorization query, without waiting for JWT expiry.
+
+Project, task and team persistence is not in migration 1. No project capability or access check is exposed yet: owners' organization capability to create/archive projects or manage grants does not grant access to an arbitrary project's content. Migration 2 must add explicit project membership, tenant and project scoped joins, revocation handling and concurrent mutation tests before any project or task API is enabled. Team membership alone grants no project access. PostgreSQL RLS remains deferred under the approved architecture.
 
 ## Password and credential services
 
