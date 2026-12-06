@@ -12,7 +12,7 @@ This describes the approved design and planned service boundaries.
 
 ## Local data services
 
-The root [Compose file](../../compose.yaml) runs two data services under the `worksphere` project. Windows clients use loopback port mappings. A future application container can join `worksphere_infrastructure` and connect using the service name and internal port. The [local setup guide](../../README.md#run-postgresql-and-redis-locally) covers Docker prerequisites, credentials, addresses, health, startup, and safe shutdown.
+The root [Compose file](../../compose.yaml) runs PostgreSQL and Redis under the `worksphere` project. Windows clients use loopback port mappings. The API joins `worksphere_infrastructure` and connects by service name and internal port. The [local setup guide](../../README.md#run-postgresql-and-redis-locally) covers prerequisites, credentials, addresses, health, startup, and safe shutdown.
 
 | Service | Storage and recovery |
 | --- | --- |
@@ -49,6 +49,16 @@ Task 010 used the production Next.js build, compiled Express server, FastAPI, an
 | Express stopped | Listener closed | HTTP 200, Core API unavailable |
 
 The API retained the supplied request ID in the outage responses. After the drill, both original container IDs were healthy and the three temporary application listeners were closed.
+
+## Application containers
+
+The web and API builds use the root npm lockfile and the official Node Debian slim image. Next.js traces runtime dependencies from the monorepo root into its standalone output. The web image includes the nested `apps/web/server.js` entry point and copies the generated static files into `apps/web/.next/static`. It renders the landing page on demand using the API origin supplied when the container starts. The API compiles TypeScript in one stage and installs lockfile-pinned production dependencies in another. Its runtime contains compiled JavaScript and production dependencies.
+
+Analytics uses the official Python 3.11 Debian slim image. Its build creates a wheel using the pinned build backend and installs it into a virtual environment with the repository's dependency constraints. The runtime copies that environment and starts the existing Uvicorn entry point. All three run as non-root users and use exec-form commands so Docker can deliver shutdown signals directly to the application.
+
+All builds use the repository root as their context. The root `.dockerignore` excludes credentials, Git metadata, private planning and reference material, local dependencies, and build outputs. Dockerfiles copy manifests before code where the dependency install can be reused by Docker's layer cache. The final stages copy the files needed to run each app. Use the [Compose runbook](../../README.md#run-the-complete-stack-in-docker) for startup, health checks, networking, switching to native development, and preserving data volumes.
+
+Task 011 verified all five services on Docker Desktop for Linux amd64. Express stayed ready and restarted successfully while FastAPI was stopped. FastAPI and Express logged graceful shutdown and exited with status 0. Next.js handled SIGTERM and returned its expected status 143. The original PostgreSQL and Redis containers retained their named storage throughout. Runtime checks covered the three application UIDs, credential and private-file exclusion, and an independent Linux import of `worksphere_metrics`.
 
 ## Planned service architecture
 

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
-import { URL } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { parseEnv } from "node:util";
 
 // Read only the frontend setting from the shared root file.
@@ -12,6 +12,10 @@ if (process.env.CORE_API_BASE_URL === undefined && existsSync(rootEnvironment)) 
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
+  ...(process.env.WEB_STANDALONE === "1" && {
+    output: "standalone",
+    outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
+  }),
   agentRules: false,
   experimental: {
     agentUpgrade: false,

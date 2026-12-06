@@ -25,6 +25,33 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | `infra` | Placeholder for deployment and infrastructure configuration |
 | `docs` | Product requirements, architecture, and engineering documentation |
 
+## Run the complete stack in Docker
+
+Start Docker Desktop in Linux container mode. Use the same ignored root `.env` and development credentials as the [data service setup](#run-postgresql-and-redis-locally). Stop any native WorkSphere servers using ports 3000, 4000, or 8000 before starting the stack.
+
+```powershell
+docker compose config --quiet
+docker compose build web api analytics
+docker compose up -d --wait
+docker compose ps
+```
+
+| Service | Windows URL or address by default | Address within the Compose network |
+| --- | --- | --- |
+| Web | `http://127.0.0.1:3000` | `web:3000` on `frontend` |
+| Express | `http://127.0.0.1:4000/ready` | `api:4000` on both networks |
+| FastAPI | `http://127.0.0.1:8000/docs` | `analytics:8000` on `infrastructure` |
+| PostgreSQL | `127.0.0.1:5432` | `postgres:5432` on `infrastructure` |
+| Redis | `127.0.0.1:6379` | `redis:6379` on `infrastructure` |
+
+`WEB_PORT`, `API_PORT`, and `ANALYTICS_PORT` override published application ports. Internal ports stay fixed. Compose sets service-name URLs at runtime and passes the data-store credentials only to the services that use them. The native host and URL settings in `.env` apply to the Windows workflow. Service listeners inside containers bind to `0.0.0.0` so peer containers can reach them. All published ports bind to Windows loopback.
+
+Startup waits for PostgreSQL and Redis before starting Express, and for Express readiness before starting Next.js. FastAPI starts independently. The web health check verifies the page can render, including during an API outage. If a service stays unhealthy, check `docker compose ps`, run `docker compose logs --tail 50 web api analytics`, and check the Express readiness response for dependency status. Use `docker compose config --quiet` because resolved configuration can include credentials.
+
+Run `docker compose stop web api analytics` to switch back to native development while keeping PostgreSQL and Redis running. Run `docker compose stop` to stop all five services or `docker compose down` to remove containers and networks while retaining named volumes. **Adding `--volumes` to `down` deletes the stored data.**
+
+This local stack uses production-style application images. Public TLS, staging and production configuration, the worker image, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+
 ## Run PostgreSQL and Redis locally
 
 On Windows, start Docker Desktop with the WSL2 Linux engine and the Docker Compose plugin. Run `docker version` and `docker compose version` in PowerShell. The first command should show both Client and Server versions. Run the commands below from the repository root.
@@ -90,7 +117,7 @@ Use the root `.env` described in the [local data service setup](#run-postgresql-
 
 Express uses `ANALYTICS_BASE_URL` (default `http://127.0.0.1:8000`). Next.js reads only `CORE_API_BASE_URL` from the shared file if the variable is absent from its process environment. The default is `http://127.0.0.1:4000`. A shell setting or an already-loaded Next.js workspace setting takes precedence. Use HTTP or HTTPS origins without embedded credentials, paths, query strings, or fragments. Restart the affected app after changing settings. The frontend fetches readiness on the server when a page is requested. The browser receives the status label, and the production build works offline from both application backends.
 
-If application services later join the Compose network under names `api` and `analytics`, their corresponding origins would be `http://api:4000` and `http://analytics:8000`, using listeners reachable on that network. From a container, set the data hosts to `postgres` and `redis` and use their internal ports (5432 and 6379). A Windows process uses the loopback addresses and published ports.
+For the alternative Docker workflow, see [Run the complete stack in Docker](#run-the-complete-stack-in-docker). Stop the application containers first when following the native startup steps above.
 
 ### Troubleshoot readiness
 

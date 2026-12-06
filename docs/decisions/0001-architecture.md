@@ -19,3 +19,5 @@
 | Use private object storage, sandbox email, and signed webhooks. Exclude subscription plans and payments from the current scope. Provider and hosting choices are provisional. | Calendar integration supports scheduling, while signed delivery callbacks support verification and retry recovery for the notification workflow. Sandbox and deployment verification depend on account access. |
 
 See the [architecture overview](../architecture/overview.md) for ownership and data flow.
+
+The local Compose stack builds production-style images for the three application services. Web reaches Express on the frontend bridge. Express also joins the infrastructure bridge for PostgreSQL, Redis, and FastAPI. Host access uses loopback publications. The same Compose project also supports starting only the data services for native development. See the [application container design](../architecture/overview.md#application-containers).
