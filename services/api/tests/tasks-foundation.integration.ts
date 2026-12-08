@@ -33,8 +33,8 @@ afterEach(async () => { try { await db.query("ROLLBACK"); } finally { db.release
 afterAll(async () => { await pool.end(); });
 
 it("seeds milestones, root and one-level subtasks, activity and durable outbox idempotently", async () => {
-  expect((await db.query("SELECT count(*)::int AS count FROM milestones")).rows[0].count).toBe(2);
-  expect((await db.query("SELECT count(*)::int AS count FROM tasks")).rows[0].count).toBe(3);
+  expect((await db.query("SELECT count(*)::int AS count FROM milestones WHERE id IN ($1,$2)", [milestone, id(72)])).rows[0].count).toBe(2);
+  expect((await db.query("SELECT count(*)::int AS count FROM tasks WHERE id IN ($1,$2,$3)", [root, id(82), child])).rows[0].count).toBe(3);
   expect((await db.query("SELECT parent_id, status, priority, version FROM tasks WHERE id=$1", [child])).rows[0])
     .toEqual({ parent_id: root, status: "TODO", priority: "MEDIUM", version: 1 });
   expect((await db.query("SELECT count(*)::int AS count FROM activity WHERE id=$1", [activity])).rows[0].count).toBe(1);

@@ -2,11 +2,12 @@ import { createHmac, randomUUID } from "node:crypto";
 import request from "supertest";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { PrismaClient } from "../src/generated/prisma/client.js";
+import { PrismaClient,type Prisma } from "../src/generated/prisma/client.js";
 import { localDatabase } from "../prisma/targets.js";
 import { seedFixtures } from "../prisma/fixtures.js";
 import { createProjectService } from "../src/projects/service.js";
 import { createOrganizationService } from "../src/organizations/service.js";
+import { createWorkService } from "../src/work/service.js";
 import { createApp } from "../src/app.js";
 import { parseEnvironment } from "../src/config/env.js";
 import { AuthenticationError } from "../src/identity/credentials.js";
@@ -130,4 +131,101 @@ it("rolls back a grant when its transactional audit insert fails",async()=>{
   await expect(projects.grant(owner,org,project.id,target.id,null as unknown as string)).rejects.toThrow();
   expect(await prisma.projectMembership.count({where:{organizationId:org,projectId:project.id,memberId:target.id}})).toBe(0);
   expect(await prisma.auditEvent.count({where:{organizationId:org,subjectKey:project.id,action:"project.access_granted"}})).toBe(0);
+});
+
+it("enforces the milestone and task role matrix through versioned routes",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`WORK-${randomUUID().slice(0,8)}`,"Work API","create");
+  const otherProject=await projects.createProject(owner,org,`OTHER-${randomUUID().slice(0,8)}`,"Other project","create");
+  const managerMember=await addMember("manager"),member=await addMember("member"),auditorMember=await addMember("auditor");
+  for(const target of [managerMember,member,auditorMember])await projects.grant(owner,org,project.id,target.id,`grant-${randomUUID()}`);
+  const base=`/api/v1/organizations/${org}/projects/${project.id}`;
+  const madeMilestone=await mutate("post",`${base}/milestones`).send({title:"Release",dueOn:"2027-01-31"}).expect(201);
+  const milestoneId=madeMilestone.body.milestone.id;
+  acting=managerMember.userId;
+  await mutate("patch",`${base}/milestones/${milestoneId}`).send({title:"Release 2",dueOn:"2027-02-01"}).expect(200);
+  const created=await mutate("post",`${base}/tasks`).send({title:"Manager task",assigneeId:member.id,milestoneId}).expect(201);
+  await mutate("post",`${base}/tasks`).send({title:"Other member task",assigneeId:managerMember.id}).expect(201);
+  await mutate("post",`${base}/tasks`).send({title:"Unassigned task"}).expect(201);
+  expect(await prisma.activity.count({where:{taskId:created.body.task.id,kind:"task.created"}})).toBe(1);
+  expect(await prisma.outboxEvent.count({where:{activity:{taskId:created.body.task.id},kind:"task.created"}})).toBe(1);
+  const task=await request(app).get(`${base}/tasks?assigneeId=${member.id}&limit=1`).set("Cookie","ws_access=fake").expect(200);
+  expect(task.body.data).toHaveLength(1);expect(task.body.data[0].version).toBe(1);
+  expect((await request(app).get(`${base}/tasks?milestoneId=${milestoneId}`).set("Cookie","ws_access=fake").expect(200)).body.data).toHaveLength(1);
+  expect((await request(app).get(`${base}/tasks?assigneeId=none`).set("Cookie","ws_access=fake").expect(200)).body.data).toHaveLength(1);
+  acting=member.userId;
+  await request(app).get(`${base}/milestones/${milestoneId}`).set("Cookie","ws_access=fake").expect(200);
+  const memberTasks=await request(app).get(`${base}/tasks`).set("Cookie","ws_access=fake").expect(200);
+  expect(memberTasks.body.data).toHaveLength(3);expect(memberTasks.body.data.some((x:{assigneeId:string|null})=>x.assigneeId===null)).toBe(true);expect(memberTasks.body.data.some((x:{assigneeId:string|null})=>x.assigneeId===managerMember.id)).toBe(true);
+  await mutate("post",`${base}/tasks`).send({title:"Member forbidden"}).expect(403);
+  await mutate("patch",`${base}/milestones/${milestoneId}`).send({title:"Member forbidden"}).expect(403);
+  acting=auditorMember.userId;
+  await request(app).get(`${base}/tasks/${task.body.data[0].id}`).set("Cookie","ws_access=fake").expect(200);
+  expect((await request(app).get(`${base}/tasks`).set("Cookie","ws_access=fake").expect(200)).body.data).toHaveLength(3);
+  await mutate("post",`${base}/milestones`).send({title:"Auditor forbidden"}).expect(403);
+  await mutate("post",`${base}/tasks`).send({title:"Auditor forbidden"}).expect(403);
+  await mutate("patch",`${base}/milestones/${milestoneId}`).send({title:"Auditor forbidden"}).expect(403);
+  acting=owner;
+  await projects.revoke(owner,org,project.id,member.id,`revoke-${randomUUID()}`);
+  expect(await prisma.task.findUniqueOrThrow({where:{id:created.body.task.id},select:{assigneeId:true,version:true}})).toEqual({assigneeId:null,version:2});
+  expect(await prisma.activity.count({where:{taskId:created.body.task.id,kind:"task.assignment_revoked",acceptedVersion:2}})).toBe(1);
+  expect(await prisma.outboxEvent.count({where:{activity:{taskId:created.body.task.id},kind:"task.assignment_revoked"}})).toBe(1);
+  await mutate("patch",`${base}/milestones/${milestoneId}`).send({description:"Unsupported field"}).expect(400);
+  await mutate("post",`${base}/milestones`).send({title:"Missing CSRF"}).set("X-CSRF-Token","").expect(403);
+  await request(app).get(`/api/v1/organizations/${foreign}/projects/${project.id}/tasks`).set("Cookie","ws_access=fake").expect(404);
+  await request(app).get(`/api/v1/organizations/${org}/projects/${otherProject.id}/tasks/${created.body.task.id}`).set("Cookie","ws_access=fake").expect(404);
+  const noAuth=createApp({postgres:async()=>true,redis:async()=>true,analytics:async()=>true},()=>true,{sessions:{authenticate:async()=>{throw new AuthenticationError();}},redis:{} as never,config:parsed.data,prisma} as unknown as AuthDependencies);
+  await request(noAuth).get(`${base}/tasks`).expect(401);
+});
+
+it("validates task filters, paging, overdue work, assignees and subtask depth",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`FLT-${randomUUID().slice(0,8)}`,"Task filters","create");
+  const active=await addMember("member");await projects.grant(owner,org,project.id,active.id,`grant-${randomUUID()}`);
+  const base=`/api/v1/organizations/${org}/projects/${project.id}/tasks`;
+  const old=await mutate("post",base).send({title:"Overdue",dueOn:"2020-01-01",assigneeId:active.id}).expect(201);
+  const child=await mutate("post",base).send({title:"Child",parentId:old.body.task.id}).expect(201);
+  await mutate("post",base).send({title:"Too deep",parentId:child.body.task.id}).expect(400);
+  await mutate("post",base).send({title:"Bad assignee",assigneeId:owner}).expect(400);
+  await mutate("post",base).send({title:"Bad ID",milestoneId:randomUUID()}).expect(404);
+  await mutate("post",base).send({title:"Impossible date",dueOn:"2027-02-31"}).expect(400);
+  const overdue=await request(app).get(`${base}?overdue=true&priority=MEDIUM&limit=1`).set("Cookie","ws_access=fake").expect(200);
+  expect(overdue.body.data).toHaveLength(1);expect(overdue.body.data[0].id).toBe(old.body.task.id);
+  expect((await request(app).get(`${base}?overdue=false`).set("Cookie","ws_access=fake").expect(200)).body.data.some((x:{id:string})=>x.id===old.body.task.id)).toBe(false);
+  const first=await request(app).get(`${base}?limit=1`).set("Cookie","ws_access=fake").expect(200);
+  const second=await request(app).get(`${base}?cursor=${first.body.nextCursor}&limit=1`).set("Cookie","ws_access=fake").expect(200);
+  expect(second.body.data[0].id).not.toBe(first.body.data[0].id);
+  await request(app).get(`${base}?status=INVALID`).set("Cookie","ws_access=fake").expect(400);
+  await request(app).get(`${base}?limit=101`).set("Cookie","ws_access=fake").expect(400);
+});
+
+it("serializes task creation with project grant revocation",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`RACE-${randomUUID().slice(0,8)}`,"Task creation race","create");
+  const target=await addMember("member");await projects.grant(owner,org,project.id,target.id,`grant-${randomUUID()}`);
+  const path=`/api/v1/organizations/${org}/projects/${project.id}/tasks`;
+  const [created]=await Promise.all([mutate("post",path).send({title:"Race task",assigneeId:target.id}),projects.revoke(owner,org,project.id,target.id,`revoke-${randomUUID()}`)]);
+  expect([201,400,404],JSON.stringify(created.body)).toContain(created.status);
+  expect(await prisma.task.count({where:{organizationId:org,projectId:project.id,assigneeId:target.id}})).toBe(0);
+});
+
+it("serializes task creation with organization membership removal",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`MEMR-${randomUUID().slice(0,8)}`,"Membership task race","create");
+  const target=await addMember("member");await projects.grant(owner,org,project.id,target.id,`grant-${randomUUID()}`);
+  const path=`/api/v1/organizations/${org}/projects/${project.id}/tasks`;
+  const [created]=await Promise.all([mutate("post",path).send({title:"Membership race",assigneeId:target.id}),organizations.remove(owner,org,target.id,`remove-${randomUUID()}`)]);
+  expect([201,400,404]).toContain(created.status);
+  expect(await prisma.task.count({where:{organizationId:org,projectId:project.id,assigneeId:target.id}})).toBe(0);
+});
+
+it("rolls task creation back when its outbox write fails",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`FAIL-${randomUUID().slice(0,8)}`,"Outbox failure","create");
+  const failingDb=new Proxy(prisma,{get(target,property){if(property==="$transaction")return(callback:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>target.$transaction(tx=>callback(new Proxy(tx,{get(txTarget,txProperty){if(txProperty==="outboxEvent"){const model=Reflect.get(txTarget,txProperty,txTarget);return new Proxy(model,{get(modelTarget,method){if(method==="create")return()=>Promise.reject(new Error("injected outbox failure"));const value=Reflect.get(modelTarget,method,modelTarget);return typeof value==="function"?value.bind(modelTarget):value;}});}const value=Reflect.get(txTarget,txProperty,txTarget);return typeof value==="function"?value.bind(txTarget):value;}})));const value=Reflect.get(target,property,target);return typeof value==="function"?value.bind(target):value;}}) as PrismaClient;
+  const service=createWorkService(failingDb), before={tasks:await prisma.task.count({where:{organizationId:org,projectId:project.id}}),activity:await prisma.activity.count({where:{organizationId:org,projectId:project.id}}),outbox:await prisma.outboxEvent.count({where:{organizationId:org}})};
+  await expect(service.createTask(owner,org,project.id,{title:"Must roll back",description:"",status:"TODO",priority:"MEDIUM",dueOn:null,milestoneId:null,assigneeId:null,parentId:null})).rejects.toThrow("injected outbox failure");
+  expect(await prisma.task.count({where:{organizationId:org,projectId:project.id}})).toBe(before.tasks);
+  expect(await prisma.activity.count({where:{organizationId:org,projectId:project.id}})).toBe(before.activity);
+  expect(await prisma.outboxEvent.count({where:{organizationId:org}})).toBe(before.outbox);
 });
