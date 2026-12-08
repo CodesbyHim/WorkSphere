@@ -7,6 +7,8 @@ const missing = () => new ProjectError(404, "NOT_FOUND", "Resource not found.");
 const taskFields = { id:true, organizationId:true, projectId:true, title:true, description:true, status:true, priority:true, version:true, dueOn:true, completedAt:true, parentId:true, milestoneId:true, assigneeId:true, createdAt:true, updatedAt:true } as const;
 
 export type TaskFilters = { status?:TaskStatus; priority?:TaskPriority; assigneeId?:string|null; milestoneId?:string|null; overdue?:boolean; parentId?:string|null };
+export type TaskChanges = { title?:string; description?:string; status?:TaskStatus; priority?:TaskPriority; dueOn?:Date|null; milestoneId?:string|null; assigneeId?:string|null };
+const conflict = () => new ProjectError(409, "CONFLICT", "Task has changed. Reload it and reconcile your draft.");
 export function createWorkService(db: PrismaClient) {
   async function lockOrganization(tx: Prisma.TransactionClient, org: string) {
     const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM organizations WHERE id=${org}::uuid AND archived_at IS NULL FOR UPDATE`;
@@ -35,5 +37,27 @@ export function createWorkService(db: PrismaClient) {
     }); },
     async listTasks(user:string,org:string,project:string,cursor:string|undefined,limit:number,filters:TaskFilters) { const {project:p}=await readAccess(db,user,org,project);const today=new Date();today.setUTCHours(0,0,0,0);const where:Prisma.TaskWhereInput={organizationId:org,projectId:p.id,archivedAt:null,...(filters.status?{status:filters.status}:{}),...(filters.priority?{priority:filters.priority}:{}),...(filters.assigneeId!==undefined?{assigneeId:filters.assigneeId}:{}),...(filters.milestoneId!==undefined?{milestoneId:filters.milestoneId}:{}),...(filters.parentId!==undefined?{parentId:filters.parentId}:{}),...(filters.overdue===true?{dueOn:{lt:today},completedAt:null}:filters.overdue===false?{OR:[{dueOn:null},{dueOn:{gte:today}},{completedAt:{not:null}}]}:{})};return db.task.findMany({where,orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:taskFields}); },
     async getTask(user:string,org:string,project:string,id:string) { const {project:p}=await readAccess(db,user,org,project);const row=await db.task.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:taskFields});if(!row)throw missing();return row; },
+    async updateTask(user:string,org:string,project:string,id:string,expectedVersion:number,changes:TaskChanges) { return db.$transaction(async tx=>{
+      await lockOrganization(tx,org);
+      const {membership}=await readAccess(tx,user,org,project);
+      const old=await tx.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskFields});
+      if(!old)throw missing();
+      if(membership.role==="auditor" || (membership.role==="member" && (old.assigneeId!==membership.id || Object.keys(changes).some(key=>key!=="status"))))throw new ProjectError(403,"FORBIDDEN","Access denied.");
+      if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw new ProjectError(400,"INVALID_BODY","Request body is invalid.");
+      if(old.version!==expectedVersion)throw conflict();
+      if(changes.milestoneId && changes.milestoneId!==old.milestoneId && !await tx.milestone.findFirst({where:{organizationId:org,projectId:project,id:changes.milestoneId,archivedAt:null},select:{id:true}}))throw missing();
+      if(changes.assigneeId && changes.assigneeId!==old.assigneeId){const eligible=await tx.projectMembership.findFirst({where:{organizationId:org,projectId:project,memberId:changes.assigneeId,endedAt:null,member:{removedAt:null,role:{in:["owner","manager","member"]},user:{disabledAt:null}}},select:{memberId:true}});if(!eligible)throw new ProjectError(400,"INVALID_BODY","Assignee is not an active eligible project member.");}
+      const data:TaskChanges & {completedAt?:Date|null}={};const delta:Record<string,{old:string|number|null;new:string|number|null}>={};
+      for(const key of ["title","description","status","priority","dueOn","milestoneId","assigneeId"] as const){const value=changes[key];if(value===undefined)continue;const before=old[key];const previous=before instanceof Date?before.toISOString().slice(0,10):before;const next=value instanceof Date?value.toISOString().slice(0,10):value;if(previous===next)continue;
+        Object.assign(data,{[key]:value});delta[key]={old:previous,new:next};
+      }
+      if(changes.status!==undefined && changes.status!==old.status){data.completedAt=changes.status==="DONE"?new Date():null;delta.completedAt={old:old.completedAt?.toISOString()??null,new:data.completedAt?.toISOString()??null};}
+      if(!Object.keys(delta).length)return old;
+      const updated=await tx.task.updateMany({where:{organizationId:org,projectId:project,id,archivedAt:null,version:expectedVersion},data:{...data,version:{increment:1},updatedAt:new Date()}});
+      if(updated.count!==1)throw conflict();
+      const row=await tx.task.findFirstOrThrow({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskFields});
+      await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
+      return row;
+    }); },
   };
 }
