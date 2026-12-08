@@ -7,11 +7,17 @@ BEGIN
     END IF;
 END;
 $$;
-CREATE ROLE worksphere_fixture_writer LOGIN;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'worksphere_fixture_writer') THEN
+        CREATE ROLE worksphere_fixture_writer LOGIN;
+    END IF;
+END $$;
 GRANT CONNECT ON DATABASE worksphere_test TO worksphere_fixture_writer;
 GRANT USAGE ON SCHEMA public TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE ON users, organizations, memberships, invitations,
     auth_sessions, refresh_tokens, teams, team_memberships, projects, project_memberships TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON team_memberships TO worksphere_fixture_writer;
 GRANT SELECT, INSERT ON audit_events TO worksphere_fixture_writer;
+GRANT SELECT, INSERT, UPDATE ON milestones, tasks, outbox_events TO worksphere_fixture_writer;
+GRANT SELECT, INSERT ON activity TO worksphere_fixture_writer;
 COMMIT;

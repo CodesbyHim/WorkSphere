@@ -60,6 +60,30 @@ export async function seedFixtures(connectionString: string | undefined) {
         const memberId = fixtureId(index + 21);
         await tx.teamMembership.upsert({ where: { organizationId_teamId_memberId: { organizationId, teamId, memberId } }, update: {}, create: { organizationId, teamId, memberId } });
         await tx.projectMembership.upsert({ where: { organizationId_projectId_memberId: { organizationId, projectId, memberId } }, update: {}, create: { organizationId, projectId, memberId } });
+        const milestoneId = fixtureId(index + 71);
+        await tx.milestone.upsert({ where: { id: milestoneId }, update: {}, create: {
+          id: milestoneId, organizationId, projectId, title: `Fixture ${slug} milestone`, dueOn: new Date("2027-01-15T00:00:00Z"),
+        } });
+        const taskId = fixtureId(index + 81);
+        await tx.task.upsert({ where: { id: taskId }, update: {}, create: {
+          id: taskId, organizationId, projectId, title: `Fixture ${slug} task`, milestoneId, assigneeId: memberId,
+        } });
+        if (index === 0) {
+          const subtaskId = fixtureId(83);
+          await tx.task.upsert({ where: { id: subtaskId }, update: {}, create: {
+            id: subtaskId, organizationId, projectId, title: "Fixture cobalt subtask", parentId: taskId,
+          } });
+          const activityId = fixtureId(91);
+          if (!await tx.activity.findUnique({ where: { id: activityId } })) {
+            await tx.activity.create({ data: {
+              id: activityId, organizationId, projectId, taskId, actorKind: "member", actorMemberId: memberId,
+              kind: "task.created", acceptedVersion: 1, delta: { status: { new: "TODO" } },
+            } });
+          }
+          await tx.outboxEvent.upsert({ where: { id: fixtureId(92) }, update: {}, create: {
+            id: fixtureId(92), organizationId, activityId, kind: "task.created", payload: { taskId },
+          } });
+        }
       }
       const organizationId = fixtureId(1);
       const inviterId = fixtureId(21);
