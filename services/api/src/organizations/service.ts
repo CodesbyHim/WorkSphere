@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { isOrganizationRole } from "../authorization/policy.js";
+import { createProjectService } from "../projects/service.js";
 
 type Db = Prisma.TransactionClient;
 export class DomainError extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); } }
@@ -11,6 +12,7 @@ const slugify = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
 export function createOrganizationService(db: Db) {
+  const projects = createProjectService(db as PrismaClient);
   async function actor(tx: PrismaClient | Db, userId: string, organizationId: string, ownersOnly = true) {
     const org = await tx.organization.findFirst({ where: { id: organizationId, archivedAt: null }, select: { id: true } });
     if (!org) throw missing();
@@ -73,6 +75,7 @@ export function createOrganizationService(db: Db) {
     async remove(userId: string, id: string, memberId: string, reqId: string) {
       return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id); const target = await tx.membership.findFirst({ where: { id: memberId, organizationId: id, removedAt: null } }); if (!target) throw missing();
         if (target.role === "owner" && await tx.membership.count({ where: { organizationId: id, role: "owner", removedAt: null } }) <= 1) throw conflict("The last active owner cannot be removed.");
+        await projects.endGrantsForMembership(tx, id, target.id, a.id, reqId);
         const updated = await tx.membership.update({ where: { id: target.id }, data: { removedAt: new Date() } });
         await audit(tx, id, a.id, userId, reqId, "membership.removed", "membership", target.id, { role: target.role }); return updated;
       });

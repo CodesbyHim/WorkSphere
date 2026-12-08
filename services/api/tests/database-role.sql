@@ -12,5 +12,6 @@ GRANT CONNECT ON DATABASE worksphere_test TO worksphere_fixture_writer;
 GRANT USAGE ON SCHEMA public TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE ON users, organizations, memberships, invitations,
     auth_sessions, refresh_tokens, teams, team_memberships, projects, project_memberships TO worksphere_fixture_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON team_memberships TO worksphere_fixture_writer;
 GRANT SELECT, INSERT ON audit_events TO worksphere_fixture_writer;
 COMMIT;
