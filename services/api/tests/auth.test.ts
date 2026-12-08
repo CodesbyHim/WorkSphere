@@ -33,7 +33,7 @@ it("issues only safe identity JSON and scoped HttpOnly cookies on login", async 
   expect(response.body).toEqual({ user: identity });
   expect(response.headers["cache-control"]).toBe("no-store");
   expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
-  expect(String(response.headers["set-cookie"])).toContain("Path=/api/v1/auth/refresh");
+  expect(response.headers["set-cookie"]).toEqual(expect.arrayContaining([expect.stringContaining("ws_refresh=refresh-fixture; Path=/api/v1/auth;")]));
   expect(JSON.stringify(response.body)).not.toMatch(/refresh-fixture|access-fixture|password/);
 });
 
@@ -46,6 +46,27 @@ it("returns generic login errors and rejects login CSRF", async () => {
   await request(app).post("/api/v1/auth/login").set("Origin", "http://evil.example")
     .send({ email: "user@example.test", password: "synthetic-secret-15" }).expect(403);
   expect(sessions.login).toHaveBeenCalledTimes(1);
+});
+
+it("handles exact-origin credentialed business preflights before authentication", async () => {
+  const path = `/api/v1/organizations/${randomUUID()}/projects/${randomUUID()}/tasks/${randomUUID()}`;
+  const sessions = { authenticate: vi.fn() };
+  const app = createApp(healthy, () => true,
+    { sessions, config: configResult.data, prisma: {} } as unknown as AuthDependencies);
+  const preflight = (requestOrigin: string, headers: string) => request(app).options(path)
+    .set("Origin", requestOrigin).set("Access-Control-Request-Method", "PATCH")
+    .set("Access-Control-Request-Headers", headers);
+  await preflight(origin, "content-type,x-csrf-token").expect(204)
+    .expect("Access-Control-Allow-Origin", origin).expect("Access-Control-Allow-Credentials", "true");
+  for (const rejected of [
+    await preflight("http://untrusted.example", "content-type").expect(403),
+    await preflight(origin, "x-unknown-header").expect(403),
+  ]) expect(rejected.headers["access-control-allow-origin"]).toBeUndefined();
+  await request(app).get(path).set("Origin", origin).expect(401).expect("Access-Control-Allow-Origin", origin);
+  expect(sessions.authenticate).not.toHaveBeenCalled();
+  sessions.authenticate.mockResolvedValue({ identity, sessionId });
+  await request(app).patch(path).set("Origin", origin).set("Cookie", "ws_access=fixture").send({ status: "DONE" })
+    .expect(403).expect("Access-Control-Allow-Origin", origin);
 });
 
 it("fails closed on Redis outage and limits accounts without exposing lookup results", async () => {

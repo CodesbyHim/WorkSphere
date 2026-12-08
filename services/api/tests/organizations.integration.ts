@@ -110,6 +110,31 @@ it("creates hashed invitations and accepts only for the matching identity once",
   expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: "invitation.accepted", requestId: "accept-integration" } })).toBe(1);
 });
 
+it("preserves ownership and the pending invitation when the invitee is already active", async () => {
+  const org = await createOrg();
+  const invitee = await addUser();
+  const offer = await makeInvite(org.id, invitee.normalizedEmail);
+  const member = await addMember(org.id, invitee.id);
+  await service.transfer(users.owner, org.id, member.id, "transfer-before-accept");
+  await expect(service.accept(invitee.id, offer.token, "active-invitee")).rejects.toMatchObject({ status: 409 });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).toMatchObject({ role: "owner", removedAt: null });
+  expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } }))
+    .toMatchObject({ state: "pending", acceptedMemberId: null, resolvedAt: null });
+  expect(await prisma.auditEvent.count({ where: { requestId: "active-invitee", organizationId: org.id } })).toBe(0);
+});
+
+it("rejects a disabled transfer target and excludes disabled co-owners from last-owner protection", async () => {
+  const org = await createOrg();
+  const owner = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id, userId: users.owner } });
+  const disabled = await addUser();
+  const successor = await addMember(org.id, disabled.id, "owner");
+  await prisma.user.update({ where: { id: disabled.id }, data: { disabledAt: new Date() } });
+  await expect(service.transfer(users.owner, org.id, successor.id, "disabled-transfer")).rejects.toMatchObject({ status: 404 });
+  await expect(service.remove(users.owner, org.id, owner.id, "last-enabled-owner")).rejects.toMatchObject({ status: 409 });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ role: "owner", removedAt: null });
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, requestId: { in: ["disabled-transfer", "last-enabled-owner"] } } })).toBe(0);
+});
+
 it("rejects expired and revoked invitations", async () => {
   const org = await createOrg(); const expiredUser = await addUser();
   const expired = await makeInvite(org.id, expiredUser.normalizedEmail);

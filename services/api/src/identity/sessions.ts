@@ -12,6 +12,18 @@ const identitySelect = { id: true, normalizedEmail: true, displayName: true, pla
 export function createSessionService(prisma: PrismaClient, jwtSecret: string) {
   const tokens = createTokenService(jwtSecret);
   const credentials = createCredentialService(createIdentityRepository(prisma));
+  async function identifyRefresh(refreshToken: string, csrfHeader: string, csrfCookie: string) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(refreshToken)) throw new AuthenticationError();
+    const token = await prisma.refreshToken.findUnique({ where: { digest: tokenDigest(refreshToken) },
+      select: { id: true, sessionId: true } });
+    if (!token) throw new AuthenticationError();
+    const expected = Buffer.from(createHmac("sha256", Buffer.from(jwtSecret, "base64url"))
+      .update(`csrf:${token.sessionId}`).digest("base64url"));
+    const matches = (value: string) => Buffer.byteLength(value) === expected.length
+      && timingSafeEqual(Buffer.from(value), expected);
+    if (!matches(csrfHeader) || !matches(csrfCookie)) throw new AuthenticationError();
+    return token;
+  }
   async function lockSession(tx: Prisma.TransactionClient, id: string) {
     const rows = await tx.$queryRaw<SessionRow[]>`SELECT s.id, s.user_id, s.expires_at, s.revoked_at, u.disabled_at
       FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=${id}::uuid FOR UPDATE OF s`;
@@ -46,15 +58,7 @@ export function createSessionService(prisma: PrismaClient, jwtSecret: string) {
       return { identity, sessionId: session.id, refreshToken, accessToken: await tokens.issue(identity.id, session.id, expiresAt), expiresAt };
     },
     async refresh(refreshToken: string, requestId: string, csrfHeader: string, csrfCookie: string) {
-      if (!/^[A-Za-z0-9_-]{43}$/.test(refreshToken)) throw new AuthenticationError();
-      const old = await prisma.refreshToken.findUnique({ where: { digest: tokenDigest(refreshToken) }, select: { id: true, sessionId: true } });
-      if (!old) throw new AuthenticationError();
-      const proof = createHmac("sha256", Buffer.from(jwtSecret, "base64url")).update(`csrf:${old.sessionId}`).digest("base64url");
-      const expected = Buffer.from(proof);
-      if (!csrfHeader || !csrfCookie || Buffer.byteLength(csrfHeader) !== expected.length
-        || Buffer.byteLength(csrfCookie) !== expected.length
-        || !timingSafeEqual(Buffer.from(csrfHeader), expected) || !timingSafeEqual(Buffer.from(csrfCookie), expected))
-        throw new AuthenticationError();
+      const old = await identifyRefresh(refreshToken, csrfHeader, csrfCookie);
       const nextToken = opaqueToken();
       const outcome = await prisma.$transaction(async (tx) => {
         const row = await lockSession(tx, old.sessionId);
@@ -91,6 +95,17 @@ export function createSessionService(prisma: PrismaClient, jwtSecret: string) {
       await prisma.$transaction(async (tx) => {
         const row = await lockSession(tx, sessionId);
         if (row && row.user_id === userId) await revoke(tx, row, "logout", "session.revoked", requestId);
+      });
+    },
+    async logoutWithRefresh(refreshToken: string, requestId: string, csrfHeader: string, csrfCookie: string) {
+      const token = await identifyRefresh(refreshToken, csrfHeader, csrfCookie);
+      await prisma.$transaction(async (tx) => {
+        const row = await lockSession(tx, token.sessionId);
+        const now = new Date();
+        if (!row || row.revoked_at || row.disabled_at || row.expires_at <= now) throw new AuthenticationError();
+        const current = await tx.refreshToken.findUnique({ where: { id: token.id } });
+        if (!current || current.usedAt || current.expiresAt <= now) throw new AuthenticationError();
+        await revoke(tx, row, "logout", "session.revoked", requestId);
       });
     },
   };

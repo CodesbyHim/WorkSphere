@@ -67,21 +67,23 @@ export function createOrganizationService(db: Db) {
       return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id); const target = await tx.membership.findFirst({ where: { id: memberId, organizationId: id, removedAt: null } }); if (!target) throw missing();
         if (role === "owner") throw conflict("Use ownership transfer to grant the owner role.");
         if (a.id === target.id) throw conflict("Use ownership transfer before changing your owner role.");
-        if (target.role === "owner") { const count = await tx.membership.count({ where: { organizationId: id, role: "owner", removedAt: null } }); if (count <= 1) throw conflict("The last active owner cannot be demoted."); }
         const updated = await tx.membership.update({ where: { id: target.id }, data: { role } });
         await audit(tx, id, a.id, userId, reqId, "membership.role_changed", "membership", target.id, { from: target.role, to: role }); return updated;
       });
     },
     async remove(userId: string, id: string, memberId: string, reqId: string) {
       return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id); const target = await tx.membership.findFirst({ where: { id: memberId, organizationId: id, removedAt: null } }); if (!target) throw missing();
-        if (target.role === "owner" && await tx.membership.count({ where: { organizationId: id, role: "owner", removedAt: null } }) <= 1) throw conflict("The last active owner cannot be removed.");
+        if (target.role === "owner" && a.id === target.id && !await tx.membership.findFirst({
+          where: { organizationId: id, id: { not: a.id }, role: "owner", removedAt: null, user: { disabledAt: null } },
+          select: { id: true },
+        })) throw conflict("The last active owner cannot be removed.");
         await projects.endGrantsForMembership(tx, id, target.id, a.id, reqId);
         const updated = await tx.membership.update({ where: { id: target.id }, data: { removedAt: new Date() } });
         await audit(tx, id, a.id, userId, reqId, "membership.removed", "membership", target.id, { role: target.role }); return updated;
       });
     },
     async transfer(userId: string, id: string, targetId: string, reqId: string) {
-      return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id); const target = await tx.membership.findFirst({ where: { id: targetId, organizationId: id, removedAt: null } }); if (!target) throw missing();
+      return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id); const target = await tx.membership.findFirst({ where: { id: targetId, organizationId: id, removedAt: null, user: { disabledAt: null } } }); if (!target) throw missing();
         if (target.id === a.id) throw conflict("Select another active member.");
         const updated = await tx.membership.update({ where: { id: target.id }, data: { role: "owner" } });
         await tx.membership.update({ where: { id: a.id }, data: { role: "manager" } });
@@ -112,11 +114,13 @@ export function createOrganizationService(db: Db) {
       });
     },
     async accept(userId: string, inviteToken: string, reqId: string) {
-      return db.$transaction(async tx => { const user = await tx.user.findFirst({ where: { id: userId, disabledAt: null } }); if (!user) throw missing();
+      return db.$transaction(async tx => {
         const row = await tx.invitation.findUnique({ where: { tokenDigest: digest(inviteToken) } }); if (!row) throw missing(); await lock(tx, row.organizationId);
+        const user = await tx.user.findFirst({ where: { id: userId, disabledAt: null }, select: { normalizedEmail: true } }); if (!user) throw missing();
         const locked = await tx.invitation.findUnique({ where: { id: row.id } }); if (!locked || locked.state !== "pending" || locked.expiresAt <= new Date()) throw conflict("Invitation is expired or already used.");
         if (user.normalizedEmail !== locked.normalizedEmail) throw missing();
         const prior = await tx.membership.findUnique({ where: { organizationId_userId: { organizationId: row.organizationId, userId } } });
+        if (prior?.removedAt === null) throw conflict("You are already an active member.");
         const member = prior ? await tx.membership.update({ where: { id: prior.id }, data: { role: locked.offeredRole, removedAt: null, joinedAt: new Date() } })
           : await tx.membership.create({ data: { organizationId: row.organizationId, userId, role: locked.offeredRole } });
         await tx.invitation.update({ where: { id: row.id }, data: { state: "accepted", acceptedMemberId: member.id, resolvedAt: new Date() } });

@@ -126,6 +126,33 @@ it("enforces endpoint authentication, CSRF, body validation and safe resource sc
   acting="00000000-013b-4000-8000-000000000015";await request(app).get(`/api/v1/organizations/${org}/teams`).set("Cookie","ws_access=fake").expect(404);
 });
 
+it("archives through HTTP as an owner and hides archived content while keeping grant history",async()=>{
+  acting=owner;
+  const project=await projects.createProject(owner,org,`ARCH-${randomUUID().slice(0,8)}`,"Archive API","create");
+  const member=await addMember("manager");
+  await projects.grant(owner,org,project.id,member.id,"archive-grant");
+  const collection=`/api/v1/organizations/${org}/projects`;
+  const path=`${collection}/${project.id}`;
+  await mutate("post",`${path}/tasks`).send({title:"Before archive"}).expect(201);
+  acting=member.userId;
+  try {
+    await mutate("patch",path).send({archive:true}).expect(403);
+  } finally {
+    acting=owner;
+  }
+  expect((await prisma.project.findUniqueOrThrow({where:{id:project.id}})).archivedAt).toBeNull();
+  const response=await mutate("patch",path).send({archive:true}).expect(200);
+  expect((await prisma.project.findUniqueOrThrow({where:{id:project.id}})).archivedAt?.toISOString()).toBe(response.body.project.archivedAt);
+  expect(await prisma.auditEvent.count({where:{subjectKey:project.id,action:"project.archived"}})).toBe(1);
+  expect(await prisma.auditEvent.count({where:{subjectKey:project.id,action:"project.updated"}})).toBe(0);
+  const get=(url:string)=>request(app).get(url).set("Cookie","ws_access=fake");
+  await get(path).expect(404);
+  await get(`${path}/tasks`).expect(404);
+  await get(`${path}/grants`).expect(200);
+  const listed=await get(collection).expect(200);
+  expect(listed.body.data).not.toContainEqual(expect.objectContaining({id:project.id}));
+});
+
 it("rolls back a grant when its transactional audit insert fails",async()=>{
   const project=await projects.createProject(owner,org,`AUD-${randomUUID().slice(0,8)}`,"Audit atomicity","create"),target=await addMember();
   await expect(projects.grant(owner,org,project.id,target.id,null as unknown as string)).rejects.toThrow();
@@ -223,9 +250,10 @@ it("rolls task creation back when its outbox write fails",async()=>{
   acting=owner;
   const project=await projects.createProject(owner,org,`FAIL-${randomUUID().slice(0,8)}`,"Outbox failure","create");
   const failingDb=new Proxy(prisma,{get(target,property){if(property==="$transaction")return(callback:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>target.$transaction(tx=>callback(new Proxy(tx,{get(txTarget,txProperty){if(txProperty==="outboxEvent"){const model=Reflect.get(txTarget,txProperty,txTarget);return new Proxy(model,{get(modelTarget,method){if(method==="create")return()=>Promise.reject(new Error("injected outbox failure"));const value=Reflect.get(modelTarget,method,modelTarget);return typeof value==="function"?value.bind(modelTarget):value;}});}const value=Reflect.get(txTarget,txProperty,txTarget);return typeof value==="function"?value.bind(txTarget):value;}})));const value=Reflect.get(target,property,target);return typeof value==="function"?value.bind(target):value;}}) as PrismaClient;
-  const service=createWorkService(failingDb), before={tasks:await prisma.task.count({where:{organizationId:org,projectId:project.id}}),activity:await prisma.activity.count({where:{organizationId:org,projectId:project.id}}),outbox:await prisma.outboxEvent.count({where:{organizationId:org}})};
+  const outboxScope={organizationId:org,activity:{projectId:project.id}};
+  const service=createWorkService(failingDb), before={tasks:await prisma.task.count({where:{organizationId:org,projectId:project.id}}),activity:await prisma.activity.count({where:{organizationId:org,projectId:project.id}}),outbox:await prisma.outboxEvent.count({where:outboxScope})};
   await expect(service.createTask(owner,org,project.id,{title:"Must roll back",description:"",status:"TODO",priority:"MEDIUM",dueOn:null,milestoneId:null,assigneeId:null,parentId:null})).rejects.toThrow("injected outbox failure");
   expect(await prisma.task.count({where:{organizationId:org,projectId:project.id}})).toBe(before.tasks);
   expect(await prisma.activity.count({where:{organizationId:org,projectId:project.id}})).toBe(before.activity);
-  expect(await prisma.outboxEvent.count({where:{organizationId:org}})).toBe(before.outbox);
+  expect(await prisma.outboxEvent.count({where:outboxScope})).toBe(before.outbox);
 });

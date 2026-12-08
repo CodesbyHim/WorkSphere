@@ -6,7 +6,6 @@ import { PrismaClient } from "../src/generated/prisma/client.js";
 import { localDatabase } from "../prisma/targets.js";
 import { seedFixtures } from "../prisma/fixtures.js";
 import { createProjectService } from "../src/projects/service.js";
-import { createOrganizationService } from "../src/organizations/service.js";
 import { createWorkService } from "../src/work/service.js";
 import { createApp } from "../src/app.js";
 import { parseEnvironment } from "../src/config/env.js";
@@ -14,7 +13,8 @@ import { AuthenticationError } from "../src/identity/credentials.js";
 import type { AuthDependencies } from "../src/routes/auth.routes.js";
 
 const url=localDatabase(process.env.TEST_DATABASE_URL,["worksphere_test"]);
-const client=()=>new PrismaClient({adapter:new PrismaPg({connectionString:url.href,max:4})});
+const applicationName=`task-mutations-${randomUUID()}`;
+const client=()=>new PrismaClient({adapter:new PrismaPg({connectionString:url.href,max:4,application_name:applicationName})});
 const db=client(),other=client();
 const org="00000000-013b-4000-8000-000000000001",foreign="00000000-013b-4000-8000-000000000002";
 const owner="00000000-013b-4000-8000-000000000011",auditor="00000000-013b-4000-8000-000000000014",platform="00000000-013b-4000-8000-000000000016";
@@ -22,20 +22,68 @@ const secret=Buffer.alloc(32,9).toString("base64url"),parsed=parseEnvironment({P
 if(!parsed.success)throw new Error("Invalid test configuration");
 const csrf=(session:string)=>createHmac("sha256",Buffer.from(secret,"base64url")).update(`csrf:${session}`).digest("base64url");
 function appFor(user:string,prisma=db,authenticated=true){const session=randomUUID();const app=createApp({postgres:async()=>true,redis:async()=>true,analytics:async()=>true},()=>true,{sessions:{authenticate:async()=>{if(!authenticated)throw new AuthenticationError();return{identity:{id:user},sessionId:session};}},redis:{} as never,config:parsed.data,prisma} as unknown as AuthDependencies);return{app,session};}
-function patch(actor:ReturnType<typeof appFor>,path:string,body:object){const proof=csrf(actor.session);return request(actor.app).patch(path).set("Origin","http://localhost:3000").set("X-CSRF-Token",proof).set("Cookie",[`ws_access=fake`,`ws_csrf=${proof}`]).set("Content-Type","application/json").send(body);}
+function mutate(actor:ReturnType<typeof appFor>,method:"post"|"patch"|"delete",path:string,body:object){
+  const proof=csrf(actor.session);
+  return request(actor.app)[method](path).set("Origin","http://localhost:3000").set("X-CSRF-Token",proof)
+    .set("Cookie",[`ws_access=fake`,`ws_csrf=${proof}`]).set("Content-Type","application/json").send(body);
+}
+const patch=(actor:ReturnType<typeof appFor>,path:string,body:object)=>mutate(actor,"patch",path,body);
 const projects=createProjectService(db),work=createWorkService(db);
 async function setup(role:"manager"|"member"="manager"){const project=await projects.createProject(owner,org,`EDIT-${randomUUID().slice(0,8)}`,"Task edits","create");const user=await db.user.create({data:{normalizedEmail:`${randomUUID()}@example.test`,displayName:"Task actor",passwordHash:"!"}});const assignee=await db.membership.create({data:{organizationId:org,userId:user.id,role}});await projects.grant(owner,org,project.id,assignee.id,"grant");const task=await work.createTask(owner,org,project.id,{title:"Original",description:"",status:"TODO",priority:"MEDIUM",dueOn:null,milestoneId:null,assigneeId:assignee.id,parentId:null});return{project,task,assignee,path:`/api/v1/organizations/${org}/projects/${project.id}/tasks/${task.id}`};}
 async function counts(taskId:string){return{activity:await db.activity.count({where:{taskId,kind:"task.updated"}}),outbox:await db.outboxEvent.count({where:{activity:{taskId},kind:"task.updated"}})};}
-async function contended<T,U>(left:()=>Promise<T>,right:()=>Promise<U>){let unlock!:()=>void;let locked!:()=>void;const held=new Promise<void>(resolve=>{unlock=resolve;});const ready=new Promise<void>(resolve=>{locked=resolve;});const blocker=other.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM organizations WHERE id=${org}::uuid FOR UPDATE`;locked();await held;});await ready;const pending=Promise.allSettled([left(),right()]);try{let waiters=0;for(let i=0;i<200;i++){const rows=await db.$queryRaw<{count:bigint}[]>`SELECT count(*)::bigint AS count FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM organizations%' AND pid<>pg_backend_pid()`;waiters=Number(rows[0]?.count??0);if(waiters>=2)break;await new Promise(resolve=>setTimeout(resolve,10));}expect(waiters).toBeGreaterThanOrEqual(2);}finally{unlock();await blocker;}return pending;}
+async function withOrganizationLock<T>(run:()=>Promise<T>) {
+  const held=Promise.withResolvers<void>(), ready=Promise.withResolvers<void>();
+  const blocker=other.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id=${org}::uuid FOR UPDATE`;
+    ready.resolve();
+    await held.promise;
+  });
+  try {
+    await Promise.race([ready.promise,blocker]);
+    return await run();
+  } finally {
+    held.resolve();
+    await blocker;
+  }
+}
+async function waitForOrganizationLockWaiters(expected:number) {
+  let waiters=0;
+  for(let attempt=0;attempt<150;attempt++){
+    const [row]=await db.$queryRaw<{count:bigint}[]>`SELECT count(*) AS count FROM pg_stat_activity
+      WHERE application_name=${applicationName} AND wait_event_type='Lock' AND query LIKE '%FROM organizations%'`;
+    waiters=Number(row.count);
+    if(waiters===expected)return;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  expect(waiters).toBe(expected);
+}
+async function contended<T>(first:()=>Promise<T>,second:()=>Promise<T>) {
+  const pending:Promise<PromiseSettledResult<T>>[]=[];
+  const queue=(start:()=>Promise<T>)=>pending.push(start().then(
+    value=>({status:"fulfilled",value}),reason=>({status:"rejected",reason}),
+  ));
+  try {
+    await withOrganizationLock(async()=>{
+      queue(first);
+      await waitForOrganizationLockWaiters(1);
+      queue(second);
+      await waitForOrganizationLockWaiters(2);
+    });
+  } finally {
+    await Promise.all(pending);
+  }
+  const [left,right]=await Promise.all(pending);
+  if(left.status==="rejected")throw left.reason;
+  if(right.status==="rejected")throw right.reason;
+  return [left.value,right.value] as const;
+}
 beforeAll(async()=>{expect((await db.$queryRaw<{name:string}[]>`SELECT current_database() AS name`)[0]?.name).toBe("worksphere_test");await seedFixtures(url.href);});
 afterAll(async()=>{await db.$disconnect();await other.$disconnect();});
 
 it("serializes two independent HTTP clients and permits a refreshed subsequent edit",async()=>{
   const {task,path,assignee}=await setup();const first=appFor(owner,db),second=appFor(assignee.userId,other);
-  const outcomes=await contended(()=>patch(first,path,{expectedVersion:1,title:"First"}).then(x=>x),()=>patch(second,path,{expectedVersion:1,status:"IN_PROGRESS"}).then(x=>x));
-  expect(outcomes.every(x=>x.status==="fulfilled")).toBe(true);const results=outcomes.map(x=>x.status==="fulfilled"?x.value:undefined).filter(x=>x!==undefined);
-  expect(results.map(x=>x.status).sort()).toEqual([200,409]);
-  const winner=results.find(x=>x.status===200)!;const loser=results.find(x=>x.status===409)!;
+  const [winner,loser]=await contended(()=>patch(first,path,{expectedVersion:1,title:"First"}).then(x=>x),()=>patch(second,path,{expectedVersion:1,status:"IN_PROGRESS"}).then(x=>x));
+  expect([winner.status,loser.status]).toEqual([200,409]);
   expect(winner.body.task.version).toBe(2);expect(loser.body.error).toEqual({code:"CONFLICT",message:"Task has changed. Reload it and reconcile your draft.",requestId:expect.any(String)});
   const stored=await db.task.findUniqueOrThrow({where:{id:task.id}});expect(stored.version).toBe(2);expect(stored.title).toBe(winner.body.task.title);expect(stored.status).toBe(winner.body.task.status);expect(stored.title==="First" || stored.status==="IN_PROGRESS").toBe(true);expect(await counts(task.id)).toEqual({activity:1,outbox:1});
   await patch(first,path,{expectedVersion:1,title:"Retry"}).expect(409);expect(await counts(task.id)).toEqual({activity:1,outbox:1});
@@ -82,6 +130,28 @@ it("validates version, fields, assignment and CSRF; no-op keeps its version and 
   expect((await db.project.findUniqueOrThrow({where:{id:project.id}})).archivedAt).toBeNull();
 });
 
+it.each(["unassign","replace"] as const)("requires explicit %s to reopen with a revoked assignee",async (resolution)=>{
+  const {task,path,project,assignee}=await setup("member");
+  const actor=appFor(owner);
+  const done=await patch(actor,path,{expectedVersion:1,status:"DONE"}).expect(200);
+  await projects.revoke(owner,org,project.id,assignee.id,"revoke-completed-assignee");
+  await patch(actor,path,{expectedVersion:2,status:"TODO"}).expect(400);
+  await patch(actor,path,{expectedVersion:2,status:"TODO",assigneeId:assignee.id}).expect(400);
+  expect(await db.task.findUniqueOrThrow({where:{id:task.id}})).toMatchObject({
+    status:"DONE",version:2,assigneeId:assignee.id,completedAt:new Date(done.body.task.completedAt),
+  });
+  expect(await counts(task.id)).toEqual({activity:1,outbox:1});
+  const replacement=await db.membership.findFirstOrThrow({where:{organizationId:org,userId:owner}});
+  const assigneeId=resolution==="replace"?replacement.id:null;
+  const reopened=await patch(actor,path,{expectedVersion:2,status:"TODO",assigneeId}).expect(200);
+  expect(reopened.body.task).toMatchObject({status:"TODO",version:3,assigneeId,completedAt:null});
+  const activity=await db.activity.findFirstOrThrow({where:{taskId:task.id,acceptedVersion:3}});
+  expect(activity.delta).toMatchObject({
+    assigneeId:{old:assignee.id,new:assigneeId},completedAt:{old:done.body.task.completedAt,new:null},
+  });
+  expect(await db.outboxEvent.count({where:{activityId:activity.id,kind:"task.updated"}})).toBe(1);
+});
+
 it("rolls back the update when activity insertion fails on the real database",async()=>{
   const {task,path}=await setup();const before=await counts(task.id);
   await db.activity.create({data:{organizationId:org,projectId:task.projectId,taskId:task.id,actorKind:"member",actorMemberId:(await db.membership.findFirstOrThrow({where:{organizationId:org,userId:owner}})).id,kind:"collision",acceptedVersion:2,delta:{}}});
@@ -95,19 +165,38 @@ it("rolls back task and activity after a forced outbox insertion failure",async(
   expect((await db.task.findUniqueOrThrow({where:{id:task.id}})).version).toBe(1);expect(await counts(task.id)).toEqual({activity:0,outbox:0});
 });
 
-it("serializes grant revocation and editing without restoring an ineligible assignment",async()=>{
-  const {task,path,project,assignee}=await setup();const outcomes=await contended(()=>patch(appFor(assignee.userId),path,{expectedVersion:1,status:"IN_PROGRESS"}).then(x=>x),()=>projects.revoke(owner,org,project.id,assignee.id,"revoke-race"));
-  const response=outcomes[0];if(response.status==="fulfilled")expect([200,404,409]).toContain(response.value.status);
-  const stored=await db.task.findUniqueOrThrow({where:{id:task.id}});expect(stored.assigneeId).toBeNull();
-  expect(await db.activity.count({where:{taskId:task.id,kind:"task.assignment_revoked"}})).toBe(1);
-  expect(await db.outboxEvent.count({where:{activity:{taskId:task.id},kind:"task.assignment_revoked"}})).toBe(1);
+it.each(["grant","membership"] as const)("serializes %s revocation and editing in both lock orders",async (revocation)=>{
+  for(const editFirst of [true,false]){
+    const {task,path,project,assignee}=await setup("member");
+    const base=`/api/v1/organizations/${org}`;
+    const revokePath=revocation==="grant"?`${base}/projects/${project.id}/grants/${assignee.id}`:`${base}/memberships/${assignee.id}`;
+    const actor=appFor(assignee.userId), revoker=appFor(owner,other);
+    const edit=()=>patch(actor,path,{expectedVersion:1,status:"IN_REVIEW"}).then(response=>response);
+    const revoke=()=>mutate(revoker,"delete",revokePath,{}).then(response=>response);
+    const [edited,revoked]=editFirst?await contended(edit,revoke):[...(await contended(revoke,edit))].reverse();
+    expect(edited.status).toBe(editFirst?200:404);
+    expect(revoked.status).toBe(204);
+    const version=editFirst?3:2;
+    expect(await db.task.findUniqueOrThrow({where:{id:task.id}})).toMatchObject({
+      version,assigneeId:null,status:editFirst?"IN_REVIEW":"TODO",
+    });
+    const activity=await db.activity.findMany({where:{taskId:task.id},orderBy:{acceptedVersion:"asc"}});
+    expect(activity.map(row=>[row.kind,row.acceptedVersion])).toEqual([
+      ["task.created",1],...(editFirst?[["task.updated",2]]:[]),["task.assignment_revoked",version],
+    ]);
+    const outbox=await db.outboxEvent.findMany({where:{activity:{taskId:task.id}}});
+    expect(outbox.map(row=>[row.activityId,row.kind])).toEqual(expect.arrayContaining(activity.map(row=>[row.id,row.kind])));
+    expect(outbox).toHaveLength(activity.length);
+    await patch(actor,path,{expectedVersion:version,status:"DONE"}).expect(404);
+  }
 });
 
-it("serializes membership removal and editing without surviving access or assignment",async()=>{
-  const {task,path,assignee}=await setup("member");const actor=appFor(assignee.userId);
-  const results=await contended(()=>patch(actor,path,{expectedVersion:1,status:"IN_REVIEW"}).then(x=>x),()=>createOrganizationService(other).remove(owner,org,assignee.id,"remove-race"));
-  if(results[1]?.status==="rejected")throw results[1].reason;
-  if(results[0]?.status==="fulfilled")expect([200,404,409]).toContain(results[0].value.status);
-  expect((await db.task.findUniqueOrThrow({where:{id:task.id}})).assigneeId).toBeNull();
-  await patch(actor,path,{expectedVersion:2,status:"DONE"}).expect(404);
+it("rejects unauthorized task creation and editing while the tenant lock is held",async()=>{
+  const {path,project}=await setup();
+  const actor=appFor(platform);
+  await withOrganizationLock(async()=>{
+    await patch(actor,path,{expectedVersion:1,status:"DONE"}).timeout({deadline:700}).expect(404);
+    await mutate(actor,"post",`/api/v1/organizations/${org}/projects/${project.id}/tasks`,{title:"Denied"})
+      .timeout({deadline:700}).expect(404);
+  });
 });

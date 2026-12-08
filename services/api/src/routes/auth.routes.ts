@@ -31,14 +31,18 @@ export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) 
   const router = Router();
   const secure = config.NODE_ENV === "production";
   const base = { httpOnly: true, secure, sameSite: "lax" as const };
+  const refreshCookie = { ...base, path: "/api/v1/auth" };
+  const clearLegacyRefresh = (res: Response) => res.clearCookie("ws_refresh", { ...base, path: "/api/v1/auth/refresh" });
   const clear = (res: Response) => {
     res.clearCookie("ws_access", { ...base, path: "/api" });
-    res.clearCookie("ws_refresh", { ...base, path: "/api/v1/auth/refresh" });
+    res.clearCookie("ws_refresh", refreshCookie);
+    clearLegacyRefresh(res);
     res.clearCookie("ws_csrf", { ...base, httpOnly: false, path: "/" });
   };
   const issue = (res: Response, result: { accessToken: string; refreshToken: string; sessionId: string; expiresAt: Date }) => {
+    clearLegacyRefresh(res);
     res.cookie("ws_access", result.accessToken, { ...base, path: "/api", maxAge: 15 * 60_000 });
-    res.cookie("ws_refresh", result.refreshToken, { ...base, path: "/api/v1/auth/refresh", expires: result.expiresAt });
+    res.cookie("ws_refresh", result.refreshToken, { ...refreshCookie, expires: result.expiresAt });
     res.cookie("ws_csrf", csrfValue(config.AUTH_JWT_SECRET, result.sessionId),
       { ...base, httpOnly: false, path: "/", expires: result.expiresAt });
   };
@@ -60,16 +64,6 @@ export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) 
   };
   const requireAuth = requireAuthentication(sessions);
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  router.options(["/login", "/refresh", "/logout"], (req, res) => {
-    if (req.get("Origin") !== config.AUTH_TRUSTED_ORIGIN) { fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return; }
-    res.set({ "Access-Control-Allow-Origin": config.AUTH_TRUSTED_ORIGIN, "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token", "Access-Control-Allow-Methods": "POST" }).sendStatus(204);
-  });
-  router.use((req, res, next) => {
-    if (req.get("Origin") === config.AUTH_TRUSTED_ORIGIN) res.set({ "Access-Control-Allow-Origin": config.AUTH_TRUSTED_ORIGIN,
-      "Access-Control-Allow-Credentials": "true", Vary: "Origin" });
-    next();
-  });
   router.post("/login", async (req, res, next) => {
     if (!guard(req, res)) return;
     const parsed = loginBody.safeParse(req.body);
@@ -99,14 +93,27 @@ export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) 
   router.get("/me", requireAuth, (_req, res) => {
     res.json({ user: res.locals.auth.identity });
   });
-  router.post("/logout", (req, res, next) => { if (guard(req, res)) next(); }, requireAuth, async (req, res, next) => {
+  router.post(["/logout", "/refresh/logout"], async (req, res, next) => {
+    if (!guard(req, res)) return;
     try {
-      const auth = res.locals.auth as Awaited<ReturnType<typeof sessions.authenticate>>;
-      const proof = csrfValue(config.AUTH_JWT_SECRET, auth.sessionId);
-      if (!equal(req.get("X-CSRF-Token") ?? "", proof) || !equal(cookie(req, "ws_csrf") ?? "", proof)) {
-        fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return;
+      const access = cookie(req, "ws_access");
+      const auth = access ? await sessions.authenticate(access).catch((error: unknown) => {
+        if (!(error instanceof AuthenticationError)) throw error;
+      }) : undefined;
+      const header = req.get("X-CSRF-Token") ?? "";
+      const csrf = cookie(req, "ws_csrf") ?? "";
+      const requestId = String(res.getHeader("X-Request-Id"));
+      if (auth) {
+        const proof = csrfValue(config.AUTH_JWT_SECRET, auth.sessionId);
+        if (!equal(header, proof) || !equal(csrf, proof)) {
+          fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return;
+        }
+        await sessions.logout(auth.sessionId, auth.identity.id, requestId);
+      } else {
+        const refresh = cookie(req, "ws_refresh");
+        if (!refresh) { unauthorized(res); return; }
+        await sessions.logoutWithRefresh(refresh, requestId, header, csrf);
       }
-      await sessions.logout(auth.sessionId, auth.identity.id, String(res.getHeader("X-Request-Id")));
       clear(res);
       res.status(204).end();
     } catch (error) { if (error instanceof AuthenticationError) unauthorized(res); else next(error); }
