@@ -24,12 +24,12 @@ Prefer small changes with clear names and stable service boundaries. Put unrelat
 
 ## Run the CI checks locally
 
-The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. The stable job names are **Frontend**, **Express**, and **Python**. Docker, running services, and credentials are unnecessary for these checks. In PowerShell, use Node.js 24.15.0 and its bundled npm 11.12.1. From the repository root, run `npm.cmd ci`, then the relevant scripts below.
+The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. The stable job names are **Frontend**, **Express**, and **Python**. Express integration tests require an isolated PostgreSQL 17 service. In PowerShell, use Node.js 24.15.0 and npm 11.12.1. From the repository root, run `npm.cmd ci`, then the relevant scripts below.
 
 | Job | Local commands |
 | --- | --- |
 | Frontend | `npm.cmd run lint:web`, `npm.cmd run typecheck:web`, `npm.cmd run build:web` |
-| Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, `npm.cmd run build:api` |
+| Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, [isolated migrate and test:db](architecture/identity-database.md#author-deploy-and-test-a-migration), `npm.cmd run build:api` |
 
 For **Python**, first [set up the Python 3.11 environment](../README.md#run-analytics-locally) through the dependency installation step. Then run the following from `services/analytics`.
 

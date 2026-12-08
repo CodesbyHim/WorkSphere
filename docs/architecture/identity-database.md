@@ -1,0 +1,187 @@
+# Identity and tenancy database
+
+Express owns the PostgreSQL 17 schema and its migration history. Migration 1 stores global identity, organization membership, invitation state, session token lineage and security history. Organization and membership APIs use that schema without modifying the applied migration.
+
+## Organization and membership APIs
+
+Version 1 routes are mounted under `/api/v1/organizations` and require the existing cookie access session. Organization list/get results require an active membership and hide unavailable tenants as 404. Creation grants the creator owner membership in the same transaction. Only owners may update organization settings, list memberships or invitations, change roles, remove members, transfer ownership, or issue/revoke invitations. Invitation acceptance requires an authenticated identity whose canonical email matches the offer. Invitation tokens are 256-bit random values; only SHA-256 digests are stored and the plaintext is returned once at creation for the designated email integration milestone. No email is sent.
+
+Writes that can change authorization lock the organization row `FOR UPDATE`, then re-read the actor and target within the transaction. Role change, removal, ownership transfer and invitation acceptance serialize on that lock. A transfer promotes an enabled, unremoved member and demotes the acting owner to manager atomically. Direct self-demotion is rejected. An owner may remove their own membership only if another enabled, unremoved owner remains. The generic role endpoint cannot grant the owner role. Invitations are restricted to manager, member and auditor. Acceptance by an already-active member returns 409 and preserves the invitation and membership. Every successful organization, membership, transfer and invitation mutation inserts its audit event in the same transaction.
+
+Lists use stable UUID cursor pagination (default 50, maximum 100). Membership and invitation endpoints return only safe selected fields. Foreign and missing nested resource IDs share the same 404. Expired invitations must be resolved before reissue; acceptance is single-use and checks expiry, state and email while holding the tenant lock. External email delivery is deferred.
+
+## Organization authorization foundation
+
+`authorization/policy.ts` defines the approved owner, manager, member and auditor roles. Only an owner can manage organization settings, invitations, roles, teams, project creation and archive, explicit project grants, and organization security audit. All four roles can view their own membership. The platform administrator flag grants none of these tenant capabilities; a platform administrator needs an independent active membership. These capabilities are service policy names, not client claims or a new database permission system.
+
+`createOrganizationAuthorization` resolves each request against PostgreSQL using user ID, organization ID, unremoved membership, enabled user and unarchived organization. It never accepts a client role or permission. A missing or inaccessible organization returns the same 404, and an active member lacking a capability receives 403. Authentication failures return 401. Errors use the normal request-ID envelope. Invalid UUIDs fail closed. The reusable authentication and organization middleware place verified context in `res.locals`.
+
+The invitation lookup demonstrates resource scoping: authorize the caller first, then query by both invitation ID and verified organization ID. A foreign invitation and a missing invitation both return 404. Future repositories must apply the same tenant predicate to lists, counts, cursors, nested resources and mutations. A checked context is a snapshot, so mutation services must recheck and lock the actor's membership and relevant grants inside the write transaction. Do not use a previous request's context to authorize later writes. Revocation and role changes take effect on the next authorization query, without waiting for JWT expiry.
+
+Project and team persistence begins in migration 2; task persistence remains pending. Owners' organization capability to create/archive projects or manage grants does not by itself grant access to arbitrary project content. Team and project services enforce active membership, tenant/project scope, explicit grant checks and serialized writes. Team membership alone grants no project access. PostgreSQL RLS remains deferred under the approved architecture.
+
+## Teams and project access foundation
+
+Migration 2 adds `teams`, `team_memberships`, `projects`, and `project_memberships`. Teams and projects belong to one organization and expose `(organization_id, id)` keys. Roster and grant rows use compound foreign keys to the resource and organization membership, so a row cannot connect tenants. Project access exists only as an explicit project membership row; team roster membership creates no grant. Teams have unique canonical names per organization, projects have unique keys per organization, and archive timestamps preserve identities. Team roster rows are removed on departure; project grants retain `ended_at` history. All references use `ON DELETE RESTRICT`.
+
+### Team and project API (Task 018B)
+
+The versioned routes are mounted under `/api/v1/organizations/:organizationId` and require the existing cookie session and CSRF contract for mutations:
+
+| Method and path | Operation and access |
+| --- | --- |
+| `POST /teams`, `GET /teams`, `GET /teams/:teamId`, `PATCH /teams/:teamId` | Create/list/read/update teams. Active tenant members can list/read; only owners can create/update (`teams.manage`). |
+| `POST /teams/:teamId/memberships`, `GET /teams/:teamId/memberships`, `DELETE /teams/:teamId/memberships/:membershipId` | Enroll/list/remove roster members. Enrollment/removal requires owner permission and an active membership in that same organization. |
+| `POST /projects`, `GET /projects`, `GET /projects/:projectId`, `PATCH /projects/:projectId` | Create/list/read/update/archive projects. Only owners create. Creator receives an explicit initial project grant. All project reads and updates require an active organization membership and active explicit grant. Owners and managers with grants can update titles; only owners with grants can archive. |
+| `POST /projects/:projectId/grants`, `GET /projects/:projectId/grants`, `DELETE /projects/:projectId/grants/:membershipId` | Explicitly grant, list and revoke project access. Only owners can manage grants; targets must be active tenant memberships. Regranting an ended grant reuses its durable row and resets its grant time. |
+
+All resource reads include the organization predicate; inaccessible or foreign resources return the same 404. Active members without the required organization permission receive 403. Platform administrator status grants no tenant or project access. An auditor with a grant can read but cannot update; a member with a grant can read, with task-level member actions deferred to task APIs. A team roster never grants project access.
+
+A project PATCH with `archive: true` requires an owner with an active project grant and records `project.archived`. Archived projects disappear from normal project lists and detail, milestone, and task endpoints. Owners retain access to grant history through the grant listing.
+
+Every write locks the organization row and rechecks the actor, target membership, resource and (for project edits) active grant inside one PostgreSQL transaction. Project creation and its creator grant commit together. Team roster changes, explicit grants/revocations and project changes commit with allowlisted audit events. Removing an organization member deletes team roster rows and ends active project grants in the same transaction as membership removal; reactivating that stable membership does not restore either relationship. A future explicit grant is required. These services do not alter migration 2.
+
+## Password and credential services
+
+New passwords must contain 15–128 Unicode characters. They are used exactly as supplied: no trimming, case conversion or truncation. `hashPassword` produces Argon2id PHC verifiers with an independent 16-byte random salt, 19,456 KiB memory, two iterations and one lane. The API pins `argon2` 0.45.2 and verifies the native package in its compiled Linux image. Stored verifiers are checked for type, format and bounded cost before native verification; malformed verifiers fail closed. Verification runs at most two native jobs concurrently with a queue of 16; excess work receives a capacity error.
+
+The internal credential service trims and lowercases email before a Prisma lookup. It checks the password and rejects disabled users. Unknown users run a synthetic dummy verifier to reduce timing-based enumeration. Unknown users, wrong passwords, locked fixture verifiers and disabled users all produce the same generic authentication failure. Successful results contain only user ID, canonical email, display name and the platform administrator flag. No public registration is available.
+
+## Authentication and browser contract
+
+`POST /api/v1/auth/login` accepts JSON `{ "email": "...", "password": "..." }` and returns `{ "user": { "id", "normalizedEmail", "displayName", "platformAdmin" } }`. `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` accept an empty JSON object and return 204. `GET /api/v1/auth/me` returns the same safe user shape. All auth responses use `Cache-Control: no-store`; tokens never appear in JSON. Errors use the API's `{ error: { code, message, requestId } }` format. Authentication failures are generic 401; rate limits return 429 with `Retry-After: 60`; Redis failure returns a safe 503 and blocks authentication.
+
+The API sets `ws_access` as an HttpOnly, SameSite=Lax cookie on `/api` for 15 minutes, `ws_refresh` as an HttpOnly, SameSite=Lax cookie on `/api/v1/auth` until the session's absolute deadline, and a readable `ws_csrf` cookie on `/`. Production cookies are Secure. Send credentialed browser requests from the exact `AUTH_TRUSTED_ORIGIN`, with JSON content and the `ws_csrf` value in `X-CSRF-Token` for cookie-authenticated mutations. Login requires the trusted Origin and JSON content type. CORS handles valid preflight requests before authentication across `/api/v1` and grants credentialed access to the configured origin only. Actual mutations still check Origin and CSRF. Set `AUTH_TRUSTED_ORIGIN` without a trailing slash. The SameSite=Lax cookie policy requires the frontend and API to be same-site.
+
+The frontend must use **single-flight refresh**. Share one in-progress refresh promise among requests in a browser session and retry pending API calls after it completes. A spent credential submitted for refresh is treated as reuse, including a near-simultaneous duplicate. Reuse revokes the session and active refresh credential. Send users to sign-in after this failure. Logout uses a valid access cookie or falls back to a live, unspent refresh credential under the session lock. Both paths require session-bound CSRF proof, revoke the session, and clear cookies. Logout issues no new tokens. `POST /api/v1/auth/refresh/logout` also accepts cookies issued with the former refresh-only path. Login and refresh clear that legacy cookie when issuing the current one. `me` checks JWT claims and current session and user state.
+
+Access JWTs use pinned `jose` 6.2.18, HS256 only, a separate random 32-byte-or-larger base64url `AUTH_JWT_SECRET`, issuer `worksphere-api`, audience `worksphere-web`, subject, session ID, unique JWT ID, issue time and expiry. Refresh credentials contain 32 random bytes; PostgreSQL stores only their SHA-256 digests. Sessions expire seven days after creation, and rotation preserves that deadline. Rotation locks the session row, consumes the current token and inserts one successor in a transaction. Reuse revocation is returned as a transaction result and committed before the 401 response. Audit events record creation, revocation and reuse without secrets. Rate limits use Redis atomic minute buckets: login 20 attempts per source IP and 10 per canonical-email hash; refresh 60 per source IP. The API trusts the socket IP, not arbitrary forwarded headers. Use a trusted proxy configuration only after reviewing its deployment boundary.
+
+## Implemented relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ MEMBERSHIPS : joins
+    ORGANIZATIONS ||--o{ MEMBERSHIPS : contains
+    ORGANIZATIONS ||--o{ INVITATIONS : issues
+    MEMBERSHIPS ||--o{ INVITATIONS : sponsors
+    MEMBERSHIPS o|--o{ INVITATIONS : accepts
+    USERS ||--o{ AUTH_SESSIONS : opens
+    AUTH_SESSIONS ||--o{ REFRESH_TOKENS : groups
+    REFRESH_TOKENS o|--o| REFRESH_TOKENS : succeeds
+    ORGANIZATIONS o|--o{ AUDIT_EVENTS : scopes
+    USERS o|--o{ AUDIT_EVENTS : acts
+    MEMBERSHIPS o|--o{ AUDIT_EVENTS : authors
+```
+
+| Record | PostgreSQL guarantee | Application responsibility |
+| --- | --- | --- |
+| User and organization | Unique canonical email and slug. Writes must supply trimmed, lowercase email without whitespace. Platform administrator is a global flag. | Normalize email on entry. Verify user identity, email syntax and credential hashes. A platform administrator needs a separate authorized membership to read private tenant content. |
+| Membership | Unique organization/user pair, stable user and tenant identity, restricted role values. Foreign keys preserve referenced history when a member leaves. | Check active user, organization and membership on each request. Lock the organization for transfer, demotion or removal, and commit the successor owner and audit entry together. Protect each tenant's last active owner when disabling a global user. |
+| Invitation | Sponsor and optional accepter reference (organization, membership). State checks require the accepter on acceptance. Unique 32-byte token digest and one pending offer per canonical address per organization. | Generate and hash an unpredictable token. Verify identity, email, expiry and authority and consume the offer atomically. Explicitly resolve an expired pending offer before reissue. |
+| Session and refresh token | One session belongs to one user. Unique digest, same-session predecessor, immutable lineage, one successor per predecessor, and at most one unspent token per session. | Persist only a digest of a high-entropy token. Lock the session, consume the current token and insert its successor atomically. Revoke on reuse and retain spent digests throughout the applicable session lifetime and reuse-detection window. A 32-byte check validates representation. The issuing service must perform the hashing. |
+| Audit event | Member actors require both tenant and scoped membership. User/platform actors require a global user. System events carry neither actor FK. Global actions are allowlisted. A trigger rejects UPDATE, DELETE and TRUNCATE, including owner-issued ordinary DML. | Derive the actor, subject and tenant from the authorized mutation, allowlist details and commit the event with the change. Use a separate runtime login with SELECT/INSERT on audit and without DDL or table ownership. A privileged administrator can alter triggers. |
+
+Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
+
+Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members may comment, upload and edit permitted fields on assigned tasks once those services exist. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Notification target tables remain planned.
+
+## Milestones, tasks, activity and outbox (migration 3)
+
+Migration 3 adds `milestones`, `tasks`, `activity`, and `outbox_events`. Milestones and tasks carry organization and project IDs; compound foreign keys prevent linking a task to another project's milestone, parent, or assignee. Assignment also requires an active direct project grant, active eligible membership (`owner`, `manager`, or `member`) and enabled user when assigned. Ending a grant or membership still requires the future task service to unassign open work transactionally. A deferred constraint trigger rejects a second subtask level, including multirow writes; task identity and parent cannot change.
+
+Task status uses the PostgreSQL/Prisma `task_status` enum: `TODO` (default), `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `BLOCKED`. Priority uses `task_priority`: `LOW`, `MEDIUM` (default), `HIGH`, and `URGENT`. Both are required. `DONE` requires `completed_at`, and other statuses require it to be null. Creation accepts a validated initial status and sets completion time for `DONE`. Existing-task edits permit any distinct status transition. Entering `DONE` sets completion time; leaving it clears completion time. `version` starts at 1 and is exposed in task reads.
+
+Task 019's user edit endpoint is `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId`. Its strict JSON body requires positive safe integer `expectedVersion` and at least one of `title` (trimmed, 1–200 characters), `description` (up to 10,000 characters), `status`, `priority`, `dueOn` (valid ISO calendar date or null), `milestoneId` (same-project active milestone UUID or null), or `assigneeId` (active eligible direct project member UUID or null). Tenant, project, task identity, parent, version increment and completion timestamp are server controlled. Owners and managers with active explicit project grants can edit these fields. **Approved Task 019 policy:** a member with an active grant can change only `status` on a task currently assigned to that member; a mixed request with another field is denied in full. Auditors cannot mutate tasks. Platform administrator status adds no project access. Any distinct valid status transition is permitted; an unchanged status is a no-op.
+
+The mutation transaction locks the active organization row, rechecks active identity, membership, grant, project and scoped task, validates affected references, then performs one conditional update matching organization, project, task, `archived_at IS NULL` and `version = expectedVersion`. A successful state change increments the version exactly once and writes `task.updated` activity and a matching outbox event before commit. The activity delta records old and new values. An authorized visible task with a stale version returns HTTP 409 `{ "error": { "code": "CONFLICT", "message": "Task has changed. Reload it and reconcile your draft.", "requestId": "..." } }`; it does not return private task data, alter state or write an event. The client retains its draft and reloads through the authorized GET route. Missing or inaccessible scope returns 404; permitted scope with a forbidden operation returns 403. A request whose fields already equal current values, with the current expected version, returns 200 with the existing task and version, without activity or outbox. Repeating a prior request with its spent version returns 409 even if the values now match. Activity's unique task/version key and outbox's unique organization/activity/kind key deduplicate accepted event identities. Outbox dispatch and notification delivery remain separate work.
+
+### Task 018D API and authorization
+
+Versioned endpoints are mounted under `/api/v1/organizations/:organizationId/projects/:projectId`: `POST/GET /milestones`, `GET/PATCH /milestones/:milestoneId`, `POST/GET /tasks`, and `GET /tasks/:taskId`. Lists use UUID cursor pagination, a default limit of 50 and maximum of 100. Task lists filter by status, priority, assignee, milestone, parent and overdue state, and order by task UUID. Overdue means due before the current UTC date, incomplete and not archived. Responses select safe task and milestone fields; task reads include `version`.
+
+Every list, detail and nested operation checks active organization membership and an active explicit project grant. All four organization roles can read all milestones and tasks in that project. Team enrollment and platform administrator status grant no implicit access. Owners and managers with project access can create/update milestones and create tasks/subtasks with an eligible assignee. Auditors are read-only; members cannot create. Migration 3 has only milestone `title` and `due_on`, so those are the only editable milestone fields. Tenant, project and identity fields are never accepted from the body. Task creation validates same-project milestone/parent references, one-level subtask depth and active eligible assignees (`owner`, `manager`, `member`).
+
+Task creation and editing check scoped authorization before acquiring the organization lock and repeat the authoritative checks inside the transaction. Task creation commits the task, `task.created` activity and outbox event atomically. Revoking a project grant or removing a membership unassigns open tasks in that same serialized transaction, increments their versions and writes `task.assignment_revoked` activity/outbox pairs. Completed tasks preserve their historical assignee. Reopening revalidates the effective assignee and returns 400 when an ineligible assignee would remain. Include an explicit unassignment or eligible replacement in the same versioned edit. Activity preserves the old completion timestamp and any assignment change. Milestone writes have no task-activity side effect.
+
+Activity is append only for the runtime writer and by trigger. A tenant/project-scoped task reference and member actor protect attribution; at most one activity row can claim each task's accepted version. Outbox rows reference an activity in the same tenant and have a stable event UUID and unique `(organization_id, activity_id, kind)` identity. Their identity and payload are immutable. Retry count, next attempt, lease token/deadline, terminal timestamp and sanitized error code support later dispatch and recovery. Partial indexes cover actionable events and expiring leases. Task status/project, assignee/deadline, overdue, parent, milestone, and project/task activity history indexes support scoped reads. Task reads, creation and conditional edits exist; dispatch remains future work.
+
+## Generate and build
+
+Use the repository root lockfile and the API workspace. The CLI, client and adapter are pinned to 7.10.1. The client generator writes ESM TypeScript with .js import specifiers into the ignored `services/api/src/generated/prisma` directory. TypeScript compiles it into `dist`. The dev, typecheck, test, seed and build scripts regenerate the client. Generation requires no database connection or credentials.
+
+```powershell
+npm.cmd ci
+npm.cmd run db:validate --workspace=@worksphere/api
+npm.cmd run db:generate --workspace=@worksphere/api
+npm.cmd run typecheck:api
+npm.cmd run build:api
+```
+
+The API injects one Prisma client backed by its existing five-connection pg pool. Readiness queries that pool directly. Shutdown drains HTTP, disconnects Redis and Prisma, and closes the external pg pool once. The migration CLI runs in a separate process with its own directly supplied connection.
+
+### Prisma CLI dependency security
+
+Prisma CLI, Client and adapter remain pinned to 7.10.1. Its `@prisma/config@7.10.1` package pins `effect@3.20.0`, which is affected by [GHSA-7589-6fvf-x4pw](https://github.com/Effect-TS/effect/security/advisories/GHSA-7589-6fvf-x4pw). The root manifest directly lists `@prisma/config@7.10.1` as a development dependency and overrides only its Effect edge to patched `3.22.6`. This direct reference makes npm 11.12.1 apply the override across the workspace link; a root override alone was ignored. Remove the workaround when Prisma publishes a compatible patched config dependency and verify the resulting lockfile and both audits before doing so.
+
+The affected path is Prisma CLI and migration/build tooling. The production API image's dependency-only install does not contain Effect. Before remediation, both full `npm audit` and `npm audit --omit=dev` reported three high findings through the same transitive chain; the latter report reflected lockfile classification rather than Effect being present in the production image. After remediation, both audits reported zero findings. A clean root `npm ci` installed Effect 3.22.6; Prisma validation, generation, migration status and the API and database suites passed. The migration image contains Effect 3.22.6 and returned up-to-date status against the existing development database. This override is a compatibility workaround until the upstream pin changes; keep the normal dependency review on future Prisma updates.
+
+## Author, deploy and test a migration
+
+Use a dedicated local PostgreSQL 17 cluster with fresh storage on a separate loopback port. Provision empty databases named `worksphere_verify`, `worksphere_shadow` and `worksphere_test`. For example, with an isolated PostgreSQL container named `worksphere-schema-check` and its local administrative login `postgres`, run the following once after it is ready.
+
+```powershell
+docker exec worksphere-schema-check createdb -U postgres worksphere_verify
+docker exec worksphere-schema-check createdb -U postgres worksphere_shadow
+docker exec worksphere-schema-check createdb -U postgres worksphere_test
+```
+
+Supply direct PostgreSQL URLs through process environment variables. Encode credential components and use a secret store or ignored local configuration. An explicit Node invocation such as `node --env-file=.env node_modules/prisma/build/index.js migrate status --config services/api/prisma.config.ts` loads a local environment file from the repository root. The npm migration scripts read the caller's environment.
+
+| Variable | Purpose |
+| --- | --- |
+| MIGRATION_DATABASE_URL | Direct DDL login for the explicitly selected database. Use the verification database while authoring. Use a dedicated deployment credential for release. |
+| SHADOW_DATABASE_URL | Authoring only. Use the separate loopback worksphere_shadow database alongside worksphere_verify. Unset this for other targets. |
+| TEST_DATABASE_URL | Restricted test-writer login on loopback worksphere_test. The suite validates the URL and checks current_database() before setup. |
+| SEED_DATABASE_URL | Explicit fixture login on loopback worksphere_verify or worksphere_test. The seeder checks the server database before writes. |
+
+1. **Author a future change.** Set the verification and shadow URLs. Run `npm.cmd run db:migrate:dev -w @worksphere/api -- --create-only --name change_name`. Review generated SQL, indexes, constraints, triggers, transaction boundaries and data impact. Apply the reviewed SQL to verification with `npm.cmd run db:migrate:dev -w @worksphere/api`. Stop and investigate any drift or reset prompt. The existing initial migration can be replayed directly.
+2. **Replay from empty.** Unset the shadow URL, select the integration database as the migration target and verify its database name, port, cluster and role. Run the commands below. On a repeated deploy, expect no pending migrations.
+
+```powershell
+npm.cmd run db:deploy -w @worksphere/api
+npm.cmd run db:status -w @worksphere/api
+npm.cmd run db:deploy -w @worksphere/api
+```
+
+3. **Provision the test writer once per isolated cluster.** Run the test-role SQL in the migrated worksphere_test database as the migrator. It grants business-table DML and limits audit access to SELECT/INSERT. On local SCRAM installations set the test writer's password using the interactive psql password prompt. Use its URL for TEST_DATABASE_URL and SEED_DATABASE_URL. CI uses trust authentication only in its ephemeral PostgreSQL service, published on runner loopback.
+
+```powershell
+Get-Content -Raw services/api/tests/database-role.sql | docker exec -i worksphere-schema-check psql -X -v ON_ERROR_STOP=1 -U postgres -d worksphere_test
+docker exec -it worksphere-schema-check psql -X -U postgres -d worksphere_test -c '\password worksphere_fixture_writer'
+npm.cmd run db:seed -w @worksphere/api
+npm.cmd run db:seed -w @worksphere/api
+npm.cmd run test:db -w @worksphere/api
+npm.cmd run test:api
+```
+
+The seed serializes concurrent runs and uses stable IDs in one transaction. Expect two organizations, six users, six memberships covering all four roles, one expired invitation and one audit event. The fixtures include a former member and a platform administrator with no tenant grant. One user is a manager in Cobalt and a member in Willow. Seeded identities have a locked password verifier. The expired invitation contains only a digest. The suite rolls back individual test writes and retains the synthetic fixtures.
+
+4. **Deploy to a retained database.** After isolated verification, check the direct target with `SELECT current_database(), current_user` and match host, port and cluster to the intended deployment. Inspect existing tables and migration history. Run deploy once and check status in a serialized migration job before rolling out the API. For Docker, build the API Dockerfile with `--target migrate` and run that image on the database network with MIGRATION_DATABASE_URL injected. Its default command deploys committed migrations. The API runtime image starts the server independently.
+
+## Recovery
+
+Migration 1 wraps DDL in a PostgreSQL transaction. On failure stop the rollout, inspect the actual schema and the failed row in _prisma_migrations, and check whether the transaction rolled back. Verify any repair on an isolated copy first. Use `prisma migrate resolve --rolled-back <name>` only after confirming or restoring the prior database state, or `--applied` only after verifying an independently completed repair. Resolve updates migration history. Re-deploy reviewed SQL and check catalog constraints and known rows. For data loss, restore backup/PITR to a separate database, verify contents and plan cutover. App rollback requires schema compatibility. Keep applied migration files immutable and use a new migration for later changes.
+
+The Express CI job exercises the real database suite. API tests with injected readiness checks remain runnable independently. The [initial SQL](../../services/api/prisma/migrations/20261206131311_identity_tenancy/migration.sql) is authoritative for checks, filtered unique indexes and triggers that extend the [Prisma schema](../../services/api/prisma/schema.prisma).
+
+## Local verification on 6 December 2026
+
+| Check | Observed result |
+| --- | --- |
+| PostgreSQL 17.12 migration | Applied to an empty verification database using a separate shadow, then to an empty integration database. Repeat deploy had no pending migrations. Development deploy succeeded after its cluster and existing volume were identified. All three catalogs contained seven application tables, 38 named constraints, 17 explicit indexes and three enabled triggers. |
+| Fixtures and tests | Repeated seeds retained two organizations, six users, six memberships, one expired invitation and one audit event. The restricted test writer passed 29 database checks. The Express suite passed 43 tests. API lint, typecheck, validation, generation and build passed locally. |
+| Runtime and pool | Native tsx, compiled Windows Node 24.15.0 and Linux Node 24.23.0 under UID 1000 each queried both fixture organizations. The shared-pool test observed readiness and Prisma acquiring from the same pg pool. Concurrent close and simulated Prisma shutdown failure each ended the pool once. |
+| Recovery drill | Stopping the isolated PostgreSQL container returned readiness 503 and liveness 200. Restart restored readiness 200. The verification API exited 0 after SIGTERM. All five original Compose services retained their identities and were healthy after the drill. |
+
+Hosted CI for this database change remains pending.

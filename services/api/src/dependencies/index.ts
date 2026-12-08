@@ -1,4 +1,6 @@
 import { Redis } from "ioredis";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../generated/prisma/client.js";
 import type { ApiEnvironment } from "../config/env.js";
 import { analyticsReady } from "./analytics.js";
 import { createPostgresPool } from "./postgres.js";
@@ -11,6 +13,7 @@ export interface DependencyChecks {
 
 export function createDependencies(config: ApiEnvironment) {
   const pool = createPostgresPool(config);
+  const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { disposeExternalPool: false }) });
   const redis = new Redis({
     host: config.REDIS_HOST,
     port: config.REDIS_PORT,
@@ -42,11 +45,19 @@ export function createDependencies(config: ApiEnvironment) {
     analytics: (requestId) => analyticsReady(config.ANALYTICS_BASE_URL, requestId),
   };
 
+  let closing: Promise<void> | undefined;
+  async function closeConnections() {
+    redis.disconnect();
+    try {
+      await prisma.$disconnect();
+    } finally {
+      await pool.end();
+    }
+  }
   return {
     checks,
-    async close() {
-      redis.disconnect();
-      await pool.end();
-    },
+    prisma,
+    redis,
+    close: () => closing ??= closeConnections(),
   };
 }

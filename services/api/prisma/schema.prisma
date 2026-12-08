@@ -1,0 +1,309 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "ts"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+  BLOCKED
+
+  @@map("task_status")
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+
+  @@map("task_priority")
+}
+
+model User {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  normalizedEmail String       @unique @map("normalized_email")
+  displayName     String       @map("display_name")
+  passwordHash    String       @map("password_hash")
+  platformAdmin   Boolean      @default(false) @map("platform_admin")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  disabledAt      DateTime?    @map("disabled_at") @db.Timestamptz(3)
+  memberships     Membership[]
+  sessions        AuthSession[]
+  auditEvents     AuditEvent[]
+
+  @@map("users")
+}
+
+model Organization {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug        String       @unique
+  name        String
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt  DateTime?    @map("archived_at") @db.Timestamptz(3)
+  memberships Membership[]
+  invitations Invitation[]
+  auditEvents AuditEvent[]
+  teams Team[]
+  projects Project[]
+  milestones Milestone[]
+  tasks Task[]
+  activity Activity[]
+  outboxEvents OutboxEvent[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  role           String
+  joinedAt       DateTime     @default(now()) @map("joined_at") @db.Timestamptz(3)
+  removedAt      DateTime?    @map("removed_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sponsored      Invitation[] @relation("Sponsor")
+  accepted       Invitation[] @relation("AcceptedMember")
+  auditEvents    AuditEvent[]
+  teamMemberships TeamMembership[]
+  projectMemberships ProjectMembership[]
+  activity Activity[]
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId, removedAt])
+  @@index([organizationId, role])
+  @@map("memberships")
+}
+
+model Invitation {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String       @map("organization_id") @db.Uuid
+  normalizedEmail  String       @map("normalized_email")
+  offeredRole      String       @map("offered_role")
+  inviterId        String       @map("inviter_id") @db.Uuid
+  acceptedMemberId String?      @map("accepted_member_id") @db.Uuid
+  tokenDigest      Bytes        @unique @map("token_digest")
+  state            String       @default("pending")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime     @map("expires_at") @db.Timestamptz(3)
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  inviter          Membership   @relation("Sponsor", fields: [organizationId, inviterId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  acceptedMember   Membership?  @relation("AcceptedMember", fields: [organizationId, acceptedMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, state, expiresAt])
+  @@map("invitations")
+}
+
+model AuthSession {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime?      @map("revoked_at") @db.Timestamptz(3)
+  revokeReason String?        @map("revoke_reason")
+  user         User           @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tokens       RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model RefreshToken {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId     String         @map("session_id") @db.Uuid
+  digest        Bytes          @unique
+  predecessorId String?        @map("predecessor_id") @db.Uuid
+  issuedAt      DateTime       @default(now()) @map("issued_at") @db.Timestamptz(3)
+  expiresAt     DateTime       @map("expires_at") @db.Timestamptz(3)
+  usedAt        DateTime?      @map("used_at") @db.Timestamptz(3)
+  session       AuthSession    @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  predecessor   RefreshToken?  @relation("Rotation", fields: [sessionId, predecessorId], references: [sessionId, id], onDelete: Restrict, onUpdate: Restrict)
+  successors    RefreshToken[] @relation("Rotation")
+
+  @@unique([sessionId, id])
+  @@map("refresh_tokens")
+}
+
+model AuditEvent {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String?       @map("organization_id") @db.Uuid
+  actorKind      String        @map("actor_kind")
+  actorMemberId  String?       @map("actor_member_id") @db.Uuid
+  actorUserId    String?       @map("actor_user_id") @db.Uuid
+  action         String
+  subjectType    String        @map("subject_type")
+  subjectKey     String?       @map("subject_key") @db.Uuid
+  requestId      String        @map("request_id")
+  occurredAt     DateTime      @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  detail         Json          @default("{}")
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorMember    Membership?   @relation(fields: [organizationId, actorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  actorUser      User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, occurredAt, id])
+  @@index([actorUserId, occurredAt])
+  @@map("audit_events")
+}
+
+model Team {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  name String
+  canonicalName String @map("canonical_name")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberships TeamMembership[]
+  @@unique([organizationId, canonicalName])
+  @@unique([organizationId, id])
+  @@index([organizationId, archivedAt, id])
+  @@map("teams")
+}
+
+model TeamMembership {
+  organizationId String @map("organization_id") @db.Uuid
+  teamId String @map("team_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  joinedAt DateTime @default(now()) @map("joined_at") @db.Timestamptz(3)
+  team Team @relation(fields: [organizationId, teamId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  member Membership @relation(fields: [organizationId, memberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@id([organizationId, teamId, memberId])
+  @@index([organizationId, memberId])
+  @@map("team_memberships")
+}
+
+model Project {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectKey String @map("project_key")
+  title String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  memberships ProjectMembership[]
+  milestones Milestone[]
+  tasks Task[]
+  activity Activity[]
+  @@unique([organizationId, projectKey])
+  @@unique([organizationId, id])
+  @@index([organizationId, archivedAt, id])
+  @@map("projects")
+}
+
+model ProjectMembership {
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  grantedAt DateTime @default(now()) @map("granted_at") @db.Timestamptz(3)
+  endedAt DateTime? @map("ended_at") @db.Timestamptz(3)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  member Membership @relation(fields: [organizationId, memberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  assignedTasks Task[]
+  @@id([organizationId, projectId, memberId])
+  @@index([organizationId, memberId, endedAt, projectId])
+  @@map("project_memberships")
+}
+
+model Milestone {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  title String
+  dueOn DateTime? @map("due_on") @db.Date
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  tasks Task[]
+  @@unique([organizationId, projectId, id])
+  @@index([organizationId, projectId, dueOn, id])
+  @@map("milestones")
+}
+
+model Task {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  title String
+  description String @default("")
+  status TaskStatus @default(TODO)
+  priority TaskPriority @default(MEDIUM)
+  version Int @default(1)
+  dueOn DateTime? @map("due_on") @db.Date
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  parentId String? @map("parent_id") @db.Uuid
+  milestoneId String? @map("milestone_id") @db.Uuid
+  assigneeId String? @map("assignee_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  parent Task? @relation("Subtasks", fields: [organizationId, projectId, parentId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  subtasks Task[] @relation("Subtasks")
+  milestone Milestone? @relation(fields: [organizationId, projectId, milestoneId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  assignee ProjectMembership? @relation(fields: [organizationId, projectId, assigneeId], references: [organizationId, projectId, memberId], onDelete: Restrict, onUpdate: Restrict)
+  activity Activity[]
+  @@unique([organizationId, projectId, id])
+  @@index([organizationId, projectId, status, updatedAt, id])
+  @@index([organizationId, assigneeId, dueOn, id])
+  @@index([organizationId, projectId, parentId])
+  @@index([organizationId, projectId, milestoneId])
+  @@map("tasks")
+}
+
+model Activity {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  taskId String? @map("task_id") @db.Uuid
+  actorMemberId String? @map("actor_member_id") @db.Uuid
+  actorKind String @map("actor_kind")
+  kind String
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  acceptedVersion Int? @map("accepted_version")
+  delta Json @default("{}")
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  task Task? @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  actorMember Membership? @relation(fields: [organizationId, actorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  outboxEvents OutboxEvent[]
+  @@unique([organizationId, id])
+  @@index([organizationId, projectId, occurredAt, id])
+  @@index([organizationId, projectId, taskId, occurredAt, id])
+  @@map("activity")
+}
+
+model OutboxEvent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  activityId String @map("activity_id") @db.Uuid
+  kind String
+  payloadVersion Int @default(1) @map("payload_version")
+  payload Json @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  state String @default("pending")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken String? @map("lease_token") @db.Uuid
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+  errorCode String? @map("error_code")
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  activity Activity @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([organizationId, id])
+  @@unique([organizationId, activityId, kind])
+  @@map("outbox_events")
+}

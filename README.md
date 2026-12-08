@@ -4,6 +4,8 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 
 The Next.js landing page displays core API readiness. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Application workflows and analytics calculations are planned.
 
+The first PostgreSQL migration implements the identity and organization tables. See the [database schema, migration, seed and test guide](docs/architecture/identity-database.md).
+
 ## Planned capabilities
 
 - Manage organizations, teams, invitations, and role-based access.

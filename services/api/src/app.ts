@@ -3,15 +3,19 @@ import type { DependencyChecks } from "./dependencies/index.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestId } from "./middleware/request-id.js";
+import { browserCors } from "./middleware/browser-cors.js";
 import { createRoutes } from "./routes/index.js";
+import type { AuthDependencies } from "./routes/auth.routes.js";
 
-export function createApp(checks: DependencyChecks, isReady: () => boolean = () => true) {
+export function createApp(checks: DependencyChecks, isReady: () => boolean = () => true, auth?: AuthDependencies) {
   const app = express();
 
   app.disable("x-powered-by");
   app.use(requestId);
+  app.use("/api/v1/auth", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  if (auth) app.use("/api/v1", browserCors(auth.config.AUTH_TRUSTED_ORIGIN));
   app.use(express.json({ limit: "100kb" }));
-  app.use(createRoutes(checks, isReady));
+  app.use(createRoutes(checks, isReady, auth));
   app.use(notFound);
   app.use(errorHandler);
 

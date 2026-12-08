@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { parseEnvironment } from "./config/env.js";
 import { createDependencies } from "./dependencies/index.js";
+import { createSessionService } from "./identity/sessions.js";
 
 function startServer() {
   const environment = parseEnvironment(process.env);
@@ -16,7 +17,9 @@ function startServer() {
   const dependencies = createDependencies(environment.data);
   let shuttingDown = false;
   const server = createServer();
-  server.on("request", createApp(dependencies.checks, () => server.listening && !shuttingDown));
+  server.on("request", createApp(dependencies.checks, () => server.listening && !shuttingDown,
+    { sessions: createSessionService(dependencies.prisma, environment.data.AUTH_JWT_SECRET),
+      redis: dependencies.redis, config: environment.data, prisma: dependencies.prisma }));
 
   server.once("error", (error: NodeJS.ErrnoException) => {
     console.error(error.code === "EADDRINUSE" ? "API address is already in use." : "API server could not start.");

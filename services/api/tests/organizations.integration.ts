@@ -1,0 +1,198 @@
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import request from "supertest";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { beforeAll, afterAll, expect, it } from "vitest";
+import { PrismaClient } from "../src/generated/prisma/client.js";
+import { localDatabase } from "../prisma/targets.js";
+import { seedFixtures } from "../prisma/fixtures.js";
+import { createOrganizationService } from "../src/organizations/service.js";
+import { createApp } from "../src/app.js";
+import { parseEnvironment } from "../src/config/env.js";
+import { AuthenticationError } from "../src/identity/credentials.js";
+import type { AuthDependencies } from "../src/routes/auth.routes.js";
+
+const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, max: 8 }) });
+const service = createOrganizationService(prisma);
+const secret = Buffer.alloc(32, 7).toString("base64url");
+const configResult = parseEnvironment({ POSTGRES_PASSWORD: "fixture", REDIS_PASSWORD: "fixture", AUTH_JWT_SECRET: secret,
+  AUTH_TRUSTED_ORIGIN: "http://localhost:3000" });
+if (!configResult.success) throw new Error("Invalid integration configuration");
+const users = {
+  owner: "00000000-013b-4000-8000-000000000011", willowOwner: "00000000-013b-4000-8000-000000000012",
+  manager: "00000000-013b-4000-8000-000000000013", auditor: "00000000-013b-4000-8000-000000000014",
+};
+const organizations = { cobalt: "00000000-013b-4000-8000-000000000001", willow: "00000000-013b-4000-8000-000000000002" };
+const origin = "http://localhost:3000";
+let actingUser = users.owner;
+const sessionId = randomUUID();
+const csrf = createHmac("sha256", Buffer.from(secret, "base64url")).update(`csrf:${sessionId}`).digest("base64url");
+const sessions = { authenticate: async () => ({ identity: { id: actingUser }, sessionId }) };
+const app = createApp({ postgres: async () => true, redis: async () => true, analytics: async () => true }, () => true,
+  { sessions, redis: {} as never, config: configResult.data, prisma } as unknown as AuthDependencies);
+const mutation = (method: "post" | "patch" | "delete", path: string) => request(app)[method](path).set("Origin", origin)
+  .set("X-CSRF-Token", csrf).set("Cookie", [`ws_access=fake`, `ws_csrf=${csrf}`]).set("Content-Type", "application/json");
+const createOrg = (userId = users.owner) => service.create(userId, `Integration ${randomUUID()}`, "organization-integration");
+const addMember = (organizationId: string, userId: string, role = "member") => prisma.membership.create({ data: { organizationId, userId, role } });
+const addUser = (email = `${randomUUID()}@example.test`) => prisma.user.create({ data: { normalizedEmail: email, displayName: "Test invitee", passwordHash: "!" } });
+const makeInvite = (orgId: string, email: string, role = "member") => service.invite(users.owner, orgId, email, role, "invitation-integration");
+
+beforeAll(async () => {
+  const [db] = await prisma.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+  expect(db.name).toBe("worksphere_test");
+  await seedFixtures(url.href);
+});
+afterAll(async () => { await prisma.$disconnect(); });
+
+it("creates an organization with its initial owner and transactional audit event", async () => {
+  const result = await createOrg();
+  const owner = await prisma.membership.findUniqueOrThrow({ where: { organizationId_userId: { organizationId: result.id, userId: users.owner } } });
+  expect(owner.role).toBe("owner");
+  expect(await prisma.auditEvent.count({ where: { organizationId: result.id, action: "organization.created" } })).toBe(1);
+});
+
+it("lists only the caller's active tenants and hides cross-tenant retrieval", async () => {
+  expect((await service.list(users.owner)).map(x => x.id)).toContain(organizations.cobalt);
+  await expect(service.get(users.owner, organizations.willow)).rejects.toMatchObject({ status: 404 });
+  await expect(service.get(users.willowOwner, organizations.cobalt)).rejects.toMatchObject({ status: 404 });
+});
+
+it("allows owner membership changes and denies managers and auditors", async () => {
+  const candidate = await addUser(); const member = await addMember(organizations.cobalt, candidate.id);
+  await service.changeRole(users.owner, organizations.cobalt, member.id, "auditor", "membership-integration");
+  await expect(service.changeRole(users.manager, organizations.cobalt, member.id, "owner", "denied"))
+    .rejects.toMatchObject({ status: 403 });
+  await expect(service.remove(users.auditor, organizations.cobalt, member.id, "denied"))
+    .rejects.toMatchObject({ status: 403 });
+  await expect(service.invite(users.manager, organizations.cobalt, "new@example.test", "member", "denied"))
+    .rejects.toMatchObject({ status: 403 });
+  expect(await prisma.auditEvent.count({ where: { organizationId: organizations.cobalt, subjectKey: member.id, action: "membership.role_changed", requestId: "membership-integration" } })).toBe(1);
+});
+
+it("rejects invitation-based owner escalation", async () => {
+  await expect(makeInvite(organizations.cobalt, `${randomUUID()}@example.test`, "owner"))
+    .rejects.toMatchObject({ status: 400 });
+});
+
+it("requires the transfer operation to grant an owner role", async () => {
+  const org = await createOrg(); const invitee = await addUser(); const member = await addMember(org.id, invitee.id);
+  await expect(service.changeRole(users.owner, org.id, member.id, "owner", "role-escalation"))
+    .rejects.toMatchObject({ status: 409 });
+  expect((await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).role).toBe("member");
+});
+
+it("protects the last active owner from demotion and removal", async () => {
+  const org = await createOrg(); const member = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id } });
+  await expect(service.changeRole(users.owner, org.id, member.id, "manager", "last-owner"))
+    .rejects.toMatchObject({ status: 409 });
+  await expect(service.remove(users.owner, org.id, member.id, "last-owner"))
+    .rejects.toMatchObject({ status: 409 });
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: { in: ["membership.role_changed", "membership.removed"] } } })).toBe(0);
+});
+
+it("transfers ownership atomically and records the matching audit event", async () => {
+  const org = await createOrg(); const invitee = await addUser(); const target = await addMember(org.id, invitee.id);
+  await service.transfer(users.owner, org.id, target.id, "transfer-integration");
+  expect((await prisma.membership.findMany({ where: { organizationId: org.id, removedAt: null }, orderBy: { role: "asc" } })).map(m => m.role).sort()).toEqual(["manager", "owner"]);
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: "organization.ownership_transferred", requestId: "transfer-integration" } })).toBe(1);
+});
+
+it("creates hashed invitations and accepts only for the matching identity once", async () => {
+  const org = await createOrg(); const invitee = await addUser();
+  const result = await makeInvite(org.id, invitee.normalizedEmail);
+  expect(Buffer.from(result.token, "base64url")).toHaveLength(32);
+  const row = await prisma.invitation.findUniqueOrThrow({ where: { id: result.invitation.id } });
+  expect(Buffer.from(row.tokenDigest)).toEqual(createHash("sha256").update(result.token).digest());
+  expect(JSON.stringify(row)).not.toContain(result.token);
+  await expect(service.accept(users.owner, result.token, "wrong-identity")).rejects.toMatchObject({ status: 404 });
+  await expect(service.accept(invitee.id, result.token, "accept-integration")).resolves.toMatchObject({ organizationId: org.id, role: "member" });
+  await expect(service.accept(invitee.id, result.token, "duplicate-accept")).rejects.toMatchObject({ status: 409 });
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: "invitation.accepted", requestId: "accept-integration" } })).toBe(1);
+});
+
+it("preserves ownership and the pending invitation when the invitee is already active", async () => {
+  const org = await createOrg();
+  const invitee = await addUser();
+  const offer = await makeInvite(org.id, invitee.normalizedEmail);
+  const member = await addMember(org.id, invitee.id);
+  await service.transfer(users.owner, org.id, member.id, "transfer-before-accept");
+  await expect(service.accept(invitee.id, offer.token, "active-invitee")).rejects.toMatchObject({ status: 409 });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).toMatchObject({ role: "owner", removedAt: null });
+  expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } }))
+    .toMatchObject({ state: "pending", acceptedMemberId: null, resolvedAt: null });
+  expect(await prisma.auditEvent.count({ where: { requestId: "active-invitee", organizationId: org.id } })).toBe(0);
+});
+
+it("rejects a disabled transfer target and excludes disabled co-owners from last-owner protection", async () => {
+  const org = await createOrg();
+  const owner = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id, userId: users.owner } });
+  const disabled = await addUser();
+  const successor = await addMember(org.id, disabled.id, "owner");
+  await prisma.user.update({ where: { id: disabled.id }, data: { disabledAt: new Date() } });
+  await expect(service.transfer(users.owner, org.id, successor.id, "disabled-transfer")).rejects.toMatchObject({ status: 404 });
+  await expect(service.remove(users.owner, org.id, owner.id, "last-enabled-owner")).rejects.toMatchObject({ status: 409 });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ role: "owner", removedAt: null });
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, requestId: { in: ["disabled-transfer", "last-enabled-owner"] } } })).toBe(0);
+});
+
+it("rejects expired and revoked invitations", async () => {
+  const org = await createOrg(); const expiredUser = await addUser();
+  const expired = await makeInvite(org.id, expiredUser.normalizedEmail);
+  await prisma.$executeRaw`UPDATE invitations SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day' WHERE id = ${expired.invitation.id}::uuid`;
+  await expect(service.accept(expiredUser.id, expired.token, "expired" )).rejects.toMatchObject({ status: 409 });
+  const revokedUser = await addUser(); const revoked = await makeInvite(org.id, revokedUser.normalizedEmail);
+  await service.revoke(users.owner, org.id, revoked.invitation.id, "revoke-integration");
+  await expect(service.accept(revokedUser.id, revoked.token, "revoked" )).rejects.toMatchObject({ status: 409 });
+});
+
+it("serializes simultaneous acceptance so a token is consumed once", async () => {
+  const org = await createOrg(); const invitee = await addUser(); const invite = await makeInvite(org.id, invitee.normalizedEmail);
+  const outcomes = await Promise.allSettled([service.accept(invitee.id, invite.token, "parallel-accept"), service.accept(invitee.id, invite.token, "parallel-accept")]);
+  expect(outcomes.filter(x => x.status === "fulfilled")).toHaveLength(1);
+  expect(outcomes.filter(x => x.status === "rejected")).toHaveLength(1);
+  expect(await prisma.membership.count({ where: { organizationId: org.id, userId: invitee.id, removedAt: null } })).toBe(1);
+  expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: "invitation.accepted", requestId: "parallel-accept" } })).toBe(1);
+});
+
+it("serializes concurrent owner transfer and removal, preserving an owner", async () => {
+  const org = await createOrg(); const secondOwner = await addUser(); const target = await addMember(org.id, secondOwner.id, "owner");
+  const outcomes = await Promise.allSettled([service.transfer(users.owner, org.id, target.id, "parallel-transfer"), service.remove(users.owner, org.id, (await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id, userId: users.owner } })).id, "parallel-remove")]);
+  expect(outcomes.some(x => x.status === "fulfilled")).toBe(true);
+  expect(await prisma.membership.count({ where: { organizationId: org.id, role: "owner", removedAt: null } })).toBeGreaterThanOrEqual(1);
+});
+
+it("rechecks actor membership after serialized revocation and leaves no audit for rejected writes", async () => {
+  const org = await createOrg(); const ownerMember = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id } });
+  const secondOwnerUser = await addUser(); const secondOwner = await addMember(org.id, secondOwnerUser.id, "owner");
+  const operations = await Promise.allSettled([service.remove(users.owner, org.id, ownerMember.id, "self-revoke"), service.changeRole(users.owner, org.id, secondOwner.id, "manager", "revoked-actor-write")]);
+  expect(operations.some(x => x.status === "rejected" && [404, 409].includes((x.reason as { status?: number }).status ?? 0))).toBe(true);
+  expect(await prisma.membership.count({ where: { organizationId: org.id, role: "owner", removedAt: null } })).toBeGreaterThanOrEqual(1);
+  const writeAudit = await prisma.auditEvent.count({ where: { organizationId: org.id, requestId: "revoked-actor-write" } });
+  expect(writeAudit).toBe(operations[1]?.status === "fulfilled" ? 1 : 0);
+});
+
+it("exercises endpoint authentication, CSRF, validation, isolation and owner authorization", async () => {
+  const noAuth = createApp({ postgres: async () => true, redis: async () => true, analytics: async () => true }, () => true,
+    { sessions: { authenticate: async () => { throw new AuthenticationError(); } }, redis: {} as never, config: configResult.data, prisma } as unknown as AuthDependencies);
+  await request(noAuth).get("/api/v1/organizations").expect(401);
+  await request(app).post("/api/v1/organizations").set("Origin", origin).set("Cookie", "ws_access=fake").send({ name: "CSRF test" }).expect(403);
+  await mutation("post", "/api/v1/organizations").send({ name: "" }).expect(400);
+  const created = await mutation("post", "/api/v1/organizations").send({ name: `API ${randomUUID()}` }).expect(201);
+  const orgId = created.body.organization.id as string;
+  const listed = await request(app).get("/api/v1/organizations").set("Cookie", "ws_access=fake").expect(200);
+  expect(listed.body.data.some((row: { id: string }) => row.id === orgId)).toBe(true);
+  await request(app).get(`/api/v1/organizations/${orgId}/memberships`).set("Cookie", "ws_access=fake").expect(200);
+  await request(app).get(`/api/v1/organizations/${organizations.willow}`).set("Cookie", "ws_access=fake").expect(404);
+  actingUser = users.manager;
+  await mutation("patch", `/api/v1/organizations/${organizations.cobalt}/memberships/00000000-013b-4000-8000-000000000021`).send({ role: "owner" }).expect(403);
+  actingUser = users.owner;
+  const apiInvitee = await addUser();
+  const issued = await mutation("post", `/api/v1/organizations/${orgId}/invitations`).send({ email: apiInvitee.normalizedEmail, role: "member" }).expect(201);
+  expect(issued.body.token).toEqual(expect.any(String));
+  const invitationList = await request(app).get(`/api/v1/organizations/${orgId}/invitations`).set("Cookie", "ws_access=fake").expect(200);
+  expect(JSON.stringify(invitationList.body)).not.toContain(issued.body.token);
+  actingUser = apiInvitee.id;
+  await mutation("post", "/api/v1/organizations/invitations/accept").send({ token: issued.body.token }).expect(200);
+  actingUser = users.owner;
+  expect((await prisma.membership.findFirstOrThrow({ where: { organizationId: orgId, userId: users.owner } })).role).toBe("owner");
+});
