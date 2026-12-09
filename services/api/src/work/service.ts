@@ -39,7 +39,7 @@ export function createWorkService(db: PrismaClient) {
   }
   async function event(tx:Prisma.TransactionClient, org:string, project:string, taskId:string, actor:string, kind:string, acceptedVersion:number, delta:object) {
     const activity=await tx.activity.create({data:{organizationId:org,projectId:project,taskId,actorKind:"member",actorMemberId:actor,kind,acceptedVersion,delta}});
-    await tx.outboxEvent.create({data:{organizationId:org,activityId:activity.id,kind,payload:{activityId:activity.id,projectId:project}}});
+    return tx.outboxEvent.create({data:{organizationId:org,activityId:activity.id,kind,payload:{activityId:activity.id,projectId:project}}});
   }
   return {
     async listActivity(user:string,org:string,project:string,id:string,cursor:string|undefined,limit:number) {
@@ -90,7 +90,14 @@ export function createWorkService(db: PrismaClient) {
       const updated=await tx.task.updateMany({where:{organizationId:org,projectId:project,id,archivedAt:null,version:expectedVersion},data:{...data,version:{increment:1},updatedAt:new Date()}});
       if(updated.count!==1)throw conflict();
       const row=await tx.task.findFirstOrThrow({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskFields});
-      await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
+      const source=await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
+      if(old.status!==row.status && row.assigneeId){
+        const matching=await tx.workflowRule.findFirst({where:{organizationId:org,projectId:project,fromStatus:old.status,toStatus:row.status,enabled:true,recipientPolicy:"assignee"},select:{id:true}});
+        if(matching){
+          const eligible=await tx.projectMembership.findFirst({where:{organizationId:org,projectId:project,memberId:row.assigneeId,endedAt:null,member:{removedAt:null,role:{in:["owner","manager","member"]},user:{disabledAt:null}}},select:{memberId:true}});
+          if(eligible)await tx.notificationTarget.create({data:{organizationId:org,sourceEventId:source.id,recipientId:eligible.memberId}});
+        }
+      }
       return row;
     }); },
   };

@@ -128,7 +128,9 @@ The affected path is Prisma CLI and migration/build tooling. The production API 
 
 ## Workflow and notification foundation (migration 4)
 
-[Migration 4](../../services/api/prisma/migrations/20261210100000_workflow_notifications/migration.sql), `20261210100000_workflow_notifications`, adds three tables without changing the first three migrations. This is database storage only; workflow APIs, recipient selection, workers and live delivery remain deferred.
+[Migration 4](../../services/api/prisma/migrations/20261210100000_workflow_notifications/migration.sql), `20261210100000_workflow_notifications`, adds three tables without changing the first three migrations. Project workflow rule management and transactional recipient selection now use this storage. Workers and live delivery remain deferred.
+
+The project workflow API lists rules and creates or updates assignee-only status transition rules under `/api/v1/organizations/:organizationId/projects/:projectId/workflow-rules`. Reads need an active explicit project grant; owner and manager writes also need that grant. The existing session, trusted-origin and CSRF checks apply to writes. Rule changes lock the organization and write audit events atomically. A winning task status update checks enabled matching rules and the accepted assignee's active membership and project grant while holding the same organization lock. It writes any pending notification target with the task update, activity and outbox event in one transaction. Target selection never creates a notification record or Redis job. See the [workflow API and processing contract](workflows-and-realtime.md#workflow-rule-api).
 
 | Model | Relationships and durable identity |
 | --- | --- |
