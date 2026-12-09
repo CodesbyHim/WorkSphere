@@ -18,7 +18,7 @@ it("renders authorized project data and keeps auditors read-only", async () => {
 });
 
 it("renders task version and does not expose edit controls", async () => {
-  apiRequest.mockResolvedValue({ task: { id: "t1", title: "Prepare release", description: "Notes", status: "TODO", priority: "HIGH", version: 4, dueOn: null, assigneeId: null, milestoneId: null } });
+  apiRequest.mockImplementation((path: string) => Promise.resolve(String(path).includes("/activity?") ? { data: [], nextCursor: null } : { task: { id: "t1", title: "Prepare release", description: "Notes", status: "TODO", priority: "HIGH", version: 4, dueOn: null, assigneeId: null, milestoneId: null } }));
   render(<TaskPage organizationId="o1" projectId="p1" taskId="t1" membership={{ id: "auditor", role: "auditor" }} />);
   expect(await screen.findByText("Prepare release")).toBeTruthy();
   expect(screen.getByText("4")).toBeTruthy();

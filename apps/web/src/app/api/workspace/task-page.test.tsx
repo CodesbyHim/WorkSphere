@@ -23,6 +23,7 @@ type Server = (url: string, request?: RequestInit) => Response | Promise<Respons
 function simulate(server: Server) {
   fetchApi.mockImplementation(async (path, request) => {
     const url = String(path);
+    if (url.includes("/activity?")) return json({ data: [], nextCursor: null });
     if (url.includes("/milestones?")) return json({ data: [
       { id: "milestone-1", title: "Launch" }, { id: "milestone-2", title: "Follow-up" },
     ], nextCursor: null });
@@ -63,6 +64,28 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+it("keeps drafts through activity retry and refreshes history only from accepted server data", async () => {
+  simulate((_url, request) => request?.method === "PATCH" ? taskResponse({ ...original, title: "Accepted edit", version: 2 }) : taskResponse());
+  const server = fetchApi.getMockImplementation()!;
+  let reads = 0;
+  fetchApi.mockImplementation((input, request) => {
+    if (!String(input).includes("/activity?")) return server(input, request);
+    reads++;
+    return Promise.resolve(reads === 1 ? reply(500, "INTERNAL_ERROR") : json({ data: [], nextCursor: null }));
+  });
+  await start();
+  change("Title", "Accepted edit");
+  click("Retry activity");
+  await screen.findByText("No activity yet.");
+  expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Accepted edit");
+  expect(sent()).toEqual([]);
+  click("Save changes");
+  await screen.findByText("Task saved.");
+  await screen.findByText("No activity yet.");
+  expect(reads).toBe(3);
+  expect(screen.queryByText("task.updated")).toBeNull();
+});
 
 beforeEach(() => {
   fetchApi.mockReset();

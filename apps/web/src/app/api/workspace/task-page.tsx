@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiRequest } from "@/lib/auth-client";
 import type { OrganizationAccess } from "./workspace-context";
 import { Notice, type Task } from "./workspace-ui";
+import { TaskActivity } from "./task-activity";
 import { ConflictReview, TaskEditFields, taskAction, taskChanges, taskValues, type TaskValues } from "./task-edit-fields";
 
 type Membership = OrganizationAccess["membership"];
@@ -245,5 +246,6 @@ function ScopedTaskPage({ base, path, membership }: { base: string; path: string
         </fieldset>
       </form>
     </section>}
+    <TaskActivity key={`${path}:${task.version}`} path={path} />
   </div>;
 }

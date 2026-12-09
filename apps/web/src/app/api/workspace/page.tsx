@@ -13,7 +13,7 @@ export default function WorkspacePage() {
       {projectsLoading && <p role="status" className="mt-6 text-stone-600">Loading authorized projects…</p>}
       {projectsError && <p role="alert" className="mt-6 text-red-700">{projectsError}</p>}
       {!projectsLoading && !projectsError && !projects.length && <p className="mt-6 rounded-lg bg-stone-50 p-4 text-stone-700">No authorized projects are available in this organization.</p>}
-      {!projectsLoading && !projectsError && projects.length > 0 && <ul className="mt-6 grid gap-3 sm:grid-cols-2">{projects.map((project) => <li key={project.id} className="rounded-xl border border-stone-200 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-teal-800">{project.projectKey}</p><h3 className="mt-1 font-semibold">{project.title}</h3><p className="mt-2 text-sm text-stone-600">Project access is active for this organization.</p></li>)}</ul>}
+      {!projectsLoading && !projectsError && projects.length > 0 && <ul className="mt-6 grid gap-3 sm:grid-cols-2">{projects.map((project) => <li key={project.id} className="rounded-xl border border-stone-200 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-teal-800">{project.projectKey}</p><h3 className="mt-1 font-semibold"><a className="text-teal-900 underline" href={`/api/workspace/organizations/${organization?.id}/projects/${project.id}`}>{project.title}</a></h3><p className="mt-2 text-sm text-stone-600">Project access is active for this organization.</p></li>)}</ul>}
     </section>
   </div>;
 }

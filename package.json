@@ -7,6 +7,7 @@
     "services/api"
   ],
   "scripts": {
+    "test:e2e": "node tests/e2e/run.mjs",
     "dev:web": "npm run dev --workspace=@worksphere/web --",
     "build:web": "npm run build --workspace=@worksphere/web",
     "start:web": "npm run start --workspace=@worksphere/web --",
@@ -26,6 +27,7 @@
   },
   "packageManager": "npm@11.12.1",
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@prisma/config": "7.10.1"
   },
   "overrides": {

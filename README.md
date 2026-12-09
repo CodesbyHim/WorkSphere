@@ -221,7 +221,7 @@ Commit only placeholder environment templates. The root `.dockerignore` applies 
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, and **Python** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally).
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). Hosted results for Task 024 remain unverified.
 
 ## Project documentation
 

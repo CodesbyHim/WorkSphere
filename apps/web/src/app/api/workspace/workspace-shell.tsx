@@ -44,9 +44,9 @@ function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; c
       <a href="/api/workspace" className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</a>
       <nav aria-label="Main navigation" className="mt-5 md:mt-10">
         <a href="/api/workspace" aria-current="page" className="block rounded-lg bg-teal-50 px-4 py-3 font-medium text-teal-900 focus-visible:outline-2 focus-visible:outline-teal-700">Workspace</a>
-        {role === "owner" && <a href="#organization-overview" className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Organization management</a>}
-        {role && role !== "owner" && <a href="#authorized-projects" className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Authorized projects</a>}
-        {role === "owner" && <a href="#authorized-projects" className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Projects</a>}
+        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Organization management</a>}
+        {role && role !== "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Authorized projects</a>}
+        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Projects</a>}
       </nav>
     </aside>
     <div className="min-w-0 flex-1">

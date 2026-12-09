@@ -1,0 +1,25 @@
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../../services/api/src/generated/prisma/client.js";
+import { seedFixtures } from "../../services/api/prisma/fixtures.js";
+import { hashPassword } from "../../services/api/src/identity/password.js";
+import { localDatabase } from "../../services/api/prisma/targets.js";
+
+const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
+async function main() {
+const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
+if (url.port !== "55434" || !process.env.E2E_PASSWORD) throw new Error("Expected isolated browser fixture target");
+await seedFixtures(url.href);
+const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }) });
+try {
+  const passwordHash = await hashPassword(process.env.E2E_PASSWORD);
+  await db.user.updateMany({ data: { passwordHash } });
+  for (const memberId of [id(23), id(25)]) {
+    await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId } });
+  }
+  const user = await db.user.create({ data: { normalizedEmail: "assigned@example.test", displayName: "Assigned member", passwordHash } });
+  const member = await db.membership.create({ data: { organizationId: id(1), userId: user.id, role: "member" } });
+  await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: member.id } });
+  await db.task.create({ data: { id: id(84), organizationId: id(1), projectId: id(61), title: "Assigned task", assigneeId: member.id } });
+} finally { await db.$disconnect(); }
+}
+void main();

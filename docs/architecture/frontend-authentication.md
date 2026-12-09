@@ -37,6 +37,14 @@ Drafts live in memory within the authenticated user and organization/project/tas
 3. Verify B can review the original title, both edited titles, the saved priority and the unsaved description. Select A’s title, keep B’s description, and apply the choices. Verify this action sends no PATCH.
 4. Save B’s reconciled draft. Verify the PATCH sends `expectedVersion: N+1` and the changed description. Reload from both profiles and verify version N+2 with A’s title and priority and B’s description.
 
+## Task activity history (Task 024)
+
+Task detail now mounts an independent timeline keyed by organization/project/task and the accepted task version. History requests and pagination cannot replace the editor's memory draft. A successful save or authorized latest-version read refreshes history from the backend; rejected changes are never synthesized as activity. Unmount cleanup ignores late responses on scope/session changes. Loading, empty, error/retry and load-more states use semantic section/list/time elements and wrap long changed values.
+
+The backend previously persisted activity but had no read route. `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/activity?limit=20&cursor=<activity-id>` now requires live active tenant membership, explicit project access and a nonarchived task, using the existing task authorization policy. `limit` is 1–100 (default 50); malformed pagination returns 400, inaccessible tasks/projects and cursors outside this task return 404. The response is `{ data, nextCursor }`, ordered by `occurredAt` then `id`, ascending, with a scoped keyset cursor. Entries expose `id`, `kind`, `occurredAt`, `acceptedVersion`, `actorKind`, an optional `{ displayName }` actor, and allowlisted task-field deltas. Member/user IDs, email, session/request metadata and outbox payloads are not returned. Removed/disabled/missing actors render as unavailable; system actors are identified safely. Creation deltas may have scalar values, while updates carry `{ old, new }`.
+
+The [browser runbook and actual evidence](../testing-browser.md) supersede earlier browser deferrals for the covered core journeys. Full assessment concurrency remains partial until notification and worker behavior are implemented and verified.
+
 ## Configuration and checks
 
 Set `AUTH_TRUSTED_ORIGIN` to the exact public frontend origin and `CORE_API_BASE_URL` to the server-reachable Express origin. Browser calls use the same-origin proxy; use one frontend hostname consistently during local development. No browser-exposed API origin variable or token secret is needed.
