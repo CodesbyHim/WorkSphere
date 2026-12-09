@@ -1,7 +1,7 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type { DispatcherEnvironment } from "./config.js";
-import { outboxJobId, outboxJobName, outboxJobPayload, outboxQueueName,
+import { outboxJobId, outboxJobName, outboxJobPayload, outboxQueueName, parseOutboxJob,
   type OutboxJobPayload } from "./contract.js";
 
 export type QueueStatus = "healthy" | "missing" | "failed" | "completed" | "invalid";
@@ -61,8 +61,8 @@ export function createOutboxQueue(config: DispatcherEnvironment): OutboxQueue {
       const id = outboxJobId(payload);
       const job = await queue.getJob(id);
       if (!job) return "missing";
-      const parsed = outboxJobPayload.safeParse(job.data);
-      if (!parsed.success || outboxJobId(parsed.data) !== id || job.name !== outboxJobName) return "invalid";
+      const parsed = parseOutboxJob(job);
+      if (!parsed || outboxJobId(parsed) !== id) return "invalid";
       switch (await job.getState()) {
         case "waiting":
         case "waiting-children":

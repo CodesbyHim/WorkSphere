@@ -15,3 +15,11 @@ export const dispatcherEnvironment = z.object({
 });
 
 export type DispatcherEnvironment = z.infer<typeof dispatcherEnvironment>;
+
+export const notificationWorkerEnvironment = z.object({
+  ...postgresEnvironment.shape,
+  ...redisEnvironment.shape,
+  NOTIFICATION_WORKER_CONCURRENCY: integer(1, 8).default(2),
+});
+
+export type NotificationWorkerEnvironment = z.infer<typeof notificationWorkerEnvironment>;

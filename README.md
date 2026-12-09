@@ -52,20 +52,21 @@ Startup waits for PostgreSQL and Redis before starting Express, and for Express 
 
 Run `docker compose stop web api analytics` to switch back to native development while keeping PostgreSQL and Redis running. Run `docker compose stop` to stop all five services or `docker compose down` to remove containers and networks while retaining named volumes. **Adding `--volumes` to `down` deletes the stored data.**
 
-This local stack uses production-style application images. Public TLS, staging and production configuration, the worker image, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+This local stack uses production-style application images. The API image also runs the dispatcher and notification worker. Public TLS, staging and production configuration, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
 
-## Run the outbox dispatcher
+## Run the outbox dispatcher and notification worker
 
-The dispatcher is opt-in and runs separately from Express. Until the notification consumer is available, use a disposable PostgreSQL database and Redis instance. The regular `docker compose up` and API startup leave dispatch disabled.
+The dispatcher and notification worker are opt-in processes separate from Express. Use disposable PostgreSQL and Redis stores for verification. Regular `docker compose up` and API startup leave both processes disabled.
 
-For a native run, point `POSTGRES_*` and `REDIS_*` at the isolated stores, apply the existing migrations there, then run:
+For a native run, point `POSTGRES_*` and `REDIS_*` at the isolated stores and apply the existing migrations there. Build once and run each startup command in its own terminal with the same isolated store settings.
 
 ```powershell
 npm.cmd run build:api
 npm.cmd run start:dispatcher
+npm.cmd run start:notification-worker -w @worksphere/api
 ```
 
-The start script can fall back to the root `.env` for unset variables. For a Compose stack already configured with disposable stores, start the service in the foreground with `docker compose --profile outbox up --build dispatcher`. Stop with Ctrl+C. For automated verification with fresh PostgreSQL and Redis containers, run `node tests/e2e/run.mjs --integration`.
+The start scripts use the root `.env` for unset variables. For a Compose project already configured with disposable stores and migrated PostgreSQL, run `docker compose --profile outbox up --build dispatcher notification-worker`. Stop with Ctrl+C. For automated verification with fresh PostgreSQL and Redis containers, run `node tests/e2e/run.mjs --integration`.
 
 | Variable | Default | Accepted range |
 | --- | ---: | ---: |
@@ -74,8 +75,9 @@ The start script can fall back to the root `.env` for unset variables. For a Com
 | `OUTBOX_POLL_MS` | 1,000 ms | 100–60,000 |
 | `OUTBOX_RECONCILE_MS` | 60,000 ms | 1,000–3,600,000 |
 | `OUTBOX_MAX_ATTEMPTS` | 8 | 1–20 |
+| `NOTIFICATION_WORKER_CONCURRENCY` | 2 jobs | 1–8 |
 
-Monitor terminal dispatch failures in PostgreSQL with a scoped read of `outbox_events` where `state = 'failed'`. The event ID, organization ID, attempts, completion timestamp and error code are sufficient for initial diagnosis. Keep event payloads out of logs. In deployments with separate database roles, the dispatcher requires outbox read access and update access to the lifecycle columns. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
+Monitor terminal failures with a scoped read of `outbox_events` where `state = 'failed'`. Use the event ID, organization ID, attempts, terminal timestamp and error code for diagnosis. With separate database roles, give the dispatcher and worker outbox lifecycle update access. The worker also needs scoped reads for event and recipient checks, row-lock privileges on organizations, users and targets, notification insert access, and target outcome update access. Keep payloads out of operational logs. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
 
 ## Run PostgreSQL and Redis locally
 

@@ -1,6 +1,6 @@
 # Architecture overview
 
-The [Workflow Automation and Real-Time Architecture](workflows-and-realtime.md) records the implemented workflow rules, transactional recipient selection and outbox dispatcher, along with plans for notification processing, SSE, reminders and analytics jobs.
+The [Workflow Automation and Real-Time Architecture](workflows-and-realtime.md) covers workflow rules, transactional recipient selection, outbox dispatch and durable notification processing. It also describes planned SSE, reminders and analytics jobs.
 
 This describes the approved design and planned service boundaries.
 
@@ -96,7 +96,7 @@ flowchart LR
 
 1. The browser sends an edit with the version the user opened. Express checks the session, membership, role, and task access.
 2. PostgreSQL updates the task only if the version still matches. The accepted edit, activity record, and outbox entry commit in one transaction. A stale edit returns a conflict and the UI preserves the draft.
-3. The worker forwards pending outbox events to BullMQ. A durable event and recipient key makes notification creation safe to repeat. Failed jobs remain inspectable for controlled recovery.
+3. The dispatcher forwards pending outbox events to BullMQ. The notification worker rechecks access and records target outcomes in PostgreSQL. A durable event and recipient key makes notification creation safe to repeat. Failed events remain inspectable for controlled recovery.
 4. Express sends a tenant-scoped update through Server-Sent Events (SSE), an HTTP connection that lets the server push updates to an open browser. The browser refreshes the task through the authorized API. The application should refetch after reconnecting because transient events may be missed.
 5. For an analytics job, the worker reads tenant-scoped inputs and calls FastAPI. FastAPI computes the results. The worker persists report status and ownership through the Express business modules.
 

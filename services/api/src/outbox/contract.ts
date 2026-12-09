@@ -14,6 +14,13 @@ export function outboxJobId({ organizationId, eventId }: OutboxJobPayload): stri
   return "outbox-" + organizationId + "-" + eventId;
 }
 
+export function parseOutboxJob(job: { name: string; id?: string; data: unknown }): OutboxJobPayload | undefined {
+  const parsed = outboxJobPayload.safeParse(job.data);
+  if (!parsed.success || job.name !== outboxJobName || job.id !== outboxJobId(parsed.data) ||
+      job.id !== job.id.toLowerCase()) return;
+  return parsed.data;
+}
+
 const taskEvent = z.strictObject({ activityId: z.guid(), projectId: z.guid() });
 // The seeded task.created event predates the activity/project payload.
 const seededCreation = z.strictObject({ taskId: z.guid() });
@@ -29,12 +36,19 @@ export function eventContractError(event: {
   payloadVersion: number;
   payload: unknown;
   activityId: string;
+  projectId?: string;
+  taskId?: string | null;
+  acceptedVersion?: number | null;
 }): "EVENT_CONTRACT_UNSUPPORTED" | "EVENT_PAYLOAD_INVALID" | undefined {
   if (event.payloadVersion !== 1 || !Object.hasOwn(schemas, event.kind)) {
     return "EVENT_CONTRACT_UNSUPPORTED";
   }
   const result = schemas[event.kind as keyof typeof schemas].safeParse(event.payload);
-  if (!result.success || ("activityId" in result.data && result.data.activityId !== event.activityId)) {
+  if (!result.success ||
+      ("activityId" in result.data && result.data.activityId !== event.activityId) ||
+      ("projectId" in result.data && event.projectId !== undefined && result.data.projectId !== event.projectId) ||
+      ("taskId" in result.data && event.taskId !== undefined && result.data.taskId !== event.taskId) ||
+      ("version" in result.data && event.acceptedVersion !== undefined && result.data.version !== event.acceptedVersion)) {
     return "EVENT_PAYLOAD_INVALID";
   }
 }

@@ -128,7 +128,7 @@ The affected path is Prisma CLI and migration/build tooling. The production API 
 
 ## Workflow and notification foundation (migration 4)
 
-[Migration 4](../../services/api/prisma/migrations/20261210100000_workflow_notifications/migration.sql), `20261210100000_workflow_notifications`, adds three tables without changing the first three migrations. Project workflow rule management and transactional recipient selection now use this storage. Workers and live delivery remain deferred.
+[Migration 4](../../services/api/prisma/migrations/20261210100000_workflow_notifications/migration.sql), `20261210100000_workflow_notifications`, adds three tables without changing the first three migrations. Workflow management, transactional recipient selection and the notification worker use this storage. Inbox APIs and live delivery remain deferred.
 
 The project workflow API lists rules and creates or updates assignee-only status transition rules under `/api/v1/organizations/:organizationId/projects/:projectId/workflow-rules`. Reads need an active explicit project grant; owner and manager writes also need that grant. The existing session, trusted-origin and CSRF checks apply to writes. Rule changes lock the organization and write audit events atomically. A winning task status update checks enabled matching rules and the accepted assignee's active membership and project grant while holding the same organization lock. It writes any pending notification target with the task update, activity and outbox event in one transaction. Target selection never creates a notification record or Redis job. See the [workflow API and processing contract](workflows-and-realtime.md#workflow-rule-api).
 
@@ -154,7 +154,7 @@ Rule identity, organization, project and creation time are immutable. Rule trans
 
 All seven new FKs use `ON DELETE RESTRICT ON UPDATE RESTRICT`. Five enabled triggers protect rule identity, target identity/outcome, notification identity, and target/notification retention: `workflow_rules_stable_identity`, `notification_targets_stable_identity`, `notifications_stable_identity`, `notification_targets_preserve_identity`, and `notifications_preserve_identity`. The first three call the corresponding `protect_workflow_rule`, `protect_notification_target`, and `protect_notification` functions; retention reuses `reject_identity_mutation`. Prisma models the ordinary keys, relations and indexes. SQL remains authoritative for checks, triggers and the two partial indexes, following migration 3's pattern.
 
-The database prevents cross-tenant relationships and duplicate event/recipient records. It does **not** select recipients, authorize a read, require a notification for every created target, or prevent a service from inserting a notification for a suppressed target. Future processing must revalidate authorization and commit notification insertion and the target outcome in one application transaction. Transaction rollback and uniqueness are verified foundations, not evidence of implemented workflow processing or delivery.
+The database prevents cross-tenant relationships and duplicate event/recipient records. The worker revalidates authorization and checks consistency between targets and notifications before recording completion. It commits notification insertion, target outcomes and event completion together and records contradictions as terminal failures for investigation. [Worker contract](workflows-and-realtime.md#notification-processing)
 
 ### Verification on 10 December 2026
 

@@ -23,6 +23,7 @@
     "build": "tsc --project tsconfig.build.json",
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "start:dispatcher": "node --env-file-if-exists=../../.env dist/dispatcher.js",
+    "start:notification-worker": "node --env-file-if-exists=../../.env dist/notification-worker.js",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
