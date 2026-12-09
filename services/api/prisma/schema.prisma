@@ -59,6 +59,9 @@ model Organization {
   tasks Task[]
   activity Activity[]
   outboxEvents OutboxEvent[]
+  workflowRules WorkflowRule[]
+  notificationTargets NotificationTarget[]
+  notifications Notification[]
 
   @@map("organizations")
 }
@@ -78,6 +81,8 @@ model Membership {
   teamMemberships TeamMembership[]
   projectMemberships ProjectMembership[]
   activity Activity[]
+
+  notificationTargets NotificationTarget[]
 
   @@unique([organizationId, userId])
   @@unique([organizationId, id])
@@ -197,6 +202,7 @@ model Project {
   milestones Milestone[]
   tasks Task[]
   activity Activity[]
+  workflowRules WorkflowRule[]
   @@unique([organizationId, projectKey])
   @@unique([organizationId, id])
   @@index([organizationId, archivedAt, id])
@@ -303,7 +309,61 @@ model OutboxEvent {
   errorCode String? @map("error_code")
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   activity Activity @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  notificationTargets NotificationTarget[]
   @@unique([organizationId, id])
   @@unique([organizationId, activityId, kind])
   @@map("outbox_events")
+}
+
+// SQL checks and triggers additionally enforce policies, timestamps and identity.
+model WorkflowRule {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  fromStatus TaskStatus @map("from_status")
+  toStatus TaskStatus @map("to_status")
+  enabled Boolean @default(true)
+  recipientPolicy String @default("assignee") @map("recipient_policy")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "workflow_rules_project_fkey")
+  @@unique([organizationId, projectId, fromStatus, toStatus, recipientPolicy], map: "workflow_rules_transition_policy_key")
+  @@index([organizationId, projectId, enabled, fromStatus, toStatus], map: "workflow_rules_enabled_transition_idx")
+  @@map("workflow_rules")
+}
+
+model NotificationTarget {
+  organizationId String @map("organization_id") @db.Uuid
+  sourceEventId String @map("source_event_id") @db.Uuid
+  recipientId String @map("recipient_id") @db.Uuid
+  state String @default("pending")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceEvent OutboxEvent @relation(fields: [organizationId, sourceEventId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "notification_targets_event_fkey")
+  recipient Membership @relation(fields: [organizationId, recipientId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "notification_targets_recipient_fkey")
+  notification Notification?
+  @@id([organizationId, sourceEventId, recipientId])
+  @@index([organizationId, recipientId, createdAt, sourceEventId], map: "notification_targets_recipient_idx")
+  // Partial pending processing index is maintained in SQL.
+  @@map("notification_targets")
+}
+
+model Notification {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  sourceEventId String @map("source_event_id") @db.Uuid
+  recipientId String @map("recipient_id") @db.Uuid
+  kind String @default("task.status_changed")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  readAt DateTime? @map("read_at") @db.Timestamptz(3)
+  dismissedAt DateTime? @map("dismissed_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  target NotificationTarget @relation(fields: [organizationId, sourceEventId, recipientId], references: [organizationId, sourceEventId, recipientId], onDelete: Restrict, onUpdate: Restrict, map: "notifications_target_fkey")
+  @@unique([organizationId, sourceEventId, recipientId], map: "notifications_event_recipient_key")
+  @@index([organizationId, recipientId, createdAt, id], map: "notifications_recipient_idx")
+  // Content is resolved through target -> outbox -> activity -> task, without copies.
+  // Partial unread index is maintained in SQL.
+  @@map("notifications")
 }

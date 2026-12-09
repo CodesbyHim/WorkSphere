@@ -20,4 +20,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON team_memberships TO worksphere_fixture_w
 GRANT SELECT, INSERT ON audit_events TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE ON milestones, tasks, outbox_events TO worksphere_fixture_writer;
 GRANT SELECT, INSERT ON activity TO worksphere_fixture_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON workflow_rules TO worksphere_fixture_writer;
+GRANT SELECT, INSERT, UPDATE ON notification_targets, notifications TO worksphere_fixture_writer;
 COMMIT;

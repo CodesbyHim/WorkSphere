@@ -84,7 +84,7 @@ erDiagram
 
 Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
 
-Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members may comment, upload and edit permitted fields on assigned tasks once those services exist. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Notification target tables remain planned.
+Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members may comment, upload and edit permitted fields on assigned tasks once those services exist. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Migration 4 implements notification target storage; processing remains deferred.
 
 ## Milestones, tasks, activity and outbox (migration 3)
 
@@ -125,6 +125,40 @@ The API injects one Prisma client backed by its existing five-connection pg pool
 Prisma CLI, Client and adapter remain pinned to 7.10.1. Its `@prisma/config@7.10.1` package pins `effect@3.20.0`, which is affected by [GHSA-7589-6fvf-x4pw](https://github.com/Effect-TS/effect/security/advisories/GHSA-7589-6fvf-x4pw). The root manifest directly lists `@prisma/config@7.10.1` as a development dependency and overrides only its Effect edge to patched `3.22.6`. This direct reference makes npm 11.12.1 apply the override across the workspace link; a root override alone was ignored. Remove the workaround when Prisma publishes a compatible patched config dependency and verify the resulting lockfile and both audits before doing so.
 
 The affected path is Prisma CLI and migration/build tooling. The production API image's dependency-only install does not contain Effect. Before remediation, both full `npm audit` and `npm audit --omit=dev` reported three high findings through the same transitive chain; the latter report reflected lockfile classification rather than Effect being present in the production image. After remediation, both audits reported zero findings. A clean root `npm ci` installed Effect 3.22.6; Prisma validation, generation, migration status and the API and database suites passed. The migration image contains Effect 3.22.6 and returned up-to-date status against the existing development database. This override is a compatibility workaround until the upstream pin changes; keep the normal dependency review on future Prisma updates.
+
+## Workflow and notification foundation (migration 4)
+
+[Migration 4](../../services/api/prisma/migrations/20261210100000_workflow_notifications/migration.sql), `20261210100000_workflow_notifications`, adds three tables without changing the first three migrations. This is database storage only; workflow APIs, recipient selection, workers and live delivery remain deferred.
+
+| Model | Relationships and durable identity |
+| --- | --- |
+| `workflow_rules` | UUID identity, organization and compound organization/project FK. Uses the existing `task_status` enum, distinct from/to statuses, `enabled` (default true), and only the `assignee` recipient policy. Unique transition/policy per project, including disabled rules. |
+| `notification_targets` | Composite primary key `(organization_id, source_event_id, recipient_id)`. Compound FKs reference the outbox event and membership in the same tenant. No rule FK: changing or deleting a rule cannot alter a recorded recipient decision. |
+| `notifications` | UUID identity and unique `(organization_id, source_event_id, recipient_id)`. A single composite target FK requires all three values to match. Membership and source event are reached through that target, then activity and task through the existing outbox relationships. |
+
+Notifications store only `kind = 'task.status_changed'` and the event reference as their content representation. No task title, description or personal details are copied. Future authorized reads resolve current content through the existing relationships; the future service must validate the event's business meaning.
+
+Targets default to pending with null `processed_at`. The lifecycle check requires a non-null outcome time for `created` or `suppressed`, at or after creation. A row trigger freezes organization, event, recipient and creation time, permits pending-to-terminal updates, and rejects changing either a terminal state or its outcome time. An identical replay update is allowed. Membership removal, user disablement and grant revocation preserve historical references; eligibility still requires service authorization.
+
+Rule identity, organization, project and creation time are immutable. Rule transition, policy and enabled state may be edited within the constraints; PostgreSQL refreshes `updated_at` on updates. Notification identity, kind, source reference and creation time are immutable. `read_at` and `dismissed_at` remain independent nullable fields, each constrained to be at or after creation. Dismissal preserves uniqueness. Statement triggers reject ordinary DELETE/TRUNCATE of both durable tables, even for the table owner; restricted writers also lack these privileges. No retention deletion policy is implemented. Privileged administrators can still alter DDL.
+
+### Named integrity and lookup objects
+
+| Table | Constraints (in addition to required columns) | Indexes (including key indexes) |
+| --- | --- | --- |
+| `workflow_rules` | `workflow_rules_pkey`, `workflow_rules_organization_id_fkey`, `workflow_rules_project_fkey`, `workflow_rules_transition_policy_key`, `workflow_rules_distinct_status`, `workflow_rules_recipient_policy`, `workflow_rules_times` | Primary and transition/policy unique indexes; `workflow_rules_enabled_transition_idx` on organization/project/enabled/from/to. |
+| `notification_targets` | `notification_targets_pkey`, `notification_targets_organization_id_fkey`, `notification_targets_event_fkey`, `notification_targets_recipient_fkey`, `notification_targets_lifecycle`, `notification_targets_times` | Primary index; `notification_targets_pending_idx` on creation/organization/event/recipient where pending; `notification_targets_recipient_idx` on organization/recipient/creation/event. |
+| `notifications` | `notifications_pkey`, `notifications_organization_id_fkey`, `notifications_target_fkey`, `notifications_event_recipient_key`, `notifications_kind`, `notifications_times` | Primary and event/recipient unique indexes; `notifications_recipient_idx` on organization/recipient/creation/ID; `notifications_unread_idx` on the same columns where unread and undismissed. |
+
+All seven new FKs use `ON DELETE RESTRICT ON UPDATE RESTRICT`. Five enabled triggers protect rule identity, target identity/outcome, notification identity, and target/notification retention: `workflow_rules_stable_identity`, `notification_targets_stable_identity`, `notifications_stable_identity`, `notification_targets_preserve_identity`, and `notifications_preserve_identity`. The first three call the corresponding `protect_workflow_rule`, `protect_notification_target`, and `protect_notification` functions; retention reuses `reject_identity_mutation`. Prisma models the ordinary keys, relations and indexes. SQL remains authoritative for checks, triggers and the two partial indexes, following migration 3's pattern.
+
+The database prevents cross-tenant relationships and duplicate event/recipient records. It does **not** select recipients, authorize a read, require a notification for every created target, or prevent a service from inserting a notification for a suppressed target. Future processing must revalidate authorization and commit notification insertion and the target outcome in one application transaction. Transaction rollback and uniqueness are verified foundations, not evidence of implemented workflow processing or delivery.
+
+### Verification on 10 December 2026
+
+`npm.cmd run db:validate -w @worksphere/api`, Prisma generation through the API prechecks, `npm.cmd run typecheck:api`, `npm.cmd run lint:api`, `npm.cmd run test:api` (67 tests), and `npm.cmd run build:api` passed. `node tests/e2e/run.mjs --integration` passed 140 tests across 11 files: 32 new workflow/notification tests and 108 existing regression tests, using the existing disposable PostgreSQL 17.12/Redis runner. Cases include tenant mismatches, immutable identity, terminal outcomes, independent read/dismissal, concurrent duplicate attempts and transaction rollback. `git diff --check` passed. No browser journeys are needed for this schema-only change.
+
+The isolated upgrade check deploys migrations 1–3, seeds synthetic records, snapshots all 15 existing tables, deploys migration 4, compares every existing row, checks status and repeats deployment. Catalog inspection verifies 19 named constraints, 10 indexes (including key indexes), and five enabled triggers. Table-owner DELETE/TRUNCATE attempts are separately checked. The persistent development database is not migrated; human review and explicit authorization are required before deployment there.
 
 ## Author, deploy and test a migration
 
