@@ -1,8 +1,8 @@
 # Workflow Automation and Real-Time Architecture
 
-Status: migration 4, project workflow rule APIs, and transactional recipient selection are implemented. Notification processing, background workers, SSE, reminders and analytics jobs remain proposed and unimplemented.
+Migration 4, project workflow rules, transactional recipient selection and the BullMQ outbox dispatcher are implemented. Notification processing, inbox APIs, SSE, reminders and analytics jobs remain planned.
 
-This document is based on the first three migrations, the fourth forward migration, the current task mutation service, existing authentication and project authorization, and the Redis lifecycle. PostgreSQL remains authoritative. Redis and BullMQ are planned for at-least-once delivery and transient live hints. See the [implemented database guarantees](identity-database.md#workflow-and-notification-foundation-migration-4).
+PostgreSQL is authoritative for pending work and durable outcomes. The dispatcher uses BullMQ and Redis for recoverable delivery. Transient live hints belong to the planned SSE implementation. See the [implemented database guarantees](identity-database.md#workflow-and-notification-foundation-migration-4).
 
 ## Migration boundary
 
@@ -26,11 +26,22 @@ Only in-app notifications are in scope. Email, SMS, provider receipts, and exter
 
 Migration 3 currently defines `outbox_events` with immutable `id`, `organization_id`, `activity_id`, `kind`, `payload_version`, `payload`, and `created_at`; mutable `state`, `attempts`, `next_attempt_at`, `lease_until`, `lease_token`, `completed_at`, and sanitized `error_code`; uniqueness on `(organization_id,id)` and `(organization_id,activity_id,kind)`; an actionable index for `pending`/`dispatched`; and an expiring-lease index for `leased`. Allowed states are `pending`, `leased`, `dispatched`, `completed`, and `failed`.
 
-The dispatcher claims a bounded batch in a short PostgreSQL transaction using `FOR UPDATE SKIP LOCKED`, sets `leased`, increments `attempts`, and writes a random lease token and expiry. It commits before Redis I/O. Every completion or failure is conditional on the token, fencing a slow or crashed dispatcher. Expired leases return to `pending` eligibility. A stable BullMQ job id derives from immutable organization and event identity; Redis acceptance is only a dispatch result, never proof of durable processing.
+One PostgreSQL statement claims due `pending` or `dispatched` rows and expired `leased` rows using `FOR UPDATE SKIP LOCKED`. It writes `leased`, a new random token and an expiry, then commits before Redis I/O. Attempt reservation and result writes reacquire the row and check its organization, event, state, token and expiry using the database clock. An expired lease can be reclaimed directly. A late producer write cannot overwrite a durable terminal outcome.
 
-Dispatch and consumer processing are separate semantics. `dispatched` means the stable job was handed to Redis. Durable consumer outcomes are recorded in PostgreSQL through target decisions, notification rows, and a terminal event outcome. A worker crash before notification commit leaves the target pending; a crash after commit is safe because the unique key makes retry a no-op. If Redis loses a dispatched job, a reconciler re-enqueues dispatched events lacking a durable terminal outcome. Queue retention or a terminal BullMQ state never replaces that PostgreSQL scan. Any explicit processing marker must be additive and justified by implementation.
+The `worksphere-outbox` queue carries `dispatch-event` jobs with the strict payload `{ organizationId, eventId, version: 1 }`. The stable BullMQ ID is `outbox-<organization UUID>-<event UUID>`. The dispatcher recognizes version 1 of `task.created`, `task.updated`, and `task.assignment_revoked`, including the seeded creation payload. Unsupported contracts and malformed payloads become inspectable failures. The consumer will load the authoritative event and related records by tenant and event ID in PostgreSQL. An event without targets will receive a durable `completed` outcome after its scope and contract are checked, with zero notifications.
 
-Transient failures use bounded exponential backoff with jitter. Exhausted work becomes `failed` with a safe error code and remains inspectable. Controlled replay preserves event and target identities and never recomputes recipients. Logs contain identifiers and classified error codes, not payload secrets. The worker uses dedicated BullMQ Redis connections, bounded PostgreSQL pool usage, and graceful shutdown: stop claiming, drain for a bound, release leases, then close. Exactly-once execution is not promised.
+| Dispatcher result | PostgreSQL transition |
+| --- | --- |
+| Redis accepts delivery, or the queue already holds a waiting, delayed, active, prioritized or waiting-children job | `leased → dispatched`, with the next reconciliation scheduled |
+| Retryable lookup failure with budget left, or an unconfirmed enqueue or requeue response | `leased → pending`, with exponential backoff and jitter |
+| Invalid contract, mismatched queue job, or exhausted delivery budget with an unavailable, missing or terminal job | `leased → failed`, with a terminal timestamp and sanitized error code |
+| Consumer processing (Task 030) | Will persist its terminal outcome and target decisions in PostgreSQL |
+
+An attempt is reserved before adding a missing job or requeueing a retained failed or completed job. A failed lookup uses one attempt while budget remains. Leasing alone and successful healthy-job checks do not use attempts. Retry delay is jittered between half and all of an exponentially increasing 1-second window, capped at 60 seconds. After an unconfirmed delivery at the limit, the dispatcher checks the stable ID once more when the row is due. A healthy job can still be recorded as dispatched. When Redis remains unavailable, the row becomes inspectable as failed. This budget counts dispatch and recovery, separate from future consumer attempts.
+
+Reconciliation uses the same lease path as first delivery. A missing job is added under the original ID. A retained terminal job moves back to waiting through BullMQ’s atomic terminal-state retry. Waiting and active jobs remain in place. Redis job completion does not establish a PostgreSQL outcome. Crashes can produce repeat delivery, so the consumer must enforce durable idempotency using the event and recipient identities. A failed event remains visible in PostgreSQL. Operator replay tooling and retention policy remain open.
+
+The dispatcher uses a dedicated Redis producer and a two-connection PostgreSQL pool. It stops claiming on shutdown, finishes the current event within a ten-second process deadline and closes both stores. An unfinished lease expires and becomes eligible for another dispatcher. See the [dispatcher runbook](../../README.md#run-the-outbox-dispatcher).
 
 The API Redis client remains responsible for authentication rate limits and readiness. BullMQ outage handling must not weaken fail-closed rate limiting or change the API readiness contract. Task writes remain PostgreSQL transactions when Redis is unavailable; dispatch retries later.
 
@@ -54,4 +65,4 @@ Initial retention is configurable and non-destructive. Outbox events and target 
 
 ## Open architectural decisions
 
-The initial recipient policy is fixed to assignee in migration 4. The following decisions remain open: the `dispatched` versus durable-consumer interpretation; SSE limits and intervals; reminder timezone and grace-window policy; the analytics service credential and input/result contract; and configurable retention and replay values. These decisions should be recorded before their application implementation begins. Their resolution must not weaken tenant isolation, authorization revalidation, transactional writes, or idempotent recovery.
+The initial recipient policy is fixed to assignee in migration 4. Open decisions include SSE limits and intervals, reminder timezone and grace window, the analytics credential and input/result contract, and retention and operator replay policy.

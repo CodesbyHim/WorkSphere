@@ -1,0 +1,17 @@
+import { z } from "zod";
+import { postgresEnvironment, redisEnvironment } from "../config/env.js";
+
+const integer = (min: number, max: number) =>
+  z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(min).max(max));
+
+export const dispatcherEnvironment = z.object({
+  ...postgresEnvironment.shape,
+  ...redisEnvironment.shape,
+  OUTBOX_BATCH_SIZE: integer(1, 50).default(5),
+  OUTBOX_LEASE_MS: integer(10_000, 300_000).default(30_000),
+  OUTBOX_POLL_MS: integer(100, 60_000).default(1_000),
+  OUTBOX_RECONCILE_MS: integer(1_000, 3_600_000).default(60_000),
+  OUTBOX_MAX_ATTEMPTS: integer(1, 20).default(8),
+});
+
+export type DispatcherEnvironment = z.infer<typeof dispatcherEnvironment>;

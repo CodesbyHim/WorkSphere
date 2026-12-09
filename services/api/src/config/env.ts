@@ -31,6 +31,13 @@ const environment = z.object({
 });
 
 export type ApiEnvironment = z.infer<typeof environment>;
+export const postgresEnvironment = environment.pick({
+  POSTGRES_HOST: true, POSTGRES_PORT: true, POSTGRES_DB: true,
+  POSTGRES_USER: true, POSTGRES_PASSWORD: true,
+});
+export const redisEnvironment = environment.pick({
+  REDIS_HOST: true, REDIS_PORT: true, REDIS_PASSWORD: true,
+});
 
 export function parseEnvironment(input: NodeJS.ProcessEnv) {
   return environment.safeParse(input);

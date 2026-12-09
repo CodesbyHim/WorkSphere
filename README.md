@@ -54,6 +54,29 @@ Run `docker compose stop web api analytics` to switch back to native development
 
 This local stack uses production-style application images. Public TLS, staging and production configuration, the worker image, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
 
+## Run the outbox dispatcher
+
+The dispatcher is opt-in and runs separately from Express. Until the notification consumer is available, use a disposable PostgreSQL database and Redis instance. The regular `docker compose up` and API startup leave dispatch disabled.
+
+For a native run, point `POSTGRES_*` and `REDIS_*` at the isolated stores, apply the existing migrations there, then run:
+
+```powershell
+npm.cmd run build:api
+npm.cmd run start:dispatcher
+```
+
+The start script can fall back to the root `.env` for unset variables. For a Compose stack already configured with disposable stores, start the service in the foreground with `docker compose --profile outbox up --build dispatcher`. Stop with Ctrl+C. For automated verification with fresh PostgreSQL and Redis containers, run `node tests/e2e/run.mjs --integration`.
+
+| Variable | Default | Accepted range |
+| --- | ---: | ---: |
+| `OUTBOX_BATCH_SIZE` | 5 events | 1–50 |
+| `OUTBOX_LEASE_MS` | 30,000 ms | 10,000–300,000 |
+| `OUTBOX_POLL_MS` | 1,000 ms | 100–60,000 |
+| `OUTBOX_RECONCILE_MS` | 60,000 ms | 1,000–3,600,000 |
+| `OUTBOX_MAX_ATTEMPTS` | 8 | 1–20 |
+
+Monitor terminal dispatch failures in PostgreSQL with a scoped read of `outbox_events` where `state = 'failed'`. The event ID, organization ID, attempts, completion timestamp and error code are sufficient for initial diagnosis. Keep event payloads out of logs. In deployments with separate database roles, the dispatcher requires outbox read access and update access to the lifecycle columns. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
+
 ## Run PostgreSQL and Redis locally
 
 On Windows, start Docker Desktop with the WSL2 Linux engine and the Docker Compose plugin. Run `docker version` and `docker compose version` in PowerShell. The first command should show both Client and Server versions. Run the commands below from the repository root.

@@ -1,6 +1,6 @@
 # Architecture overview
 
-The proposed architecture for workflow automation, background processing, notifications, SSE, reminders, and analytics jobs is recorded in the [Workflow Automation and Real-Time Architecture](workflows-and-realtime.md). These features are not yet implemented.
+The [Workflow Automation and Real-Time Architecture](workflows-and-realtime.md) records the implemented workflow rules, transactional recipient selection and outbox dispatcher, along with plans for notification processing, SSE, reminders and analytics jobs.
 
 This describes the approved design and planned service boundaries.
 
