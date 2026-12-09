@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ProjectPage, TaskPage } from "./workspace-ui";
+import { ProjectPage } from "./workspace-ui";
+import { TaskPage } from "./task-page";
 
 const { apiRequest } = vi.hoisted(() => ({ apiRequest: vi.fn() }));
 vi.mock("@/lib/auth-client", () => ({ apiRequest, ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
@@ -18,7 +19,7 @@ it("renders authorized project data and keeps auditors read-only", async () => {
 
 it("renders task version and does not expose edit controls", async () => {
   apiRequest.mockResolvedValue({ task: { id: "t1", title: "Prepare release", description: "Notes", status: "TODO", priority: "HIGH", version: 4, dueOn: null, assigneeId: null, milestoneId: null } });
-  render(<TaskPage organizationId="o1" projectId="p1" taskId="t1" />);
+  render(<TaskPage organizationId="o1" projectId="p1" taskId="t1" membership={{ id: "auditor", role: "auditor" }} />);
   expect(await screen.findByText("Prepare release")).toBeTruthy();
   expect(screen.getByText("4")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();

@@ -23,13 +23,22 @@ export function WorkspaceShell({ user, children }: { user: User; children: React
       setBusy(false);
     }
   }
-  return <WorkspaceProvider><WorkspaceFrame user={user} busy={busy} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>;
+  return <WorkspaceProvider key={user.id}><WorkspaceFrame user={user} busy={busy} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>;
 }
 
 function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; children: ReactNode; busy: boolean; error: string; logout: () => void }) {
   const { organizations, organization, selectOrganization } = useWorkspace();
+  const [leavingOrganization, setLeavingOrganization] = useState(false);
   const role = organization?.membership?.role;
   const label = role ? role[0].toUpperCase() + role.slice(1) : user.platformAdmin ? "Platform administrator" : "No organization membership";
+  function switchOrganization(id: string) {
+    if (!window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }))) return;
+    selectOrganization(id);
+    if (window.location.pathname.startsWith("/api/workspace/organizations/")) {
+      setLeavingOrganization(true);
+      window.location.assign(`/api/workspace/organizations/${id}`);
+    }
+  }
   return <div className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
       <a href="/api/workspace" className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</a>
@@ -44,7 +53,7 @@ function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; c
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
         <div><p className="font-medium">{user.displayName}</p><p className="text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
         <label className="flex items-center gap-2 text-sm font-medium text-stone-700">Organization
-          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => selectOrganization(event.target.value)} disabled={!organizations.length} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
+          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || leavingOrganization} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
             {!organizations.length && <option value="">No organizations</option>}
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
@@ -52,7 +61,7 @@ function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; c
         <button type="button" onClick={logout} disabled={busy} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60">{busy ? "Signing out…" : "Sign out"}</button>
         {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
       </header>
-      <main className="mx-auto max-w-6xl p-5 sm:p-8">{children}</main>
+      <main className="mx-auto max-w-6xl p-5 sm:p-8">{leavingOrganization ? <p role="status">Switching organization…</p> : children}</main>
     </div>
   </div>;
 }
