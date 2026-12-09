@@ -44,7 +44,8 @@ export function createOrganizationService(db: Db) {
     async list(userId: string, cursor?: string, limit = 50) {
       return db.organization.findMany({ where: { archivedAt: null, memberships: { some: { userId, removedAt: null, user: { disabledAt: null } } } },
         orderBy: { id: "asc" }, take: limit + 1, ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
-        select: { id: true, name: true, slug: true, createdAt: true } });
+        select: { id: true, name: true, slug: true, createdAt: true,
+          memberships: { where: { userId, removedAt: null }, take: 1, select: { id: true, role: true } } } });
     },
     async get(userId: string, id: string) {
       const org = await db.organization.findFirst({ where: { id, archivedAt: null, memberships: { some: { userId, removedAt: null } } },
