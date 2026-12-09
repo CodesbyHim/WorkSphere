@@ -1,0 +1,53 @@
+# Workflow Automation and Real-Time Architecture
+
+Status: proposed architecture. Workflow rules, background workers, notifications, SSE, reminders, and analytics jobs described here are not yet implemented.
+
+This document is based on the three applied migrations, the current task mutation service, existing authentication and project authorization, and the Redis lifecycle. PostgreSQL remains authoritative. Redis and BullMQ provide at-least-once delivery and transient live hints.
+
+## Migration boundary
+
+The three applied migrations remain unchanged. **Migration 4** adds workflow rules, notification targets, and in-app notifications. Task collaboration (comments and attachments) is deferred to a later migration. A subsequent migration may add worker/outbox operational fields only when implementation proves they are required. This is a forward-looking migration boundary; it does not renumber or edit applied history.
+
+## Workflow and notification contract
+
+Rules are project-scoped and owned by one organization. A rule matches one distinct `from_status` and `to_status`, has `enabled`, and uses the only initial recipient policy, `assignee`. No organization-wide rules, executable expressions, rule-versioning infrastructure, or additional recipient policies are introduced. Uniqueness covers `(organization_id, project_id, from_status, to_status, recipient_policy)`; compound foreign keys scope every rule, target, and notification to its organization and parent event/project.
+
+An accepted task mutation evaluates enabled rules for the old and new statuses inside the same PostgreSQL transaction as the version-checked task update, activity row, and outbox row. Current-version no-ops and stale updates create no targets or notifications. The assignee is resolved at trigger time. Each target stores the immutable organization, source outbox event, recipient membership identity, and decision. Retries and replay use that stored target and never recompute recipients.
+
+Target decisions are `pending`, `created`, or `suppressed`, with a decision timestamp. Before creating an in-app notification, the worker revalidates active user, organization membership, project grant, and parent-resource scope. A revoked recipient becomes `suppressed`. Notification creation and the target decision are one PostgreSQL transaction. A unique key on `(organization_id, source_event_id, recipient_id)` makes concurrent execution and replay idempotent. Notification reads and mutations repeat authorization checks and use separate idempotent `read_at` and `dismissed_at` timestamps. Dismissal does not remove the deduplication key.
+
+Only in-app notifications are in scope. Email, SMS, provider receipts, and external delivery state are deferred. Existing optimistic concurrency, CSRF, session revocation, project authorization, and activity/outbox atomicity remain unchanged.
+
+## Outbox and worker contract
+
+Migration 3 currently defines `outbox_events` with immutable `id`, `organization_id`, `activity_id`, `kind`, `payload_version`, `payload`, and `created_at`; mutable `state`, `attempts`, `next_attempt_at`, `lease_until`, `lease_token`, `completed_at`, and sanitized `error_code`; uniqueness on `(organization_id,id)` and `(organization_id,activity_id,kind)`; an actionable index for `pending`/`dispatched`; and an expiring-lease index for `leased`. Allowed states are `pending`, `leased`, `dispatched`, `completed`, and `failed`.
+
+The dispatcher claims a bounded batch in a short PostgreSQL transaction using `FOR UPDATE SKIP LOCKED`, sets `leased`, increments `attempts`, and writes a random lease token and expiry. It commits before Redis I/O. Every completion or failure is conditional on the token, fencing a slow or crashed dispatcher. Expired leases return to `pending` eligibility. A stable BullMQ job id derives from immutable organization and event identity; Redis acceptance is only a dispatch result, never proof of durable processing.
+
+Dispatch and consumer processing are separate semantics. `dispatched` means the stable job was handed to Redis. Durable consumer outcomes are recorded in PostgreSQL through target decisions, notification rows, and a terminal event outcome. A worker crash before notification commit leaves the target pending; a crash after commit is safe because the unique key makes retry a no-op. If Redis loses a dispatched job, a reconciler re-enqueues dispatched events lacking a durable terminal outcome. Queue retention or a terminal BullMQ state never replaces that PostgreSQL scan. Any explicit processing marker must be additive and justified by implementation.
+
+Transient failures use bounded exponential backoff with jitter. Exhausted work becomes `failed` with a safe error code and remains inspectable. Controlled replay preserves event and target identities and never recomputes recipients. Logs contain identifiers and classified error codes, not payload secrets. The worker uses dedicated BullMQ Redis connections, bounded PostgreSQL pool usage, and graceful shutdown: stop claiming, drain for a bound, release leases, then close. Exactly-once execution is not promised.
+
+The API Redis client remains responsible for authentication rate limits and readiness. BullMQ outage handling must not weaken fail-closed rate limiting or change the API readiness contract. Task writes remain PostgreSQL transactions when Redis is unavailable; dispatch retries later.
+
+## SSE contract
+
+Authenticated SSE is exposed by Express through the same-origin Next.js proxy, with cookie authentication, no-store streaming headers, and organization-scoped connections. The stream filters by current project grants. Payloads contain only minimal invalidation types and scoped identifiers; details are fetched through the authorized API.
+
+Session and organization/project authorization are checked on connection and before scoped emission. Idle connections periodically revalidate so expiry, logout, membership removal, and project-access revocation close the stream. Proposed configurable defaults are 100 connections per process, a 25-second heartbeat, and a 60-second authorization check. Disconnect and shutdown remove registrations.
+
+Redis Pub/Sub is a transient hint channel. UUIDs, timestamps, and ordinary sequence ids are not assumed to be commit-ordered replay cursors. On connection and reconnection, the frontend performs an authoritative API refetch and periodically reconciles after a lost hint. Events never replace a dirty task draft or in-flight save; the existing expected-version conflict review remains authoritative.
+
+## Scheduled reminders and analytics
+
+Reminder occurrences need a durable identity based on organization, task, reminder kind, and scheduled occurrence, with uniqueness preventing duplicates. A scheduler records each occurrence before enqueueing; missed runs scan a bounded window using the same key. Eligibility uses current unarchived, incomplete task and current assignee/project state. Timezone, grace-window, and retention policy remain open product decisions.
+
+Analytics jobs use a tenant-scoped durable identity and store status, attempts, and a sanitized terminal result or error in PostgreSQL. The worker sends only minimized, validated organization/project inputs to FastAPI and authenticates the service request with a deployment-held credential. Retryable errors use bounded backoff; exhausted jobs remain replayable without duplicating a result. Metric definitions, export shape, and artifact retention remain open product and service-contract decisions.
+
+## Retention and operations
+
+Initial retention is configurable and non-destructive. Outbox events and target deduplication keys outlive the configured replay window. Notifications may be retained separately from target keys; read and dismissal timestamps do not authorize deletion. Failed jobs remain inspectable and replayable. Audit records follow the existing append-only policy. No automatic cleanup or mandatory duration is introduced here. Replay-window length, notification history, failed-job retention, and audit retention remain open operational policy decisions.
+
+## Open architectural decisions
+
+The following decisions remain open: the initial assignee-only policy; the `dispatched` versus durable-consumer interpretation; SSE limits and intervals; reminder timezone and grace-window policy; the analytics service credential and input/result contract; and configurable retention and replay values. These decisions should be recorded before implementation begins. Their resolution must not weaken tenant isolation, authorization revalidation, transactional writes, or idempotent recovery.

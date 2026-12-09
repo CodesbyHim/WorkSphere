@@ -1,5 +1,7 @@
 # Architecture overview
 
+The proposed architecture for workflow automation, background processing, notifications, SSE, reminders, and analytics jobs is recorded in the [Workflow Automation and Real-Time Architecture](workflows-and-realtime.md). These features are not yet implemented.
+
 This describes the approved design and planned service boundaries.
 
 ## Repository foundation
