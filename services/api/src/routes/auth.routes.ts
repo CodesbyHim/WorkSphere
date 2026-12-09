@@ -12,6 +12,7 @@ import { requireAuthentication } from "../middleware/authorization.js";
 export interface AuthDependencies {
   sessions: ReturnType<typeof createSessionService>;
   redis: Redis;
+  ensureRedisReady: () => Promise<void>;
   config: ApiEnvironment;
   prisma?: PrismaClient;
 }
@@ -27,7 +28,7 @@ const equal = (a: string, b: string) => {
 const digestKey = (value: string) => createHash("sha256").update(value).digest("hex");
 const rateScript = `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n`;
 
-export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) {
+export function createAuthRoutes({ sessions, redis, ensureRedisReady, config }: AuthDependencies) {
   const router = Router();
   const secure = config.NODE_ENV === "production";
   const base = { httpOnly: true, secure, sameSite: "lax" as const };
@@ -57,6 +58,7 @@ export function createAuthRoutes({ sessions, redis, config }: AuthDependencies) 
   };
   const limit = async (key: string, max: number, res: Response) => {
     try {
+      await ensureRedisReady();
       const count = Number(await redis.eval(rateScript, 1, `auth:${key}`, 60));
       if (count > max) { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); return false; }
       return true;

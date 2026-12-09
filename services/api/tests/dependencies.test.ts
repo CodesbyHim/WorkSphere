@@ -4,10 +4,35 @@ import { afterEach, expect, it, vi } from "vitest";
 import { parseEnvironment } from "../src/config/env.js";
 import { analyticsReady } from "../src/dependencies/analytics.js";
 import { createDependencies } from "../src/dependencies/index.js";
+import { createRedisLifecycle } from "../src/dependencies/redis.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("shares a Redis handshake and retries a later request after failure", async () => {
+  let state = "wait";
+  let rejectFirst!: (reason: Error) => void;
+  const first = new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+  const connect = vi.fn()
+    .mockImplementationOnce(() => { state = "connecting"; return first; })
+    .mockImplementationOnce(async () => { state = "ready"; });
+  const disconnect = vi.fn();
+  const redis = { get status() { return state; }, connect, disconnect } as unknown as Redis;
+  const lifecycle = createRedisLifecycle(redis);
+  const a = lifecycle.ensureReady();
+  const b = lifecycle.ensureReady();
+  expect(connect).toHaveBeenCalledTimes(1);
+  state = "end";
+  rejectFirst(new Error("synthetic outage"));
+  await expect(a).rejects.toThrow("synthetic outage");
+  await expect(b).rejects.toThrow("synthetic outage");
+  await lifecycle.ensureReady();
+  expect(connect).toHaveBeenCalledTimes(2);
+  lifecycle.close();
+  expect(disconnect).toHaveBeenCalledOnce();
+  await expect(lifecycle.ensureReady()).rejects.toThrow("closed");
 });
 
 it("requests analytics readiness with a deadline and the caller's request ID", async () => {
