@@ -1,0 +1,9 @@
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./tests/e2e", testMatch: "*.spec.ts", workers: 1, retries: 0,
+  timeout: 60_000, expect: { timeout: 10_000 }, reporter: "list",
+  use: { baseURL: "http://127.0.0.1:3400", browserName: "chromium",
+    channel: process.env.E2E_BROWSER_CHANNEL || (process.platform === "win32" ? "msedge" : "chromium"),
+    viewport: { width: 1280, height: 900 }, trace: "off", screenshot: "off", video: "off" },
+});

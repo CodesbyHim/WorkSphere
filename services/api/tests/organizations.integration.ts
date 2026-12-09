@@ -21,6 +21,7 @@ if (!configResult.success) throw new Error("Invalid integration configuration");
 const users = {
   owner: "00000000-013b-4000-8000-000000000011", willowOwner: "00000000-013b-4000-8000-000000000012",
   manager: "00000000-013b-4000-8000-000000000013", auditor: "00000000-013b-4000-8000-000000000014",
+  former: "00000000-013b-4000-8000-000000000015", platformAdmin: "00000000-013b-4000-8000-000000000016",
 };
 const organizations = { cobalt: "00000000-013b-4000-8000-000000000001", willow: "00000000-013b-4000-8000-000000000002" };
 const origin = "http://localhost:3000";
@@ -55,6 +56,16 @@ it("lists only the caller's active tenants and hides cross-tenant retrieval", as
   expect((await service.list(users.owner)).map(x => x.id)).toContain(organizations.cobalt);
   await expect(service.get(users.owner, organizations.willow)).rejects.toMatchObject({ status: 404 });
   await expect(service.get(users.willowOwner, organizations.cobalt)).rejects.toMatchObject({ status: 404 });
+});
+
+it("keeps the organization list shape compatible while scoping membership role data", async () => {
+  const listed = await request(app).get("/api/v1/organizations?limit=1").set("Cookie", "ws_access=fake").expect(200);
+  const row = listed.body.data[0] as { id: string; name: string; slug: string; createdAt: string; membership: { id: string; role: string } };
+  expect(row).toMatchObject({ id: expect.any(String), name: expect.any(String), slug: expect.any(String), createdAt: expect.any(String) });
+  expect(row.membership).toEqual({ id: expect.any(String), role: "owner" });
+  expect(listed.body.nextCursor).toEqual(expect.any(String));
+  expect((await service.list(users.former)).length).toBe(0);
+  expect((await service.list(users.platformAdmin)).length).toBe(0);
 });
 
 it("allows owner membership changes and denies managers and auditors", async () => {

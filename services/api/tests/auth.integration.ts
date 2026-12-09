@@ -94,7 +94,8 @@ it("logs out through a browser cookie jar after access expiry without rotating r
     POSTGRES_PASSWORD: "fixture", REDIS_PASSWORD: "fixture" });
   if (!config.success) throw new Error("Invalid test configuration.");
   const app = createApp({ postgres: async () => true, redis: async () => true, analytics: async () => true },
-    () => true, { sessions, redis: { eval: async () => 1 } as unknown as AuthDependencies["redis"], config: config.data });
+    () => true, { sessions, redis: { eval: async () => 1 } as unknown as AuthDependencies["redis"],
+      ensureRedisReady: async () => {}, config: config.data });
   const browser = request.agent(app);
   const login = await browser.post("/api/v1/auth/login").set("Origin", origin).send({ email, password }).expect(200);
   const cookies = login.headers["set-cookie"];

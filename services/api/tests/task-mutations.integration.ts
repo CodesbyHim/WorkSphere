@@ -31,6 +31,29 @@ const patch=(actor:ReturnType<typeof appFor>,path:string,body:object)=>mutate(ac
 const projects=createProjectService(db),work=createWorkService(db);
 async function setup(role:"manager"|"member"="manager"){const project=await projects.createProject(owner,org,`EDIT-${randomUUID().slice(0,8)}`,"Task edits","create");const user=await db.user.create({data:{normalizedEmail:`${randomUUID()}@example.test`,displayName:"Task actor",passwordHash:"!"}});const assignee=await db.membership.create({data:{organizationId:org,userId:user.id,role}});await projects.grant(owner,org,project.id,assignee.id,"grant");const task=await work.createTask(owner,org,project.id,{title:"Original",description:"",status:"TODO",priority:"MEDIUM",dueOn:null,milestoneId:null,assigneeId:assignee.id,parentId:null});return{project,task,assignee,path:`/api/v1/organizations/${org}/projects/${project.id}/tasks/${task.id}`};}
 async function counts(taskId:string){return{activity:await db.activity.count({where:{taskId,kind:"task.updated"}}),outbox:await db.outboxEvent.count({where:{activity:{taskId},kind:"task.updated"}})};}
+
+it("reads scoped activity with pagination, safe actors and validation",async()=>{
+  const {task,path,assignee}=await setup();
+  const actor=appFor(owner);
+  await patch(actor,path,{expectedVersion:1,title:"History update"}).expect(200);
+  const first=await request(actor.app).get(`${path}/activity?limit=1`).set("Cookie","ws_access=fake").expect(200);
+  expect(first.body.data).toHaveLength(1);expect(first.body.nextCursor).toBeTruthy();
+  expect(first.body.data[0]).toMatchObject({kind:"task.created",acceptedVersion:1,actor:{displayName:"cobalt-owner"}});
+  expect(first.body.data[0].actorMember).toBeUndefined();expect(first.body.data[0].delta.taskId).toBeUndefined();
+  const second=await request(actor.app).get(`${path}/activity?limit=1&cursor=${first.body.nextCursor}`).set("Cookie","ws_access=fake").expect(200);
+  expect(second.body.data[0]).toMatchObject({kind:"task.updated",acceptedVersion:2,delta:{title:{old:task.title,new:"History update"}}});
+  expect(second.body.nextCursor).toBeNull();
+  await request(actor.app).get(`${path}/activity?limit=0`).set("Cookie","ws_access=fake").expect(400);
+  await request(actor.app).get(`${path}/activity?cursor=${randomUUID()}`).set("Cookie","ws_access=fake").expect(404);
+  await request(appFor(platform).app).get(`${path}/activity`).set("Cookie","ws_access=fake").expect(404);
+  await request(appFor(owner,db,false).app).get(`${path}/activity`).expect(401);
+  await request(actor.app).get(`${path.replace(org,foreign)}/activity`).set("Cookie","ws_access=fake").expect(404);
+  const member=appFor(assignee.userId);
+  await patch(member,path,{expectedVersion:2,status:"IN_PROGRESS"}).expect(200);
+  await db.membership.update({where:{id:assignee.id},data:{removedAt:new Date()}});
+  const removed=await request(actor.app).get(`${path}/activity`).set("Cookie","ws_access=fake").expect(200);
+  expect(removed.body.data[2].actor).toBeNull();
+});
 async function withOrganizationLock<T>(run:()=>Promise<T>) {
   const held=Promise.withResolvers<void>(), ready=Promise.withResolvers<void>();
   const blocker=other.$transaction(async tx=>{

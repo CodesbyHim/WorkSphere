@@ -1,0 +1,86 @@
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve, dirname } from "node:path";
+import { createServer } from "node:net";
+
+const require = createRequire(import.meta.url);
+const root = resolve(import.meta.dirname, "../..");
+const password = randomBytes(24).toString("hex");
+const suffix = randomBytes(6).toString("hex");
+const containers = [], children = [];
+const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: "55434",
+  POSTGRES_DB: "worksphere_test", POSTGRES_USER: "worksphere_fixture_writer", POSTGRES_PASSWORD: password,
+  REDIS_HOST: "127.0.0.1", REDIS_PORT: "55381", REDIS_PASSWORD: password,
+  TEST_REDIS_PORT: "55381", TEST_REDIS_PASSWORD: password, AUTH_JWT_SECRET: randomBytes(32).toString("base64url"),
+  AUTH_TRUSTED_ORIGIN: "http://127.0.0.1:3400", API_HOST: "127.0.0.1", API_PORT: "4400",
+  CORE_API_BASE_URL: "http://127.0.0.1:4400", E2E_PASSWORD: randomBytes(24).toString("hex") };
+env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:55434/worksphere_test`;
+env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:55434/worksphere_test`;
+function docker(args, input) {
+  const result = spawnSync("docker", args, { env, input, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`Docker operation failed: ${args[0]}: ${(result.stderr || result.error?.message || "unknown error").replaceAll(password, "[redacted]")}`);
+  return result.stdout;
+}
+function node(args, cwd = root, background = false) {
+  const child = spawn(process.execPath, args, { cwd, env, stdio: "inherit" });
+  if (background) { children.push(child); return child; }
+  return new Promise((done, fail) => { child.on("error", fail); child.on("exit", code => code === 0 ? done() : fail(new Error("Verification command failed"))); });
+}
+const pause = ms => new Promise(done => setTimeout(done, ms));
+async function ready(url, child) {
+  for (let i = 0; i < 90; i++) {
+    if (child.exitCode !== null) throw new Error(`Owned test service exited before readiness: ${url}`);
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(1000) })).ok) return; } catch { /* startup */ }
+    await pause(500);
+  }
+  throw new Error(`Service not ready: ${url}`);
+}
+try {
+  // Refuse an existing listener, rather than accidentally testing another stack.
+  for (const port of [3400, 4400, 55434, 55381]) {
+    await new Promise((done, fail) => {
+      const probe = createServer();
+      probe.once("error", () => fail(new Error(`Dedicated test port unavailable: ${port}`)));
+      probe.listen(port, "127.0.0.1", () => probe.close(done));
+    });
+  }
+  // Fresh names and no mounts: never reuse a cluster or volume, even after a failed run.
+  const pg = `worksphere-e2e-pg-${suffix}`, redis = `worksphere-e2e-redis-${suffix}`;
+  docker(["create", "--name", pg, "-p", "127.0.0.1:55434:5432", "-e", `POSTGRES_PASSWORD=${password}`, "-e", "POSTGRES_DB=worksphere_test", "postgres:17.12-alpine"]); containers.push(pg);
+  docker(["start", pg]);
+  docker(["create", "--name", redis, "-p", "127.0.0.1:55381:6379", "redis:7.4.12-alpine", "redis-server", "--requirepass", password]); containers.push(redis);
+  docker(["start", redis]);
+  let databaseReady = false;
+  for (let i = 0; i < 60; i++) {
+    try { docker(["exec", pg, "pg_isready", "-U", "postgres", "-d", "worksphere_test"]); databaseReady = true; break; } catch { await pause(500); }
+  }
+  if (!databaseReady) throw new Error("Isolated PostgreSQL did not become ready");
+  await node([require.resolve("prisma/build/index.js"), "migrate", "deploy"], resolve(root, "services/api"));
+  const role = readFileSync(resolve(root, "services/api/tests/database-role.sql"), "utf8");
+  docker(["exec", "-i", pg, "psql", "-U", "postgres", "-d", "worksphere_test", "-v", "ON_ERROR_STOP=1"], `${role}\nALTER ROLE worksphere_fixture_writer PASSWORD '${password}';`);
+  if (process.argv.includes("--integration")) {
+    await node([resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.database.config.ts", "--no-file-parallelism"], resolve(root, "services/api"));
+  } else {
+    await node(["--import", "tsx", "tests/e2e/seed.ts"]);
+    const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
+    await ready("http://127.0.0.1:4400/health", api);
+    // Run the production build produced by npm run build:web.
+    const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
+    await ready("http://127.0.0.1:3400/login", web);
+    await node([require.resolve("@playwright/test/cli"), "test"]);
+  }
+} catch (error) {
+  console.error(error.message); process.exitCode = 1;
+} finally {
+  for (const child of children.reverse()) {
+    if (child.exitCode === null) {
+      const exited = new Promise(done => child.once("exit", done));
+      child.kill("SIGTERM");
+      await Promise.race([exited, pause(3000)]);
+      if (child.exitCode === null) child.kill("SIGKILL");
+    }
+  }
+  for (const name of containers.reverse()) docker(["rm", "-f", "-v", name]);
+}

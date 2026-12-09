@@ -42,6 +42,21 @@ export function createWorkService(db: PrismaClient) {
     await tx.outboxEvent.create({data:{organizationId:org,activityId:activity.id,kind,payload:{activityId:activity.id,projectId:project}}});
   }
   return {
+    async listActivity(user:string,org:string,project:string,id:string,cursor:string|undefined,limit:number) {
+      await readAccess(db,user,org,project);
+      if(!await db.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:{id:true}}))throw missing();
+      const where={organizationId:org,projectId:project,taskId:id};
+      // Resolve cursors within the authorized task; never use an unrelated global row.
+      const anchor=cursor?await db.activity.findFirst({where:{...where,id:cursor},select:{occurredAt:true,id:true}}):null;
+      if(cursor&&!anchor)throw missing();
+      const rows=await db.activity.findMany({where:{...where,...(anchor?{OR:[{occurredAt:{gt:anchor.occurredAt}},{occurredAt:anchor.occurredAt,id:{gt:anchor.id}}]}:{})},orderBy:[{occurredAt:"asc"},{id:"asc"}],take:limit+1,
+        select:{id:true,kind:true,occurredAt:true,acceptedVersion:true,delta:true,actorKind:true,
+          actorMember:{select:{removedAt:true,user:{select:{displayName:true,disabledAt:true}}}}}});
+      const allowed=new Set(["title","description","status","priority","dueOn","completedAt","milestoneId","assigneeId","parentId"]);
+      return rows.map(({actorMember,delta,...row})=>({...row,
+        actor:actorMember&&!actorMember.removedAt&&!actorMember.user.disabledAt?{displayName:actorMember.user.displayName}:null,
+        delta:Object.fromEntries(Object.entries(delta as Record<string,unknown>).filter(([key])=>allowed.has(key)))}));
+    },
     async createMilestone(user:string,org:string,project:string,title:string,dueOn:Date|null) { return db.$transaction(async tx=>{await lockOrganization(tx,org);const {project:p}=await writeAccess(tx,user,org,project);return tx.milestone.create({data:{organizationId:org,projectId:p.id,title,dueOn},select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}});}); },
     async listMilestones(user:string,org:string,project:string,cursor:string|undefined,limit:number) { const {project:p}=await readAccess(db,user,org,project);return db.milestone.findMany({where:{organizationId:org,projectId:p.id,archivedAt:null},orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}}); },
     async getMilestone(user:string,org:string,project:string,id:string) { const {project:p}=await readAccess(db,user,org,project);const row=await db.milestone.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}});if(!row)throw missing();return row; },

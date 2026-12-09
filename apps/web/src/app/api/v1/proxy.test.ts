@@ -1,0 +1,52 @@
+import { NextRequest } from "next/server";
+import { beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/api-origin", () => ({ apiOrigin: () => new URL("http://127.0.0.1:4000") }));
+const context = { params: Promise.resolve({ path: ["auth", "login"] }) };
+
+beforeEach(() => vi.unstubAllGlobals());
+
+it("rejects cross-origin mutations before forwarding credentials", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  const request = new NextRequest("http://localhost:3000/api/v1/auth/login", {
+    method: "POST", headers: { origin: "http://evil.test", "content-type": "application/json" }, body: "{}",
+  });
+  expect((await POST(request, context)).status).toBe(403);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("forwards cookies and CSRF proof and returns session cookies", async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response(null, {
+    status: 204, headers: { "Set-Cookie": "ws_csrf=proof; Path=/; SameSite=Lax", "X-Request-Id": "r1" },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  const request = new NextRequest("http://localhost:3000/api/v1/auth/login", {
+    method: "POST", headers: { host: "localhost:3000", origin: "http://localhost:3000", cookie: "ws_csrf=proof",
+      "x-csrf-token": "proof", "content-type": "application/json" }, body: "{}",
+  });
+  const response = await POST(request, context);
+  expect(response.status).toBe(204);
+  expect(response.headers.get("set-cookie")).toContain("ws_csrf=proof");
+  expect(response.headers.get("x-request-id")).toBe("r1");
+  expect(fetcher.mock.calls[0][1].headers.get("cookie")).toBe("ws_csrf=proof");
+  expect(fetcher.mock.calls[0][1].headers.get("x-csrf-token")).toBe("proof");
+});
+
+it("accepts the trusted loopback Host when Next normalizes its request URL", async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: {
+    code: "AUTHENTICATION_FAILED", requestId: "r2",
+  } }), { status: 401, headers: { "Content-Type": "application/json", "X-Request-Id": "r2" } }));
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  const request = new NextRequest("http://127.0.0.1:3000/api/v1/auth/login", {
+    method: "POST", headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000",
+      "content-type": "application/json" }, body: "{}",
+  });
+  const response = await POST(request, context);
+  expect(response.status).toBe(401);
+  expect(response.headers.get("x-request-id")).toBe("r2");
+  expect(fetcher).toHaveBeenCalledOnce();
+});

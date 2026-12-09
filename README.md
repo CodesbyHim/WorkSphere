@@ -2,7 +2,7 @@
 
 WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
 
-The Next.js landing page displays core API readiness. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Application workflows and analytics calculations are planned.
+The Next.js frontend provides sign-in and a protected workspace shell. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Organization and project interfaces and analytics calculations are planned.
 
 The first PostgreSQL migration implements the identity and organization tables. See the [database schema, migration, seed and test guide](docs/architecture/identity-database.md).
 
@@ -80,6 +80,8 @@ A **port mapping** forwards connections from a Windows port to the service's por
 
 Use the local PostgreSQL login and database from `.env`. Redis uses the default user and `REDIS_PASSWORD`. The ignored `.env` stores plaintext, and anyone with Docker administrative access can inspect container environments. Keep file access local and use `docker compose config --quiet` for validation because the full configuration can display passwords. These credentials are for development. PostgreSQL's initial login has administrative privileges.
 
+Redis's health check runs `redis-cli` inside the container, where `REDISCLI_AUTH` supplies its password automatically. A PONG from that command does not indicate passwordless access. Task 020A verified that an unauthenticated request receives `NOAUTH`, while the running container and native `.env` credentials receive PONG. The API now connects Redis for the first auth request without requiring `/ready` first. If Redis is unavailable, login and refresh return safe HTTP 503 errors; a later request can reconnect after recovery.
+
 To stop the services and keep their containers, run `docker compose stop postgres redis`. To remove the project containers and network while keeping their named volumes, run `docker compose down`. Use the startup command above to bring them back. **Adding `--volumes` to `down` deletes the stored database and Redis data.** A named volume outlives a container. Keep separate backups for recovery from volume or disk loss. See the [storage and queue settings](docs/architecture/overview.md#local-data-services) for how each service uses its volume.
 
 ## Run the frontend locally
@@ -91,7 +93,9 @@ npm.cmd ci
 npm.cmd run dev:web
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to view the landing page. Press `Ctrl+C` to stop the server.
+Open the exact origin configured as `AUTH_TRUSTED_ORIGIN` (the template uses [http://127.0.0.1:3000](http://127.0.0.1:3000)). The root route opens the protected workspace; unauthenticated visitors reach `/login`. Press `Ctrl+C` to stop the server. Use the same hostname consistently: `localhost` and `127.0.0.1` do not share host-only cookies.
+
+Next.js development resources allow only the additional `127.0.0.1` host needed by this native setup. Restart `next dev` after changing `next.config.mjs`. Task 020B verified an HMR WebSocket handshake from the trusted origin returned HTTP 101; wildcard origins remain disallowed.
 
 Run these commands from the repository root:
 
@@ -99,6 +103,7 @@ Run these commands from the repository root:
 | --- | --- |
 | `npm.cmd run lint:web` | Check the frontend with ESLint |
 | `npm.cmd run typecheck:web` | Generate Next.js route types and check TypeScript |
+| `npm.cmd run test:web` | Run frontend Vitest and React Testing Library tests |
 | `npm.cmd run build:web` | Create the production build |
 | `npm.cmd run start:web` | Serve the production build after it succeeds |
 
@@ -113,20 +118,40 @@ After installing the JavaScript and Python dependencies described in this guide,
 | 1 | `docker compose up -d --wait postgres redis` | Both stores show `healthy` in `docker compose ps`. |
 | 2 | `& .\services\analytics\.venv\Scripts\python.exe -m app.main` | FastAPI answers on port 8000. It can also start later. |
 | 3 | `npm.cmd run dev:api` | `(Invoke-WebRequest http://127.0.0.1:4000/ready).Content` shows dependency availability. |
-| 4 | `npm.cmd run dev:web` | Open the landing page on port 3000 and refresh to check again. |
+| 4 | `npm.cmd run dev:web` | Open the configured frontend origin on port 3000 and verify the sign-in page. |
 
-Use the root `.env` described in the [local data service setup](#run-postgresql-and-redis-locally). Express loads it at startup and reuses the Compose database name, login, passwords, and published ports. `POSTGRES_HOST` and `REDIS_HOST` both default to `127.0.0.1`. FastAPI reads the root file when launched from the root and selects its own settings. Compose uses the root file for interpolation. For these tools, existing shell variables take precedence.
+Use the root `.env` described in the [local data service setup](#run-postgresql-and-redis-locally). Express loads it at startup and reuses the Compose database name, login, passwords, and published ports. `POSTGRES_HOST` and `REDIS_HOST` both default to `127.0.0.1`. FastAPI reads the root file when launched from the root and selects its own settings. Compose uses the root file for interpolation. For these tools, existing shell variables take precedence. Configure `AUTH_TRUSTED_ORIGIN` to exactly match the browser origin, including the scheme and port, without a trailing slash. Browser API calls use the same-origin Next.js proxy so the backend's SameSite=Lax cookies are sent to the frontend origin.
 
-Express uses `ANALYTICS_BASE_URL` (default `http://127.0.0.1:8000`). Next.js reads only `CORE_API_BASE_URL` from the shared file if the variable is absent from its process environment. The default is `http://127.0.0.1:4000`. A shell setting or an already-loaded Next.js workspace setting takes precedence. Use HTTP or HTTPS origins without embedded credentials, paths, query strings, or fragments. Restart the affected app after changing settings. The frontend fetches readiness on the server when a page is requested. The browser receives the status label, and the production build works offline from both application backends.
+Express uses `ANALYTICS_BASE_URL` (default `http://127.0.0.1:8000`). Next.js reads only `CORE_API_BASE_URL` from the shared file if the variable is absent from its process environment. The default is `http://127.0.0.1:4000`. A shell setting or an already-loaded Next.js workspace setting takes precedence. Use HTTP or HTTPS origins without embedded credentials, paths, query strings, or fragments. Restart the affected app after changing settings. Next.js uses this server-only origin to verify protected requests and to proxy browser API calls. The production build works offline from both application backends. See the [frontend authentication design](docs/architecture/frontend-authentication.md).
 
 For the alternative Docker workflow, see [Run the complete stack in Docker](#run-the-complete-stack-in-docker). Stop the application containers first when following the native startup steps above.
+
+### Provision a synthetic demo workspace
+
+The regular `db:seed` fixtures remain locked and limited to `worksphere_verify` and `worksphere_test`. For manual browser verification, the separate demo command creates `demo.owner@example.test`, one organization, an owner membership, an explicit project grant, a project, milestone, and task. Run it only against the intended local `worksphere_dev` database after applying migrations. It requires `NODE_ENV=development`, an explicitly set loopback `POSTGRES_HOST` (`127.0.0.1` or `::1`), PostgreSQL port, database, username and password in the ignored `.env`, and a password entered locally. If an older `.env` omits `POSTGRES_HOST`, add `POSTGRES_HOST=127.0.0.1` after confirming that is the native database address; the demo command intentionally does not use the API's default. Run the command on the Windows host, not inside the API container where `POSTGRES_HOST=postgres`. It verifies `current_database()` and `current_user` before writing. Repeated runs update only the reserved demo user's password hash and do not duplicate records; conflicting reserved IDs or keys fail safely.
+
+From the repository root in PowerShell, after reviewing the target values in your ignored `.env`:
+
+```powershell
+$secureDemoPassword = Read-Host 'Demo password (15–128 characters)' -AsSecureString
+try {
+  $env:NODE_ENV = 'development'
+  $env:DEMO_PASSWORD = ([pscredential]::new('demo', $secureDemoPassword)).GetNetworkCredential().Password
+  npm.cmd run db:demo --workspace=@worksphere/api
+} finally {
+  Remove-Item Env:DEMO_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Item Env:NODE_ENV -ErrorAction SilentlyContinue
+}
+```
+
+Sign in at the configured frontend origin with `demo.owner@example.test` and the entered password. No demo password is stored in the repository or printed by the command. Task 020A verified the command twice against a separate temporary PostgreSQL container; it was not run against the existing development database.
 
 ### Troubleshoot readiness
 
 - If Express exits on startup, check the **field names** in its diagnostic and the root template. Both store passwords must be present. Check for stale shell overrides before editing the file.
 - If `/health` answers but `/ready` returns 503, read the `dependencies` object in the JSON response. Check the named store with `docker compose ps`. Verify host port and login settings and start a stopped store with `docker compose start --wait postgres` or `docker compose start --wait redis`. Refresh readiness after recovery.
 - If only analytics is unavailable, check `http://127.0.0.1:8000/ready` directly and compare its origin with `ANALYTICS_BASE_URL`. Core API work can continue while analytics is down.
-- If the page shows **Core API unavailable**, check Express readiness directly, confirm `CORE_API_BASE_URL`, then refresh. The page uses the same fallback for an unreachable API, a 503, a timeout, or an invalid response.
+- If sign-in or the workspace says authentication is unavailable, check Express readiness and `CORE_API_BASE_URL`, then retry. If mutations are rejected, confirm `AUTH_TRUSTED_ORIGIN` matches the exact browser origin and use one hostname consistently.
 
 ## Run the API locally
 
@@ -196,7 +221,7 @@ Commit only placeholder environment templates. The root `.dockerignore` applies 
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, and **Python** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally).
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). Hosted results for Task 024 remain unverified.
 
 ## Project documentation
 

@@ -14,6 +14,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  browser:
+    name: Chromium core workflow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run db:generate --workspace=@worksphere/api
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run build:web
+      - run: npm run test:e2e
+
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
@@ -30,6 +49,7 @@ jobs:
       - run: npm ci
       - run: npm run lint:web
       - run: npm run typecheck:web
+      - run: npm run test:web
       - run: npm run build:web
 
   express:
@@ -57,6 +77,22 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
+      - name: Start password-protected Redis
+        run: |
+          docker run --detach --name worksphere-ci-redis \
+            --publish 127.0.0.1:6379:6379 \
+            redis:7.4.12-alpine redis-server --requirepass ci-redis-password
+          for attempt in {1..30}; do
+            if docker exec --env REDISCLI_AUTH=ci-redis-password worksphere-ci-redis redis-cli ping | grep -q PONG; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              break
+            fi
+            sleep 1
+          done
+          docker logs worksphere-ci-redis
+          exit 1
       - run: npm run lint:api
       - run: npm run typecheck:api
       - run: npm run test:api
@@ -70,7 +106,13 @@ jobs:
       - name: Test database integrity as the fixture writer
         env:
           TEST_DATABASE_URL: postgresql://worksphere_fixture_writer@127.0.0.1:5432/worksphere_test
-        run: npm run test:db --workspace=@worksphere/api
+          SEED_DATABASE_URL: postgresql://worksphere_fixture_writer@127.0.0.1:5432/worksphere_test
+          TEST_REDIS_PORT: 6379
+          TEST_REDIS_PASSWORD: ci-redis-password
+        run: npm run test:db --workspace=@worksphere/api -- --no-file-parallelism
+      - name: Remove CI Redis
+        if: always()
+        run: docker rm --force worksphere-ci-redis || true
       - run: npm run build:api
 
   python:

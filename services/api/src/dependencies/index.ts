@@ -4,6 +4,7 @@ import { PrismaClient } from "../generated/prisma/client.js";
 import type { ApiEnvironment } from "../config/env.js";
 import { analyticsReady } from "./analytics.js";
 import { createPostgresPool } from "./postgres.js";
+import { createRedisLifecycle } from "./redis.js";
 
 export interface DependencyChecks {
   postgres(): Promise<boolean>;
@@ -27,7 +28,7 @@ export function createDependencies(config: ApiEnvironment) {
     retryStrategy: () => null,
   });
   redis.on("error", () => console.warn("Redis connection unavailable."));
-  let connecting: Promise<void> | undefined;
+  const redisLifecycle = createRedisLifecycle(redis);
 
   const checks: DependencyChecks = {
     async postgres() {
@@ -35,11 +36,7 @@ export function createDependencies(config: ApiEnvironment) {
       return result.rows[0]?.ok === 1;
     },
     async redis() {
-      // Concurrent probes share one handshake. A later probe can retry after an outage.
-      if (redis.status !== "ready") {
-        connecting ??= redis.connect().finally(() => { connecting = undefined; });
-        await connecting;
-      }
+      await redisLifecycle.ensureReady();
       return await redis.ping() === "PONG";
     },
     analytics: (requestId) => analyticsReady(config.ANALYTICS_BASE_URL, requestId),
@@ -47,7 +44,7 @@ export function createDependencies(config: ApiEnvironment) {
 
   let closing: Promise<void> | undefined;
   async function closeConnections() {
-    redis.disconnect();
+    redisLifecycle.close();
     try {
       await prisma.$disconnect();
     } finally {
@@ -58,6 +55,7 @@ export function createDependencies(config: ApiEnvironment) {
     checks,
     prisma,
     redis,
+    ensureRedisReady: redisLifecycle.ensureReady,
     close: () => closing ??= closeConnections(),
   };
 }

@@ -1,0 +1,71 @@
+# Browser verification
+
+Task 024 adds a separate Playwright 1.65.2 suite. It uses actual production Next.js, Express, PostgreSQL and Redis, without mocked HTTP or authentication. Run from the repository root with Node 24.15.0, npm 11.12.1, Docker Engine, and free loopback ports 3400 (web), 4400 (API), 55434 (PostgreSQL) and 55381 (Redis).
+
+```powershell
+npm.cmd ci
+npm.cmd run db:generate --workspace=@worksphere/api
+npm.cmd run build:web
+npm.cmd run test:e2e
+# Separate real database/Redis regression suite:
+node tests/e2e/run.mjs --integration
+```
+
+On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft Edge (Chromium); set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. Linux CI uses Playwright's Chromium: install only that engine with `npx --no-install playwright install --with-deps chromium`. Channel configuration follows [Playwright's browser options](https://playwright.dev/docs/browsers).
+
+The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords and signing keys are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
+
+The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are fixed. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or change the runner and corresponding fixture guard/config together. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
+
+Before creating resources, the runner refuses occupied test ports, and readiness checks fail if an owned application process exits. This prevents an existing listener from being treated as the test API or web server.
+
+No auth storage state, traces, video, screenshots, database URLs or cookie headers are published. Ignored `test-results/` may contain failure context for synthetic pages. Do not attach raw authentication/network dumps as evidence. CI preserves existing jobs and adds a focused Chromium job with the existing pinned checkout/setup actions and read-only permissions. Hosted execution of this revision has not been observed.
+
+## Executed evidence — 2026-12-09
+
+Final local browser run: **5/5 passed**, installed headless Edge, production Next.js build. Each run used fresh stores, and cleanup succeeded.
+
+| Journey | Observed assertions |
+| --- | --- |
+| Two independent editors | Owner A and granted manager B both edit version 1. A changes title/priority: PATCH 200, v2. B changes title/description: PATCH 409, `CONFLICT`. Complete seven-field local draft survives; original/draft/latest title and saved priority are checked. Applying A's title and B's description sends zero PATCH requests. Explicit save sends expectedVersion 2: PATCH 200, v3. Reloaded contexts agree on title, description, priority and version. Timeline displays accepted v3. |
+| Database integrity | Checks after A's save and after rejection both show v2 and exactly one update activity/outbox pair. Final task is v3 with combined fields, exactly two `task.updated` activities (v2/v3), and exactly one matching outbox row per activity. Creation v1 and its outbox are counted separately. Stored deltas match both accepted updates. |
+| Authentication | Anonymous direct protected link redirects; invalid login returns 401; valid login, reload restoration, refresh 204, logout and subsequent protected denial pass. Refresh is triggered by clearing only the access cookie while retaining the real refresh cookie; natural 15-minute expiry was not waited out. |
+| Authorization | Owner and explicitly granted manager edit; assigned member has status-only controls and a successful status save, with title PATCH denied 403. Auditor sees history without edit controls and receives 403 on PATCH. Platform admin without tenant membership sees no task and PATCH returns 404. Cross-tenant task direct link and GET deny access without showing foreign task data. |
+| Workflow and layout | Organization switching, granted project navigation, owner project/milestone/task creation, task detail, activity rendering and editing pass. Desktop 1280px and mobile 390px have no horizontal document overflow in detail/edit states. Tab from Title focuses Description. This is a focused keyboard check, not a complete accessibility audit. |
+
+During implementation, the initial browser runs failed on test assumptions (populated textarea label matching, status-only editor fields, homepage headings) and exposed real navigation defects. Workspace project cards lacked links, sidebar anchors could not reach organization/project routes, and task list/create/back paths were relative. These paths are now absolute protected workspace links, covered by the browser journeys. An initial Redis port fell inside Windows' reserved range and was replaced by 55381. A failed container start exposed a cleanup gap; creation is now tracked before startup. Early API activity tests lacked the access cookie; the authenticated test requests were corrected. These failures were not recorded as passes.
+
+Final other checks: frontend **56 tests**, API **67 unit tests**, PostgreSQL/Redis **108 integration tests**; frontend lint, typecheck, production build; API lint/typecheck; E2E TypeScript check and runner syntax; npm audit (zero vulnerabilities); actionlint 1.7.7 and `git diff --check` passed. See the task report for any later changes to these results.
+
+Executed commands (root directory, PowerShell):
+
+```powershell
+npm.cmd run test:web
+npm.cmd run lint:web
+npm.cmd run typecheck:web
+npm.cmd run build:web
+npm.cmd run test:api
+npm.cmd run lint:api
+npm.cmd run typecheck:api
+node tests/e2e/run.mjs --integration
+npm.cmd run test:e2e
+node node_modules/typescript/bin/tsc --project tests/e2e/tsconfig.json
+node --check tests/e2e/run.mjs
+npm.cmd audit --audit-level=low
+docker run --rm --mount 'type=bind,source=E:\Tayana TA\WorkSphere,target=/repo,readonly' -w /repo rhysd/actionlint:1.7.7 -color .github/workflows/ci.yml
+git diff --check
+```
+
+The dependency audit initially failed under sandbox network restrictions; its approved rerun passed. Docker access also required approved execution outside the filesystem sandbox. No runtime/browser installation blocker remains locally.
+
+## Change inventory
+
+- New: `apps/web/src/app/api/workspace/task-activity.tsx` and `task-activity.test.tsx`; `playwright.config.ts`; `tests/e2e/run.mjs`, `seed.ts`, `tsconfig.json`, `workflow.spec.ts`; this runbook.
+- Modified UI: workspace `task-page.tsx`, `task-page.test.tsx`, `page.tsx`, `workspace-shell.tsx`, `workspace-ui.tsx`, `workspace-ui.test.tsx`.
+- Modified API: `services/api/src/routes/work.routes.ts`, `src/work/service.ts`, `tests/task-mutations.integration.ts`.
+- Modified tooling/docs: root `package.json`, `package-lock.json`, `.github/workflows/ci.yml`, `README.md`, `docs/architecture/frontend-authentication.md`.
+- Appended private records: `.planning/progress.md` and `.planning/assessment-tracker.md` (remain ignored).
+
+Changes remain unstaged/uncommitted on `feat/frontend-core-workflow`. The unrelated untracked `.vscode/` is preserved. No GitHub issue/PR writes, commits, pushes or deployment were performed. Suggested commit: `feat(web): add task activity history and browser concurrency verification`.
+
+Unverified: hosted CI, naturally timed access-token expiry, cross-tab simultaneous refresh under multiple windows, additional browser engines/viewports, full keyboard/screen-reader audit, notification delivery, worker deduplication/retries, SSE and later-phase functionality. Memory-only drafts, manager assignee-ID usability and outstanding development credential rotation remain existing limitations. This evidence does not complete the full concurrency assessment's notification requirements.

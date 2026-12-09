@@ -35,7 +35,10 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     }
     next();
   });
-  router.get("/", run(async (req, res) => { const p = page(req); const rows = await service.list(user(res), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
+  router.get("/", run(async (req, res) => { const p = page(req); const rows = await service.list(user(res), p.cursor, p.limit); return {
+    data: rows.slice(0, p.limit).map(({ memberships, ...organization }) => ({ ...organization, membership: memberships[0] ?? null })),
+    nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null,
+  }; }));
   router.post("/", run(async (req, res) => { const b = body(z.object({ name }).strict(), req, res); if (!b) return; return { organization: await service.create(user(res), b.name, requestId(res)) }; }, 201));
   router.get("/:organizationId", run(async (req, res) => ({ organization: await service.get(user(res), orgId(req)) })));
   router.patch("/:organizationId", run(async (req, res) => { const b = body(z.object({ name: name.optional(), slug: z.string().trim().min(1).max(100).optional() }).strict().refine(v => Object.keys(v).length > 0), req, res); if (!b) return; return { organization: await service.update(user(res), orgId(req), b, requestId(res)) }; }));

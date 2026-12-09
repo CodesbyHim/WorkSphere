@@ -21,8 +21,10 @@ function fixture() {
   const sessions = { login: vi.fn().mockResolvedValue(issued), refresh: vi.fn().mockResolvedValue(issued),
     authenticate: vi.fn().mockResolvedValue({ identity, sessionId }), logout: vi.fn().mockResolvedValue(undefined) };
   const redis = { eval: vi.fn().mockResolvedValue(1) };
-  const app = createApp(healthy, () => true, { sessions, redis, config: configResult.data } as unknown as AuthDependencies);
-  return { app, sessions, redis };
+  const ensureRedisReady = vi.fn().mockResolvedValue(undefined);
+  const app = createApp(healthy, () => true, { sessions, redis, ensureRedisReady,
+    config: configResult.data } as unknown as AuthDependencies);
+  return { app, sessions, redis, ensureRedisReady };
 }
 const origin = "http://localhost:3000";
 
@@ -80,6 +82,20 @@ it("fails closed on Redis outage and limits accounts without exposing lookup res
     .send({ email: "unknown@example.test", password: "synthetic-secret-15" }).expect(429);
   expect(limited.headers["retry-after"]).toBe("60");
   expect(sessions.login).not.toHaveBeenCalled();
+});
+
+it("connects Redis for the first login and recovers without a readiness probe", async () => {
+  const { app, sessions, redis, ensureRedisReady } = fixture();
+  ensureRedisReady.mockRejectedValueOnce(new Error("private connection detail"));
+  const login = () => request(app).post("/api/v1/auth/login").set("Origin", origin)
+    .send({ email: "user@example.test", password: "synthetic-secret-15" });
+  const first = await login().expect(503);
+  expect(first.body.error.code).toBe("AUTH_UNAVAILABLE");
+  expect(JSON.stringify(first.body)).not.toContain("private connection detail");
+  expect(redis.eval).not.toHaveBeenCalled();
+  await login().expect(200);
+  expect(ensureRedisReady).toHaveBeenCalledTimes(3);
+  expect(sessions.login).toHaveBeenCalledOnce();
 });
 
 it("requires CSRF proof for logout and clears matching cookie paths", async () => {
