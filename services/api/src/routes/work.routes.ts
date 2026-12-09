@@ -9,8 +9,9 @@ import { ProjectError } from "../projects/errors.js";
 import { createWorkService } from "../work/service.js";
 import { createWorkflowService } from "../workflows/service.js";
 
-export function createWorkRoutes(prisma:PrismaClient,sessions:ReturnType<typeof createSessionService>,config:ApiEnvironment){
-  const router=Router(),service=createWorkService(prisma),workflows=createWorkflowService(prisma),auth=requireAuthentication(sessions),uuid=z.string().uuid();
+export function createWorkRoutes(prisma:PrismaClient,sessions:ReturnType<typeof createSessionService>,config:ApiEnvironment,
+  publish?: Parameters<typeof createWorkService>[1]){
+  const router=Router(),service=createWorkService(prisma,publish),workflows=createWorkflowService(prisma),auth=requireAuthentication(sessions),uuid=z.string().uuid();
   const run=(fn:(req:Request,res:Response)=>Promise<unknown>,status=200)=>(req:Request,res:Response,next:NextFunction)=>{void fn(req,res).then(data=>{if(data!==undefined)res.status(status).json(data);}).catch(e=>{if(e instanceof ProjectError)res.status(e.status).json({error:{code:e.code,message:e.message,requestId:res.getHeader("X-Request-Id")}});else next(e);});};
   const invalid=(res:Response)=>res.status(400).json({error:{code:"INVALID_BODY",message:"Request body is invalid.",requestId:res.getHeader("X-Request-Id")}});
   const org=(req:Request)=>{const p=uuid.safeParse(req.params.organizationId);if(!p.success)throw new ProjectError(404,"NOT_FOUND","Resource not found.");return p.data;};

@@ -61,7 +61,7 @@ try {
   const role = readFileSync(resolve(root, "services/api/tests/database-role.sql"), "utf8");
   docker(["exec", "-i", pg, "psql", "-U", "postgres", "-d", "worksphere_test", "-v", "ON_ERROR_STOP=1"], `${role}\nALTER ROLE worksphere_fixture_writer PASSWORD '${password}';`);
   if (process.argv.includes("--integration")) {
-    await node([resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.database.config.ts", "--no-file-parallelism"], resolve(root, "services/api"));
+    await node([resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--pool=threads"], resolve(root, "services/api"));
   } else {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);
     const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
@@ -69,7 +69,8 @@ try {
     // Run the production build produced by npm run build:web.
     const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
     await ready("http://127.0.0.1:3400/login", web);
-    await node([require.resolve("@playwright/test/cli"), "test"]);
+    if (process.argv.includes("--stream")) await node(["tests/e2e/stream.mjs"]);
+    else await node([require.resolve("@playwright/test/cli"), "test"]);
   }
 } catch (error) {
   console.error(error.message); process.exitCode = 1;

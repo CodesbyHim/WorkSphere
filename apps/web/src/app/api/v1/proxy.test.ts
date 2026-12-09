@@ -50,3 +50,25 @@ it("accepts the trusted loopback Host when Next normalizes its request URL", asy
   expect(response.headers.get("x-request-id")).toBe("r2");
   expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it("forwards an SSE body, headers and client cancellation without an ordinary timeout", async () => {
+  const controller = new AbortController();
+  const upstream = new ReadableStream<Uint8Array>({ start(stream) {
+    stream.enqueue(new TextEncoder().encode(": connected\n\n"));
+  } });
+  const fetcher = vi.fn().mockResolvedValue(new Response(upstream, { headers: {
+    "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+  } }));
+  vi.stubGlobal("fetch", fetcher);
+  const { GET } = await import("./[...path]/route");
+  const req = new NextRequest("http://localhost:3000/api/v1/organizations/org/events", {
+    headers: { cookie: "ws_access=synthetic" }, signal: controller.signal,
+  });
+  const response = await GET(req, { params: Promise.resolve({ path: ["organizations", "org", "events"] }) });
+  expect(response.headers.get("content-type")).toBe("text/event-stream");
+  expect(response.headers.get("x-accel-buffering")).toBe("no");
+  expect((await response.body!.getReader().read()).value).toEqual(new TextEncoder().encode(": connected\n\n"));
+  expect(fetcher.mock.calls[0][1].headers.get("cookie")).toBe("ws_access=synthetic");
+  controller.abort();
+  expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+});

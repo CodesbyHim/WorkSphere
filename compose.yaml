@@ -41,6 +41,10 @@ services:
       ANALYTICS_BASE_URL: http://analytics:8000
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set a random JWT secret in .env}
       AUTH_TRUSTED_ORIGIN: ${AUTH_TRUSTED_ORIGIN:?Set the browser origin in .env}
+      SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-100}
+      SSE_MAX_CONNECTIONS_PER_USER: ${SSE_MAX_CONNECTIONS_PER_USER:-5}
+      SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-25000}
+      SSE_REVALIDATE_MS: ${SSE_REVALIDATE_MS:-60000}
     ports:
       - "127.0.0.1:${API_PORT:-4000}:4000"
     networks:

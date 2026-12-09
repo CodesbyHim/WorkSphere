@@ -76,6 +76,10 @@ The start scripts use the root `.env` for unset variables. For a Compose project
 | `OUTBOX_RECONCILE_MS` | 60,000 ms | 1,000–3,600,000 |
 | `OUTBOX_MAX_ATTEMPTS` | 8 | 1–20 |
 | `NOTIFICATION_WORKER_CONCURRENCY` | 2 jobs | 1–8 |
+| `SSE_MAX_CONNECTIONS` | 100 streams/process | 1–100 |
+| `SSE_MAX_CONNECTIONS_PER_USER` | 5 streams/user/process | 1–5 |
+| `SSE_HEARTBEAT_MS` | 25,000 ms | 5,000–60,000 |
+| `SSE_REVALIDATE_MS` | 60,000 ms | 10,000–120,000 |
 
 Monitor terminal failures with a scoped read of `outbox_events` where `state = 'failed'`. Use the event ID, organization ID, attempts, terminal timestamp and error code for diagnosis. With separate database roles, give the dispatcher and worker outbox lifecycle update access. The worker also needs scoped reads for event and recipient checks, row-lock privileges on organizations, users and targets, notification insert access, and target outcome update access. Keep payloads out of operational logs. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
 

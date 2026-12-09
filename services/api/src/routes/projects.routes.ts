@@ -8,7 +8,8 @@ import { requireAuthentication } from "../middleware/authorization.js";
 import { createProjectService } from "../projects/service.js";
 import { ProjectError } from "../projects/errors.js";
 
-export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment) {
+export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
+  publish?: (event: { version: 1; type: "access.changed"; organizationId: string }) => void) {
   const router=Router(), service=createProjectService(prisma), auth=requireAuthentication(sessions);
   const invalid=(res:Response)=>res.status(400).json({error:{code:"INVALID_BODY",message:"Request body is invalid.",requestId:res.getHeader("X-Request-Id")}});
   const run=(fn:(req:Request,res:Response)=>Promise<unknown>,status=200)=>(req:Request,res:Response,next:NextFunction)=>{void fn(req,res).then(data=>{if(data!==undefined)res.status(status).json(data);}).catch(e=>{if(e instanceof ProjectError)res.status(e.status).json({error:{code:e.code,message:e.message,requestId:res.getHeader("X-Request-Id")}});else next(e);});};
@@ -30,6 +31,6 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
   router.patch("/organizations/:organizationId/projects/:projectId",run(async(req,res)=>{const b=z.object({title:z.string().trim().min(1).max(200).optional(),archive:z.literal(true).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(req.body);if(!b.success)return invalid(res);return{project:await service.updateProject(user(res),org(req),id(req,"projectId"),{title:b.data.title,archived:b.data.archive},reqId(res))};}));
   router.post("/organizations/:organizationId/projects/:projectId/grants",run(async(req,res)=>{const b=z.object({membershipId:uuid}).strict().safeParse(req.body);if(!b.success)return invalid(res);return{grant:await service.grant(user(res),org(req),id(req,"projectId"),b.data.membershipId,reqId(res))};},201));
   router.get("/organizations/:organizationId/projects/:projectId/grants",run(async(req,res)=>{const p=page(req),rows=await service.grants(user(res),org(req),id(req,"projectId"),p.cursor,p.limit);return{data:rows.slice(0,p.limit),nextCursor:rows.length>p.limit?rows[p.limit-1]?.memberId:null};}));
-  router.delete("/organizations/:organizationId/projects/:projectId/grants/:membershipId",run(async(req,res)=>{await service.revoke(user(res),org(req),id(req,"projectId"),id(req,"membershipId"),reqId(res));res.status(204).end();return undefined;}));
+  router.delete("/organizations/:organizationId/projects/:projectId/grants/:membershipId",run(async(req,res)=>{const organizationId=org(req);await service.revoke(user(res),organizationId,id(req,"projectId"),id(req,"membershipId"),reqId(res));publish?.({version:1,type:"access.changed",organizationId});res.status(204).end();return undefined;}));
   return router;
 }

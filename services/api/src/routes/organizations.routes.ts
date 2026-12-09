@@ -7,7 +7,8 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 import { createOrganizationService, DomainError } from "../organizations/service.js";
 
-export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment) {
+export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
+  publish?: (event: { version: 1; type: "access.changed"; organizationId: string }) => void) {
   const router = Router(); const service = createOrganizationService(prisma); const auth = requireAuthentication(sessions);
   const name = z.string().trim().min(1).max(120); const params = z.object({ organizationId: z.string().uuid() });
   const body = <T>(schema: z.ZodType<T>, req: Request, res: Response): T | null => {
@@ -43,8 +44,8 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
   router.get("/:organizationId", run(async (req, res) => ({ organization: await service.get(user(res), orgId(req)) })));
   router.patch("/:organizationId", run(async (req, res) => { const b = body(z.object({ name: name.optional(), slug: z.string().trim().min(1).max(100).optional() }).strict().refine(v => Object.keys(v).length > 0), req, res); if (!b) return; return { organization: await service.update(user(res), orgId(req), b, requestId(res)) }; }));
   router.get("/:organizationId/memberships", run(async (req, res) => { const p = page(req); const rows = await service.memberships(user(res), orgId(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
-  router.patch("/:organizationId/memberships/:membershipId", run(async (req, res) => { const b = body(z.object({ role: z.string() }).strict(), req, res); if (!b) return; return { membership: await service.changeRole(user(res), orgId(req), uuidParam(req, "membershipId"), b.role, requestId(res)) }; }));
-  router.delete("/:organizationId/memberships/:membershipId", run(async (req, res) => { await service.remove(user(res), orgId(req), uuidParam(req, "membershipId"), requestId(res)); res.status(204).end(); return undefined; }));
+  router.patch("/:organizationId/memberships/:membershipId", run(async (req, res) => { const b = body(z.object({ role: z.string() }).strict(), req, res); if (!b) return; const organizationId=orgId(req);const membership=await service.changeRole(user(res), organizationId, uuidParam(req, "membershipId"), b.role, requestId(res));publish?.({version:1,type:"access.changed",organizationId});return { membership }; }));
+  router.delete("/:organizationId/memberships/:membershipId", run(async (req, res) => { const organizationId=orgId(req);await service.remove(user(res), organizationId, uuidParam(req, "membershipId"), requestId(res));publish?.({version:1,type:"access.changed",organizationId});res.status(204).end(); return undefined; }));
   router.post("/:organizationId/ownership-transfer", run(async (req, res) => { const b = body(z.object({ membershipId: z.string().uuid() }).strict(), req, res); if (!b) return; return { membership: await service.transfer(user(res), orgId(req), b.membershipId, requestId(res)) }; }));
   router.get("/:organizationId/invitations", run(async (req, res) => { const p = page(req); const rows = await service.invitations(user(res), orgId(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
   router.post("/:organizationId/invitations", run(async (req, res) => { const b = body(z.object({ email: z.string().max(320), role: z.string() }).strict(), req, res); if (!b) return; return service.invite(user(res), orgId(req), b.email, b.role, requestId(res)); }, 201));
