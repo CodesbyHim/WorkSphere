@@ -41,9 +41,8 @@ it("accepts only an authorized organization preference when switching context", 
       { id: "org-2", name: "Beta", slug: "beta", createdAt: "2026-01-01", membership: { id: "m-2", role: "member" } },
     ] }) : Promise.resolve({ data: [] }));
   render(<WorkspaceShell user={user}><p>Dashboard</p></WorkspaceShell>);
-  const selector = await screen.findByLabelText("Current organization") as HTMLSelectElement;
-  expect(selector.value).toBe("org-1");
-  fireEvent.change(selector, { target: { value: "org-2" } });
-  expect(selector.value).toBe("org-2");
+  await waitFor(() => expect((screen.getByLabelText("Current organization") as HTMLSelectElement).value).toBe("org-1"));
+  fireEvent.change(screen.getByLabelText("Current organization"), { target: { value: "org-2" } });
+  expect((screen.getByLabelText("Current organization") as HTMLSelectElement).value).toBe("org-2");
   expect(window.localStorage.getItem("worksphere.organization")).toBe("org-2");
 });

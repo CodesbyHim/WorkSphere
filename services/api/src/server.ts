@@ -3,6 +3,8 @@ import { createApp } from "./app.js";
 import { parseEnvironment } from "./config/env.js";
 import { createDependencies } from "./dependencies/index.js";
 import { createSessionService } from "./identity/sessions.js";
+import { createInvalidationTransport } from "./realtime/transport.js";
+import { createStreams } from "./realtime/streams.js";
 
 function startServer() {
   const environment = parseEnvironment(process.env);
@@ -15,12 +17,15 @@ function startServer() {
 
   const { API_HOST: host, API_PORT: port } = environment.data;
   const dependencies = createDependencies(environment.data);
+  const sessions = createSessionService(dependencies.prisma, environment.data.AUTH_JWT_SECRET);
+  const transport = createInvalidationTransport(environment.data);
+  const streams = createStreams(dependencies.prisma, sessions, environment.data, transport);
   let shuttingDown = false;
   const server = createServer();
   server.on("request", createApp(dependencies.checks, () => server.listening && !shuttingDown,
-    { sessions: createSessionService(dependencies.prisma, environment.data.AUTH_JWT_SECRET),
+    { sessions,
       redis: dependencies.redis, ensureRedisReady: dependencies.ensureRedisReady,
-      config: environment.data, prisma: dependencies.prisma }));
+      config: environment.data, prisma: dependencies.prisma }, { transport, streams }));
 
   server.once("error", (error: NodeJS.ErrnoException) => {
     console.error(error.code === "EADDRINUSE" ? "API address is already in use." : "API server could not start.");
@@ -33,6 +38,8 @@ function startServer() {
   });
 
   async function closeDependencies() {
+    streams.close();
+    transport.close();
     try {
       await dependencies.close();
     } catch {

@@ -41,6 +41,10 @@ services:
       ANALYTICS_BASE_URL: http://analytics:8000
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set a random JWT secret in .env}
       AUTH_TRUSTED_ORIGIN: ${AUTH_TRUSTED_ORIGIN:?Set the browser origin in .env}
+      SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-100}
+      SSE_MAX_CONNECTIONS_PER_USER: ${SSE_MAX_CONNECTIONS_PER_USER:-5}
+      SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-25000}
+      SSE_REVALIDATE_MS: ${SSE_REVALIDATE_MS:-60000}
     ports:
       - "127.0.0.1:${API_PORT:-4000}:4000"
     networks:
@@ -58,14 +62,170 @@ services:
       retries: 5
       start_period: 10s
 
+  dispatcher:
+    profiles: ["outbox"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/dispatcher.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a non-empty Redis password in .env}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-5}
+      OUTBOX_LEASE_MS: ${OUTBOX_LEASE_MS:-30000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-1000}
+      OUTBOX_RECONCILE_MS: ${OUTBOX_RECONCILE_MS:-60000}
+      OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-8}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  notification-worker:
+    profiles: ["outbox"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/notification-worker.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a non-empty Redis password in .env}
+      NOTIFICATION_WORKER_CONCURRENCY: ${NOTIFICATION_WORKER_CONCURRENCY:-2}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  reminder-scheduler:
+    profiles: ["reminders"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/reminder-scheduler.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      REMINDER_POLL_MS: ${REMINDER_POLL_MS:-300000}
+      REMINDER_BATCH_SIZE: ${REMINDER_BATCH_SIZE:-500}
+      REMINDER_ORGANIZATION_BATCH_SIZE: ${REMINDER_ORGANIZATION_BATCH_SIZE:-50}
+      REMINDER_CATCHUP_MS: ${REMINDER_CATCHUP_MS:-86400000}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  analytics-scheduler:
+    profiles: ["analytics"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/analytics-scheduler.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      ANALYTICS_SCHEDULER_POLL_MS: ${ANALYTICS_SCHEDULER_POLL_MS:-300000}
+      ANALYTICS_SCHEDULER_BATCH_SIZE: ${ANALYTICS_SCHEDULER_BATCH_SIZE:-100}
+      ANALYTICS_SCHEDULER_ORGANIZATION_BATCH_SIZE: ${ANALYTICS_SCHEDULER_ORGANIZATION_BATCH_SIZE:-50}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  analytics-dispatcher:
+    profiles: ["analytics"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/analytics-dispatcher.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a non-empty Redis password in .env}
+      ANALYTICS_DISPATCHER_BATCH_SIZE: ${ANALYTICS_DISPATCHER_BATCH_SIZE:-5}
+      ANALYTICS_DISPATCHER_LEASE_MS: ${ANALYTICS_DISPATCHER_LEASE_MS:-60000}
+      ANALYTICS_DISPATCHER_POLL_MS: ${ANALYTICS_DISPATCHER_POLL_MS:-1000}
+      ANALYTICS_DISPATCHER_RECONCILE_MS: ${ANALYTICS_DISPATCHER_RECONCILE_MS:-60000}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  analytics-worker:
+    profiles: ["analytics"]
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/analytics-worker.js"]
+    stop_grace_period: 15s
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a non-empty PostgreSQL password in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a non-empty Redis password in .env}
+      ANALYTICS_BASE_URL: http://analytics:8000
+      ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET:-}
+      ANALYTICS_WORKER_CONCURRENCY: ${ANALYTICS_WORKER_CONCURRENCY:-2}
+      ANALYTICS_HTTP_TIMEOUT_MS: ${ANALYTICS_HTTP_TIMEOUT_MS:-5000}
+    networks:
+      - infrastructure
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   analytics:
+    profiles: ["analytics"]
     build:
       context: .
       dockerfile: services/analytics/Dockerfile
     restart: unless-stopped
     stop_grace_period: 15s
-    ports:
-      - "127.0.0.1:${ANALYTICS_PORT:-8000}:8000"
+    environment:
+      ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET:-}
     networks:
       - infrastructure
     healthcheck:

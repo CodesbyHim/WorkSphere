@@ -76,6 +76,7 @@ it("keeps drafts through activity retry and refreshes history only from accepted
   });
   await start();
   change("Title", "Accepted edit");
+  await screen.findByRole("button", { name: "Retry activity" });
   click("Retry activity");
   await screen.findByText("No activity yet.");
   expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Accepted edit");

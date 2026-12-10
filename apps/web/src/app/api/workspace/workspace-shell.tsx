@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { auth, type User } from "@/lib/auth-client";
 import { WorkspaceProvider, useWorkspace } from "./workspace-context";
+import { LiveEvents, useLiveHint } from "./live-events";
+import { NotificationInbox } from "./notification-inbox";
 
 export function WorkspaceShell({ user, children }: { user: User; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
@@ -27,7 +29,7 @@ export function WorkspaceShell({ user, children }: { user: User; children: React
 }
 
 function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; children: ReactNode; busy: boolean; error: string; logout: () => void }) {
-  const { organizations, organization, selectOrganization } = useWorkspace();
+  const { organizations, organization, selectOrganization, refresh } = useWorkspace();
   const [leavingOrganization, setLeavingOrganization] = useState(false);
   const role = organization?.membership?.role;
   const label = role ? role[0].toUpperCase() + role.slice(1) : user.platformAdmin ? "Platform administrator" : "No organization membership";
@@ -39,7 +41,7 @@ function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; c
       window.location.assign(`/api/workspace/organizations/${id}`);
     }
   }
-  return <div className="min-h-dvh md:flex">
+  return <LiveEvents key={organization?.id ?? "none"} organizationId={organization?.id ?? ""} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organization?.id ?? ""} refresh={refresh} /><div className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
       <a href="/api/workspace" className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</a>
       <nav aria-label="Main navigation" className="mt-5 md:mt-10">
@@ -58,10 +60,16 @@ function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; c
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
         </label>
+        {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
         <button type="button" onClick={logout} disabled={busy} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60">{busy ? "Signing out…" : "Sign out"}</button>
         {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
       </header>
       <main className="mx-auto max-w-6xl p-5 sm:p-8">{leavingOrganization ? <p role="status">Switching organization…</p> : children}</main>
     </div>
-  </div>;
+  </div></LiveEvents>;
+}
+
+function AccessReconciliation({ organizationId, refresh }: { organizationId: string; refresh: () => void }) {
+  useLiveHint(useCallback(hint => { if (organizationId && hint.organizationId === organizationId && hint.type === "reconcile") refresh(); }, [organizationId, refresh]));
+  return null;
 }

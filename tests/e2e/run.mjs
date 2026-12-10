@@ -15,7 +15,11 @@ const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POST
   REDIS_HOST: "127.0.0.1", REDIS_PORT: "55381", REDIS_PASSWORD: password,
   TEST_REDIS_PORT: "55381", TEST_REDIS_PASSWORD: password, AUTH_JWT_SECRET: randomBytes(32).toString("base64url"),
   AUTH_TRUSTED_ORIGIN: "http://127.0.0.1:3400", API_HOST: "127.0.0.1", API_PORT: "4400",
-  CORE_API_BASE_URL: "http://127.0.0.1:4400", E2E_PASSWORD: randomBytes(24).toString("hex") };
+  CORE_API_BASE_URL: "http://127.0.0.1:4400", E2E_PASSWORD: randomBytes(24).toString("hex"),
+  ANALYTICS_HOST: "127.0.0.1", ANALYTICS_PORT: "8000", ANALYTICS_BASE_URL: "http://127.0.0.1:8000",
+  ANALYTICS_INTERNAL_SECRET: randomBytes(32).toString("base64url"),
+  ANALYTICS_RETRY_BASE_MS: "100", ANALYTICS_RETRY_MAX_MS: "1000",
+  ANALYTICS_DISPATCHER_POLL_MS: "100", ANALYTICS_HTTP_TIMEOUT_MS: "5000" };
 env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:55434/worksphere_test`;
 env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:55434/worksphere_test`;
 function docker(args, input) {
@@ -25,7 +29,9 @@ function docker(args, input) {
 }
 function node(args, cwd = root, background = false) {
   const child = spawn(process.execPath, args, { cwd, env, stdio: "inherit" });
-  if (background) { children.push(child); return child; }
+  if (background) { children.push(child); child.on("exit", (code, signal) => {
+    if (code !== 0 && signal !== "SIGTERM") console.error(`Owned test process exited: ${args.at(-1)} (${code ?? signal})`);
+  }); return child; }
   return new Promise((done, fail) => { child.on("error", fail); child.on("exit", code => code === 0 ? done() : fail(new Error("Verification command failed"))); });
 }
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -39,7 +45,7 @@ async function ready(url, child) {
 }
 try {
   // Refuse an existing listener, rather than accidentally testing another stack.
-  for (const port of [3400, 4400, 55434, 55381]) {
+  for (const port of [3400, 4400, 55434, 55381, 8000]) {
     await new Promise((done, fail) => {
       const probe = createServer();
       probe.once("error", () => fail(new Error(`Dedicated test port unavailable: ${port}`)));
@@ -60,16 +66,52 @@ try {
   await node([require.resolve("prisma/build/index.js"), "migrate", "deploy"], resolve(root, "services/api"));
   const role = readFileSync(resolve(root, "services/api/tests/database-role.sql"), "utf8");
   docker(["exec", "-i", pg, "psql", "-U", "postgres", "-d", "worksphere_test", "-v", "ON_ERROR_STOP=1"], `${role}\nALTER ROLE worksphere_fixture_writer PASSWORD '${password}';`);
-  if (process.argv.includes("--integration")) {
-    await node([resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.database.config.ts", "--no-file-parallelism"], resolve(root, "services/api"));
+  if (process.argv.includes("--scheduler-smoke")) {
+    const scheduler = node(["--import", "tsx", "services/api/src/reminder-scheduler.ts"], root, true);
+    await pause(1500);
+    if (scheduler.exitCode !== null) throw new Error("Reminder scheduler exited before shutdown");
+    const exited = new Promise(done => scheduler.once("exit", done));
+    scheduler.kill("SIGTERM");
+    await Promise.race([exited, pause(10_000).then(() => { throw new Error("Reminder scheduler shutdown exceeded 10 seconds"); })]);
+  } else if (process.argv.includes("--integration")) {
+    const analyticsOnly = process.argv.includes("--analytics-only");
+    const analyticsName = process.argv.find(argument => argument.startsWith("--analytics-name="))?.slice("--analytics-name=".length);
+    const reminderOnly = process.argv.includes("--reminder-only");
+    const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
+    await node([
+      resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
+      "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--pool=threads",
+      ...(analyticsOnly ? ["tests/analytics.integration.ts", "tests/analytics-processing.integration.ts"] : []),
+      ...(analyticsName ? ["--testNamePattern", analyticsName] : []),
+      ...(reminderOnly ? ["tests/reminder-scheduler.integration.ts", "tests/notification-worker.integration.ts"] : []),
+      ...(reminderName ? ["--testNamePattern", reminderName] : []),
+    ], resolve(root, "services/api"));
   } else {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);
+    const analytics = spawn(process.env.PYTHON ?? "python", ["tests/e2e_service.py"], {
+      cwd: resolve(root, "services/analytics"), env, stdio: "inherit",
+    });
+    children.push(analytics);
+    await ready("http://127.0.0.1:8000/ready", analytics);
     const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
     await ready("http://127.0.0.1:4400/health", api);
+    node(["--import", "tsx", "services/api/src/dispatcher.ts"], root, true);
+    node(["--import", "tsx", "services/api/src/notification-worker.ts"], root, true);
+    node(["--import", "tsx", "services/api/src/analytics-dispatcher.ts"], root, true);
+    node(["--import", "tsx", "services/api/src/analytics-worker.ts"], root, true);
     // Run the production build produced by npm run build:web.
     const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
     await ready("http://127.0.0.1:3400/login", web);
-    await node([require.resolve("@playwright/test/cli"), "test"]);
+    if (process.argv.includes("--stream")) await node(["tests/e2e/stream.mjs"]);
+    else {
+      const e2eFile = process.argv.find(argument => argument.startsWith("--e2e-file="))?.slice("--e2e-file=".length);
+      const e2eName = process.argv.find(argument => argument.startsWith("--e2e-name="))?.slice("--e2e-name=".length);
+      await node([
+        require.resolve("@playwright/test/cli"), "test",
+        ...(e2eFile ? [`tests/e2e/${e2eFile}`] : []),
+        ...(e2eName ? ["--grep", e2eName] : []),
+      ]);
+    }
   }
 } catch (error) {
   console.error(error.message); process.exitCode = 1;

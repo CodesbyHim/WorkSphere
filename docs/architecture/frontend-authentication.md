@@ -45,6 +45,18 @@ The backend previously persisted activity but had no read route. `GET /api/v1/or
 
 The [browser runbook and actual evidence](../testing-browser.md) supersede earlier browser deferrals for the covered core journeys. Full assessment concurrency remains partial until notification and worker behavior are implemented and verified.
 
+## Workflow rules, inbox and live reconciliation (Task 032)
+
+Authorized project pages list workflow rules. Owners and managers with project grants can create, edit, enable and disable assignee rules. Project readers can view rules. The form uses the backend's five statuses and rejects identical endpoints; the API remains authoritative for grants, duplicates and writes. Rejected access clears rule data and controls.
+
+The workspace header shows an organization-scoped unread count and paginated inbox. Notification rows contain only the API's safe task references and timestamps; the authorized task page resolves content. Read and dismissal are separate actions. The UI refetches the count and list after a successful mutation and retains server state on failure. User or organization changes remount the inbox and invalidate outstanding responses.
+
+One EventSource belongs to the selected organization in a workspace tab. It uses the same-origin cookie-authenticated proxy, validates version-one `invalidate` payloads, filters recipient hints by active membership, and distributes coalesced hints to subscribers. It closes on organization change, logout, unmount or lost connectivity. Errors schedule bounded exponential reconnect with jitter; the existing auth client checks definitive session expiry. Stream open and reconnect, 60-second intervals, visibility return and connectivity return trigger authoritative refetch. Task hints target their project and task. Access hints refresh membership and grants; denied reads clear visible data. SSE has no replay guarantee.
+
+Task detail refetches after relevant hints and refreshes activity when the accepted version changes. A clean editor adopts a newer task. A dirty editor keeps its baseline and expected version and displays a newer-version notice. Saving still uses the original expected version; HTTP 409 opens explicit conflict review. A late background read cannot regress an accepted task version. Project reads also reject late results after local milestone creation.
+
+The inbox shows 20 rows per page. Task lists retain the earlier 20-row cap. During an SSE outage, views may be stale until reconnection or the next reconciliation. Rejected notification links are handled by the authorized task page.
+
 ## Configuration and checks
 
 Set `AUTH_TRUSTED_ORIGIN` to the exact public frontend origin and `CORE_API_BASE_URL` to the server-reachable Express origin. Browser calls use the same-origin proxy; use one frontend hostname consistently during local development. No browser-exposed API origin variable or token secret is needed.

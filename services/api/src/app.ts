@@ -6,8 +6,11 @@ import { requestId } from "./middleware/request-id.js";
 import { browserCors } from "./middleware/browser-cors.js";
 import { createRoutes } from "./routes/index.js";
 import type { AuthDependencies } from "./routes/auth.routes.js";
+import type { createInvalidationTransport } from "./realtime/transport.js";
+import type { createStreams } from "./realtime/streams.js";
 
-export function createApp(checks: DependencyChecks, isReady: () => boolean = () => true, auth?: AuthDependencies) {
+export function createApp(checks: DependencyChecks, isReady: () => boolean = () => true, auth?: AuthDependencies,
+  realtime?: { transport: ReturnType<typeof createInvalidationTransport>; streams: ReturnType<typeof createStreams> }) {
   const app = express();
 
   app.disable("x-powered-by");
@@ -15,7 +18,7 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
   app.use("/api/v1/auth", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   if (auth) app.use("/api/v1", browserCors(auth.config.AUTH_TRUSTED_ORIGIN));
   app.use(express.json({ limit: "100kb" }));
-  app.use(createRoutes(checks, isReady, auth));
+  app.use(createRoutes(checks, isReady, auth, realtime));
   app.use(notFound);
   app.use(errorHandler);
 

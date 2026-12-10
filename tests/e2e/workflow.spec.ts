@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "./test-fixtures.js";
+import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
@@ -45,11 +46,12 @@ async function integrity(version: number, updates: number) {
 }
 
 test("two distinct editors preserve drafts, explicitly reconcile and commit exactly two updates", async ({ browser }) => {
-  const aContext = await browser.newContext(), bContext = await browser.newContext();
+  const aContext = await browser.newContext(), bContext = await browser.newContext(), cleanContext = await browser.newContext();
   try {
-    const a = await aContext.newPage(), b = await bContext.newPage();
-    await login(a, "cobalt-owner"); await login(b, "shared");
-    await openEditor(a); await openEditor(b);
+    const a = await aContext.newPage(), b = await bContext.newPage(), clean = await cleanContext.newPage();
+    await login(a, "cobalt-owner"); await login(b, "shared"); await login(clean, "auditor");
+    await openEditor(a); await openEditor(b); await clean.goto(task);
+    await expect(clean.getByRole("heading", { name: "Fixture cobalt task", exact: true })).toBeVisible();
     await expect(a.getByText("Based on version 1")).toBeVisible();
     await expect(b.getByText("Based on version 1")).toBeVisible();
     await a.getByRole("textbox", { name: "Title", exact: true }).fill("Accepted A title");
@@ -58,6 +60,11 @@ test("two distinct editors preserve drafts, explicitly reconcile and commit exac
     await b.getByRole("textbox", { name: "Description", exact: true }).fill("Combined B description");
     expect((await save(a, 200, 1)).task.version).toBe(2);
     await integrity(2, 1);
+    await expect(b.getByText(/A newer task version \(2\) is available/)).toBeVisible();
+    await expect(b.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Preserved B title");
+    await expect(b.getByText(/Based on version 1/)).toBeVisible();
+    await expect(clean.getByRole("heading", { name: "Accepted A title", exact: true })).toBeVisible();
+    await expect(clean.getByText("task.updated · Version 2", { exact: true })).toBeVisible();
     expect((await save(b, 409, 1)).error.code).toBe("CONFLICT");
     await integrity(2, 1);
     const review = b.getByRole("region", { name: "Review a newer task version" });
@@ -99,7 +106,7 @@ test("two distinct editors preserve drafts, explicitly reconcile and commit exac
       await expect(page.getByText("task.updated · Version 3", { exact: true })).toBeVisible();
     }
     console.log("Concurrency: PATCH 200 v2; PATCH 409 CONFLICT (still v2); apply 0 PATCH; PATCH 200 v3; DB: 2 updates, activity v1/v2/v3, 3 matching outbox events.");
-  } finally { await aContext.close(); await bContext.close(); }
+  } finally { await aContext.close(); await bContext.close(); await cleanContext.close(); }
 });
 
 test("authentication: protected routes, invalid login, restoration, actual refresh and logout", async ({ page, context }) => {
@@ -185,7 +192,9 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
   await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
   await page.getByRole("combobox", { name: "Milestone", exact: true }).selectOption({ label: "Browser milestone" });
+  const taskCreated = page.waitForResponse(response => response.url().includes("/tasks") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Create task", exact: true }).click();
+  expect((await taskCreated).status()).toBe(201);
   await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
   await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
   for (const width of [1280, 390]) {

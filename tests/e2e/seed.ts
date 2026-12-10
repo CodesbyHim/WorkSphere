@@ -3,6 +3,8 @@ import { PrismaClient } from "../../services/api/src/generated/prisma/client.js"
 import { seedFixtures } from "../../services/api/prisma/fixtures.js";
 import { hashPassword } from "../../services/api/src/identity/password.js";
 import { localDatabase } from "../../services/api/prisma/targets.js";
+import { createProjectService } from "../../services/api/src/projects/service.js";
+import { createWorkService } from "../../services/api/src/work/service.js";
 
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
 async function main() {
@@ -20,6 +22,41 @@ try {
   const member = await db.membership.create({ data: { organizationId: id(1), userId: user.id, role: "member" } });
   await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: member.id } });
   await db.task.create({ data: { id: id(84), organizationId: id(1), projectId: id(61), title: "Assigned task", assigneeId: member.id } });
+  const revokedUser = await db.user.create({ data: { normalizedEmail: "revoked@example.test", displayName: "Revocation recipient", passwordHash } });
+  const revokedMember = await db.membership.create({ data: { organizationId: id(1), userId: revokedUser.id, role: "member" } });
+  await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: revokedMember.id } });
+  const membershipRevokedUser = await db.user.create({ data: { normalizedEmail: "membership-revoked@example.test", displayName: "Membership revocation recipient", passwordHash } });
+  const membershipRevokedMember = await db.membership.create({ data: { organizationId: id(1), userId: membershipRevokedUser.id, role: "member" } });
+  await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: membershipRevokedMember.id } });
+  const reminderUser = await db.user.create({ data: { normalizedEmail: "reminder@example.test", displayName: "Reminder recipient", passwordHash } });
+  const reminderMember = await db.membership.create({ data: { organizationId: id(1), userId: reminderUser.id, role: "member" } });
+  await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: reminderMember.id } });
+  const projectService = createProjectService(db);
+  const workService = createWorkService(db);
+  const analyticsProject = await projectService.createProject(id(11), id(1), "ANALYTICS-E2E", "Analytics journey", "analytics-e2e-seed");
+  await projectService.grant(id(11), id(1), analyticsProject.id, id(23), "analytics-e2e-seed");
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const yesterday = new Date(today.getTime() - 86_400_000);
+  const tomorrow = new Date(today.getTime() + 86_400_000);
+  const completedWithHistory = await workService.createTask(id(11), id(1), analyticsProject.id, {
+    title: "Analytics completed on time", description: "", status: "TODO", priority: "MEDIUM",
+    dueOn: tomorrow, milestoneId: null, assigneeId: id(21), parentId: null,
+  });
+  await workService.updateTask(id(11), id(1), analyticsProject.id, completedWithHistory.id, 1, { status: "IN_PROGRESS" });
+  await workService.updateTask(id(11), id(1), analyticsProject.id, completedWithHistory.id, 2, { status: "DONE" });
+  await workService.createTask(id(11), id(1), analyticsProject.id, {
+    title: "Analytics completed late", description: "", status: "DONE", priority: "MEDIUM",
+    dueOn: yesterday, milestoneId: null, assigneeId: id(21), parentId: null,
+  });
+  await workService.createTask(id(11), id(1), analyticsProject.id, {
+    title: "Analytics overdue open", description: "", status: "TODO", priority: "MEDIUM",
+    dueOn: yesterday, milestoneId: null, assigneeId: null, parentId: null,
+  });
+  await workService.createTask(id(11), id(1), analyticsProject.id, {
+    title: "Analytics open without due date", description: "", status: "TODO", priority: "MEDIUM",
+    dueOn: null, milestoneId: null, assigneeId: null, parentId: null,
+  });
 } finally { await db.$disconnect(); }
 }
 void main();

@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
+from app.api.routes.analytics import router as analytics_router
 from app.api.routes.health import router as health_router
 from app.config import Settings
 from app.http import http_error, request_id_middleware, validation_error
@@ -35,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(HTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.include_router(health_router)
+    app.include_router(analytics_router)
 
     @app.get("/api/v1", tags=["Service information"])
     async def identify() -> dict[str, str]:

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiRequest } from "@/lib/auth-client";
 import type { OrganizationAccess } from "./workspace-context";
 import { Notice, type Task } from "./workspace-ui";
 import { TaskActivity } from "./task-activity";
 import { ConflictReview, TaskEditFields, taskAction, taskChanges, taskValues, type TaskValues } from "./task-edit-fields";
+import { useLiveHint } from "./live-events";
 
 type Membership = OrganizationAccess["membership"];
 type Draft = { baseline: Task; values: TaskValues };
@@ -26,10 +27,10 @@ export function TaskPage({ organizationId, projectId, taskId, membership }: {
 }) {
   const base = `organizations/${organizationId}/projects/${projectId}`;
   const path = `${base}/tasks/${taskId}`;
-  return <ScopedTaskPage key={path} base={base} path={path} membership={membership} />;
+  return <ScopedTaskPage key={path} organizationId={organizationId} projectId={projectId} taskId={taskId} base={base} path={path} membership={membership} />;
 }
 
-function ScopedTaskPage({ base, path, membership }: { base: string; path: string; membership: Membership }) {
+function ScopedTaskPage({ organizationId, projectId, taskId, base, path, membership }: { organizationId: string; projectId: string; taskId: string; base: string; path: string; membership: Membership }) {
   const [task, setTask] = useState<Task | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [review, setReview] = useState<Review | null>(null);
@@ -40,11 +41,21 @@ function ScopedTaskPage({ base, path, membership }: { base: string; path: string
   const [ended, setEnded] = useState(false);
   const active = useRef(false);
   const pending = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const [remoteVersion, setRemoteVersion] = useState<number | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const taskRef = useRef<Task | null>(null);
 
   const changes = draft ? taskChanges(draft.baseline, draft.values) : {};
   const dirty = draft !== null && (review !== null || Object.keys(changes).length > 0 ||
     draft.values.title !== draft.baseline.title);
   const mode = task && !writeDenied ? editMode(membership, task) : null;
+  draftRef.current = draft;
+  taskRef.current = task;
+  useLiveHint(useCallback(hint => {
+    if (hint.organizationId === organizationId && (hint.type === "reconcile" || hint.type === "access.changed" ||
+      hint.type === "tasks.changed" && hint.projectId === projectId && hint.taskId === taskId)) setRevision(value => value + 1);
+  }, [organizationId, projectId, taskId]));
 
   useEffect(() => {
     let current = true;
@@ -68,6 +79,27 @@ function ScopedTaskPage({ base, path, membership }: { base: string; path: string
       window.removeEventListener("worksphere-session-ended", leave, true);
     };
   }, [path]);
+
+  useEffect(() => {
+    if (!revision || !active.current) return;
+    let current = true;
+    apiRequest<{ task: Task }>(path).then(({ task: latest }) => {
+      if (!current || !active.current) return;
+      setTask(old => old && old.version > latest.version ? old : latest);
+      const currentDraft = draftRef.current;
+      if (currentDraft && latest.version > currentDraft.baseline.version) {
+        if (Object.keys(taskChanges(currentDraft.baseline, currentDraft.values)).length || currentDraft.values.title !== currentDraft.baseline.title || pending.current) {
+          setRemoteVersion(latest.version);
+        } else if (!pending.current) { setDraft({ baseline: latest, values: taskValues(latest) }); setRemoteVersion(null); }
+      }
+    }).catch(cause => {
+      if (!current || !active.current) return;
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+        setTask(null); setDraft(null); setReview(null); setWriteDenied(true); setError(accessError);
+      }
+    });
+    return () => { current = false; };
+  }, [revision, path]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -158,8 +190,9 @@ function ScopedTaskPage({ base, path, membership }: { base: string; path: string
         ...changes,
       });
       if (!active.current) return;
-      setTask(saved);
+      setTask(old => old && old.version > saved.version ? old : saved);
       setDraft(null);
+      setRemoteVersion(null);
       setSuccess(true);
     } catch (cause) {
       if (!active.current) return;
@@ -210,6 +243,7 @@ function ScopedTaskPage({ base, path, membership }: { base: string; path: string
         <div><dt>Milestone</dt><dd>{task.milestoneId ?? "None"}</dd></div>
       </dl>
       {success && <Notice>Task saved.</Notice>}
+      {remoteVersion !== null && draft && <Notice error>A newer task version ({remoteVersion}) is available. Your draft still uses version {draft.baseline.version}; saving it may require conflict review.</Notice>}
       {error && <Notice error>{error}</Notice>}
       {!draft && mode && <button className={taskAction} onClick={() => {
         setDraft({ baseline: task, values: taskValues(task) });
