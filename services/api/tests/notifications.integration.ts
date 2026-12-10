@@ -58,6 +58,22 @@ async function fixture() {
     recipientId: member.id } });
   return { project, person, member, task, notification, path: `/api/v1/organizations/${org}/notifications` };
 }
+async function reminder(s: Awaited<ReturnType<typeof fixture>>, kind: "task.due_today" | "task.overdue") {
+  const dueOn = new Date(kind === "task.due_today" ? "2026-01-15T00:00:00Z" : "2026-01-14T00:00:00Z");
+  const task = await work.createTask(owner, org, s.project.id, { title: "Reminder task", description: "",
+    status: "TODO", priority: "MEDIUM", dueOn, milestoneId: null, assigneeId: s.member.id, parentId: null });
+  const occurrence = await db.reminderOccurrence.create({ data: { organizationId: org,
+    projectId: s.project.id, taskId: task.id, assigneeId: s.member.id, kind, dueOn,
+    scheduledAt: new Date("2026-01-15T09:00:00Z") } });
+  const event = await db.outboxEvent.create({ data: { organizationId: org, reminderOccurrenceId: occurrence.id,
+    kind, payload: { occurrenceId: occurrence.id, projectId: s.project.id, taskId: task.id } } });
+  const target = { organizationId: org, sourceEventId: event.id, recipientId: s.member.id };
+  await db.notificationTarget.create({ data: target });
+  const notification = await db.notification.create({ data: { ...target, kind } });
+  await db.notificationTarget.update({ where: { organizationId_sourceEventId_recipientId: target },
+    data: { state: "created", processedAt: new Date() } });
+  return { task, occurrence, event, notification };
+}
 beforeAll(async () => { expect((await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`)[0]?.name)
   .toBe("worksphere_test"); await seedFixtures(url.href); });
 afterAll(async () => { await db.$disconnect(); await pool.end(); });
@@ -139,4 +155,71 @@ it("serializes notification mutation with project access revocation", async () =
   expect(stored.dismissedAt).toBeNull();
   expect((await request(actor(s.person.id).app).get(s.path).set("Cookie", "ws_access=fake").expect(200)).body.data)
     .toEqual([]);
+});
+
+it("paginates mixed reminder and activity notifications with correct unread counts and timestamps", async () => {
+  const s = await fixture(), today = await reminder(s, "task.due_today"), overdue = await reminder(s, "task.overdue");
+  const a = actor(s.person.id);
+  const all = await request(a.app).get(s.path).set("Cookie", "ws_access=fake").expect(200);
+  expect(all.body.data).toHaveLength(3);
+  expect(new Set(all.body.data.map((row: { kind: string }) => row.kind))).toEqual(
+    new Set(["task.status_changed", "task.due_today", "task.overdue"]));
+  expect(all.body.data.find((row: { id: string }) => row.id === today.notification.id))
+    .toMatchObject({ projectId: s.project.id, taskId: today.task.id, kind: "task.due_today" });
+  expect(all.body.data.find((row: { id: string }) => row.id === overdue.notification.id))
+    .toMatchObject({ projectId: s.project.id, taskId: overdue.task.id, kind: "task.overdue" });
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { body: { data: { id: string }[]; nextCursor: string | null } } =
+      await request(a.app).get(`${s.path}?limit=1${cursor ? `&cursor=${cursor}` : ""}`)
+      .set("Cookie", "ws_access=fake").expect(200);
+    seen.push(...page.body.data.map((row: { id: string }) => row.id));
+    cursor = page.body.nextCursor;
+  } while (cursor);
+  expect(seen).toEqual(all.body.data.map((row: { id: string }) => row.id));
+  expect((await request(a.app).get(`${s.path}/unread-count`).set("Cookie", "ws_access=fake").expect(200)).body.count)
+    .toBe(3);
+  const read = (await write(a, `${s.path}/${today.notification.id}/read`).expect(200)).body.notification;
+  expect(read.kind).toBe("task.due_today");
+  expect((await write(a, `${s.path}/${today.notification.id}/read`).expect(200)).body.notification.readAt).toBe(read.readAt);
+  const dismissed = (await write(a, `${s.path}/${overdue.notification.id}/dismiss`).expect(200)).body.notification;
+  expect(dismissed.kind).toBe("task.overdue");
+  expect((await write(a, `${s.path}/${overdue.notification.id}/dismiss`).expect(200)).body.notification.dismissedAt)
+    .toBe(dismissed.dismissedAt);
+  expect((await request(a.app).get(`${s.path}/unread-count`).set("Cookie", "ws_access=fake").expect(200)).body.count)
+    .toBe(1);
+  const both = (await write(a, `${s.path}/${today.notification.id}/dismiss`).expect(200)).body.notification;
+  expect(both.readAt).toBe(read.readAt);
+  expect(both.dismissedAt).toBeTruthy();
+});
+
+it("keeps historical reminders but hides them after recipient or project access loss", async () => {
+  const s = await fixture(), r = await reminder(s, "task.due_today");
+  await request(actor(s.person.id).app).get(`/api/v1/organizations/${randomUUID()}/notifications`)
+    .set("Cookie", "ws_access=fake").expect(404);
+  await write(actor(s.person.id), `/api/v1/organizations/${randomUUID()}/notifications/${r.notification.id}/read`).expect(404);
+  await write(actor(owner), `${s.path}/${r.notification.id}/read`).expect(404);
+  await write(actor(platform), `${s.path}/${r.notification.id}/dismiss`).expect(404);
+  await request(actor(owner).app).get(s.path).set("Cookie", "ws_access=fake").expect(200)
+    .then(response => expect(response.body.data.some((row: { id: string }) => row.id === r.notification.id)).toBe(false));
+  await projects.revoke(owner, org, s.project.id, s.member.id, "test");
+  expect((await request(actor(s.person.id).app).get(s.path).set("Cookie", "ws_access=fake").expect(200)).body.data)
+    .toEqual([]);
+  await write(actor(s.person.id), `${s.path}/${r.notification.id}/read`).expect(404);
+  expect(await db.notification.findUnique({ where: { id: r.notification.id } })).toMatchObject({ id: r.notification.id });
+});
+
+it("hides reminder references when the task is archived or the recipient membership is removed", async () => {
+  const archived = await fixture(), first = await reminder(archived, "task.overdue");
+  await db.task.update({ where: { id: first.task.id }, data: { archivedAt: new Date() } });
+  const archivedList = await request(actor(archived.person.id).app).get(archived.path)
+    .set("Cookie", "ws_access=fake").expect(200);
+  expect(archivedList.body.data.some((row: { id: string }) => row.id === first.notification.id)).toBe(false);
+  await write(actor(archived.person.id), `${archived.path}/${first.notification.id}/read`).expect(404);
+  const removed = await fixture(), second = await reminder(removed, "task.due_today");
+  await db.membership.update({ where: { id: removed.member.id }, data: { removedAt: new Date() } });
+  await request(actor(removed.person.id).app).get(removed.path).set("Cookie", "ws_access=fake").expect(404);
+  await write(actor(removed.person.id), `${removed.path}/${second.notification.id}/dismiss`).expect(404);
+  expect(await db.notification.findUnique({ where: { id: second.notification.id } })).not.toBeNull();
 });

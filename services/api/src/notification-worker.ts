@@ -1,6 +1,7 @@
 import { createPostgresPool } from "./dependencies/postgres.js";
 import { notificationWorkerEnvironment } from "./outbox/config.js";
 import { createNotificationRepository } from "./outbox/notification-repository.js";
+import { publishNotificationInvalidations } from "./outbox/notification-invalidation.js";
 import { createNotificationWorker } from "./outbox/notification-worker.js";
 import { createInvalidationTransport } from "./realtime/transport.js";
 
@@ -20,13 +21,7 @@ async function main() {
     const outcome = await repository.process(job);
     if (outcome === "completed") {
       // PostgreSQL has committed before any best-effort signal is sent.
-      void pool.query<{ recipient_id: string; project_id: string; task_id: string }>(`SELECT n.recipient_id, a.project_id, a.task_id
-        FROM notifications n JOIN outbox_events e ON e.organization_id=n.organization_id AND e.id=n.source_event_id
-        JOIN activity a ON a.organization_id=e.organization_id AND a.id=e.activity_id
-        WHERE n.organization_id=$1 AND n.source_event_id=$2`, [job.organizationId, job.eventId])
-        .then(result => { for (const row of result.rows) transport.publish({ version: 1,
-          type: "notifications.changed", organizationId: job.organizationId, recipientId: row.recipient_id,
-          projectId: row.project_id, taskId: row.task_id }); })
+      void publishNotificationInvalidations(pool, transport, job)
         .catch(() => console.warn("NOTIFICATION_INVALIDATION_UNAVAILABLE"));
     }
     return outcome;

@@ -7,6 +7,11 @@ import { Notice } from "./workspace-ui";
 
 type Notification = { id: string; kind: string; createdAt: string; readAt: string | null; dismissedAt: string | null; projectId: string; taskId: string };
 type Page = { data: Notification[]; nextCursor: string | null };
+const notificationLabels: Record<string, string> = {
+  "task.status_changed": "Task status changed",
+  "task.due_today": "Task due today",
+  "task.overdue": "Task overdue",
+};
 
 export function NotificationInbox({ organizationId }: { organizationId: string }) {
   const [open, setOpen] = useState(false);
@@ -59,7 +64,7 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
       {loading && <p role="status" className="mt-3">Loading notifications…</p>}
       {!loading && !error && items.length === 0 && <p className="mt-3 text-stone-600">No notifications.</p>}
       <ul className="mt-3 divide-y divide-stone-200">{items.map(item => <li key={item.id} className={`space-y-2 py-3 ${item.readAt ? "text-stone-600" : "font-semibold text-stone-900"}`}>
-        <a className="block text-teal-800 underline" href={`/api/workspace/organizations/${organizationId}/projects/${item.projectId}/tasks/${item.taskId}`}>Task status changed</a>
+        <a className="block text-teal-800 underline" href={`/api/workspace/organizations/${organizationId}/projects/${item.projectId}/tasks/${item.taskId}`}>{notificationLabels[item.kind] ?? "Task notification"}</a>
         <time dateTime={item.createdAt} className="block text-xs font-normal">{new Date(item.createdAt).toLocaleString()}</time>
         <div className="flex gap-3 text-sm font-normal">{!item.readAt && <button disabled={busy !== null} type="button" onClick={() => void mutate(item, "read")} className="text-teal-800 underline disabled:opacity-50">Mark read</button>}
           <button disabled={busy !== null} type="button" onClick={() => void mutate(item, "dismiss")} className="text-teal-800 underline disabled:opacity-50">Dismiss</button></div>

@@ -23,3 +23,12 @@ export const notificationWorkerEnvironment = z.object({
 });
 
 export type NotificationWorkerEnvironment = z.infer<typeof notificationWorkerEnvironment>;
+
+export const reminderSchedulerEnvironment = z.object({
+  ...postgresEnvironment.shape,
+  REMINDER_POLL_MS: integer(60_000, 3_600_000).default(300_000),
+  REMINDER_BATCH_SIZE: integer(1, 500).default(500),
+  REMINDER_ORGANIZATION_BATCH_SIZE: integer(1, 50).default(50),
+  REMINDER_CATCHUP_MS: integer(60_000, 86_400_000).default(86_400_000),
+});
+export type ReminderSchedulerEnvironment = z.infer<typeof reminderSchedulerEnvironment>;

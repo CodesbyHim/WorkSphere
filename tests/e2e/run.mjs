@@ -62,7 +62,14 @@ try {
   await node([require.resolve("prisma/build/index.js"), "migrate", "deploy"], resolve(root, "services/api"));
   const role = readFileSync(resolve(root, "services/api/tests/database-role.sql"), "utf8");
   docker(["exec", "-i", pg, "psql", "-U", "postgres", "-d", "worksphere_test", "-v", "ON_ERROR_STOP=1"], `${role}\nALTER ROLE worksphere_fixture_writer PASSWORD '${password}';`);
-  if (process.argv.includes("--integration")) {
+  if (process.argv.includes("--scheduler-smoke")) {
+    const scheduler = node(["--import", "tsx", "services/api/src/reminder-scheduler.ts"], root, true);
+    await pause(1500);
+    if (scheduler.exitCode !== null) throw new Error("Reminder scheduler exited before shutdown");
+    const exited = new Promise(done => scheduler.once("exit", done));
+    scheduler.kill("SIGTERM");
+    await Promise.race([exited, pause(10_000).then(() => { throw new Error("Reminder scheduler shutdown exceeded 10 seconds"); })]);
+  } else if (process.argv.includes("--integration")) {
     await node([resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"), "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--pool=threads"], resolve(root, "services/api"));
   } else {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);

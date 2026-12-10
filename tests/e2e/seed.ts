@@ -23,6 +23,9 @@ try {
   const revokedUser = await db.user.create({ data: { normalizedEmail: "revoked@example.test", displayName: "Revocation recipient", passwordHash } });
   const revokedMember = await db.membership.create({ data: { organizationId: id(1), userId: revokedUser.id, role: "member" } });
   await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: revokedMember.id } });
+  const reminderUser = await db.user.create({ data: { normalizedEmail: "reminder@example.test", displayName: "Reminder recipient", passwordHash } });
+  const reminderMember = await db.membership.create({ data: { organizationId: id(1), userId: reminderUser.id, role: "member" } });
+  await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: reminderMember.id } });
 } finally { await db.$disconnect(); }
 }
 void main();

@@ -68,6 +68,16 @@ npm.cmd run start:notification-worker -w @worksphere/api
 
 The start scripts use the root `.env` for unset variables. For a Compose project already configured with disposable stores and migrated PostgreSQL, run `docker compose --profile outbox up --build dispatcher notification-worker`. Stop with Ctrl+C. For automated verification with fresh PostgreSQL and Redis containers, run `node tests/e2e/run.mjs --integration`.
 
+The reminder scheduler is a separate opt-in process. It selects assigned, incomplete tasks at 09:00 UTC on their due date and again at 09:00 UTC the next day if still overdue. It catches up for 24 hours; the worker rechecks the task, assignee and access before delivery and suppresses stale reminders. Durable occurrence keys and outbox reconciliation prevent duplicates and recover after Redis loss. Normal API and Compose startup do not start the scheduler. Start it only with the dispatcher and notification worker against a migrated, intended database:
+
+```powershell
+npm.cmd run start:reminder-scheduler -w @worksphere/api
+# Or, for an isolated Compose project:
+docker compose --profile reminders --profile outbox up --build reminder-scheduler dispatcher notification-worker
+```
+
+The scheduler scans at most 50 organizations per tick, creates at most 50 occurrences per organization and 500 total, and advances through organizations across ticks. Its five-minute poll and 24-hour catch-up window are configurable. Verify startup and bounded stop on disposable stores with `node tests/e2e/run.mjs --scheduler-smoke`.
+
 | Variable | Default | Accepted range |
 | --- | ---: | ---: |
 | `OUTBOX_BATCH_SIZE` | 5 events | 1–50 |
@@ -76,6 +86,10 @@ The start scripts use the root `.env` for unset variables. For a Compose project
 | `OUTBOX_RECONCILE_MS` | 60,000 ms | 1,000–3,600,000 |
 | `OUTBOX_MAX_ATTEMPTS` | 8 | 1–20 |
 | `NOTIFICATION_WORKER_CONCURRENCY` | 2 jobs | 1–8 |
+| `REMINDER_POLL_MS` | 300,000 ms | 60,000–3,600,000 |
+| `REMINDER_BATCH_SIZE` | 500 occurrences | 1–500 |
+| `REMINDER_ORGANIZATION_BATCH_SIZE` | 50 organizations | 1–50 |
+| `REMINDER_CATCHUP_MS` | 86,400,000 ms | 60,000–86,400,000 |
 | `SSE_MAX_CONNECTIONS` | 100 streams/process | 1–100 |
 | `SSE_MAX_CONNECTIONS_PER_USER` | 5 streams/user/process | 1–5 |
 | `SSE_HEARTBEAT_MS` | 25,000 ms | 5,000–60,000 |

@@ -3,7 +3,8 @@ import type { Pool } from "pg";
 export type ClaimedEvent = {
   id: string;
   organizationId: string;
-  activityId: string;
+  activityId: string | null;
+  reminderOccurrenceId?: string | null;
   kind: string;
   payloadVersion: number;
   payload: unknown;
@@ -46,6 +47,7 @@ export function createOutboxRepository(pool: Pick<Pool, "query">) {
             lease_until = clock_timestamp() + $2::integer * interval '1 millisecond'
         FROM candidates WHERE event.id = candidates.id
         RETURNING event.id, organization_id AS "organizationId", activity_id AS "activityId",
+          reminder_occurrence_id AS "reminderOccurrenceId",
           kind, payload_version AS "payloadVersion", payload, attempts, lease_token AS "leaseToken"
       `, [batchSize, leaseMs]);
       return result.rows;

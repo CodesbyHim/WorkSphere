@@ -25,20 +25,24 @@ const taskEvent = z.strictObject({ activityId: z.guid(), projectId: z.guid() });
 // The seeded task.created event predates the activity/project payload.
 const seededCreation = z.strictObject({ taskId: z.guid() });
 const assignmentRevoked = z.strictObject({ taskId: z.guid(), version: z.number().int().positive() });
+const reminder = z.strictObject({ occurrenceId: z.guid(), projectId: z.guid(), taskId: z.guid() });
 const schemas = {
   "task.created": z.union([taskEvent, seededCreation]),
   "task.updated": taskEvent,
   "task.assignment_revoked": assignmentRevoked,
+  "task.due_today": reminder,
+  "task.overdue": reminder,
 };
 
 export function eventContractError(event: {
   kind: string;
   payloadVersion: number;
   payload: unknown;
-  activityId: string;
-  projectId?: string;
+  activityId?: string | null;
+  projectId?: string | null;
   taskId?: string | null;
   acceptedVersion?: number | null;
+  reminderOccurrenceId?: string | null;
 }): "EVENT_CONTRACT_UNSUPPORTED" | "EVENT_PAYLOAD_INVALID" | undefined {
   if (event.payloadVersion !== 1 || !Object.hasOwn(schemas, event.kind)) {
     return "EVENT_CONTRACT_UNSUPPORTED";
@@ -46,6 +50,7 @@ export function eventContractError(event: {
   const result = schemas[event.kind as keyof typeof schemas].safeParse(event.payload);
   if (!result.success ||
       ("activityId" in result.data && result.data.activityId !== event.activityId) ||
+      ("occurrenceId" in result.data && result.data.occurrenceId !== event.reminderOccurrenceId) ||
       ("projectId" in result.data && event.projectId !== undefined && result.data.projectId !== event.projectId) ||
       ("taskId" in result.data && event.taskId !== undefined && result.data.taskId !== event.taskId) ||
       ("version" in result.data && event.acceptedVersion !== undefined && result.data.version !== event.acceptedVersion)) {

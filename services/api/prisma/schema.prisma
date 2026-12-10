@@ -424,7 +424,7 @@ model Notification {
   target NotificationTarget @relation(fields: [organizationId, sourceEventId, recipientId], references: [organizationId, sourceEventId, recipientId], onDelete: Restrict, onUpdate: Restrict, map: "notifications_target_fkey")
   @@unique([organizationId, sourceEventId, recipientId], map: "notifications_event_recipient_key")
   @@index([organizationId, recipientId, createdAt, id], map: "notifications_recipient_idx")
-  // Content is resolved through target -> outbox -> activity -> task, without copies.
+  // Content is resolved through the activity or reminder occurrence source, without copies.
   // Partial unread index is maintained in SQL.
   @@map("notifications")
 }
