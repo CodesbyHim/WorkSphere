@@ -12,6 +12,7 @@ import type { AuthDependencies } from "../src/routes/auth.routes.js";
 import { createProjectService } from "../src/projects/service.js";
 import { createAnalyticsScheduler } from "../src/analytics/scheduler.js";
 import { createAnalyticsService } from "../src/analytics/service.js";
+import { createOrganizationService } from "../src/organizations/service.js";
 
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, max: 8 }) });
@@ -26,6 +27,7 @@ const parsed = parseEnvironment({
 if (!parsed.success) throw new Error("Invalid synthetic integration configuration");
 const projects = createProjectService(db);
 const analytics = createAnalyticsService(db);
+const organizations = createOrganizationService(db);
 const schedulerConfig = {
   ANALYTICS_SCHEDULER_POLL_MS: 300_000,
   ANALYTICS_SCHEDULER_BATCH_SIZE: 1,
@@ -190,6 +192,37 @@ it("rolls back scheduler writes and deduplicates overlapping scheduled ticks", a
   expect(await db.analyticsJob.count({
     where: { organizationId: f.organization.id, snapshotDate: new Date("2099-12-12T00:00:00.000Z") },
   })).toBe(0);
+});
+
+it("serializes refresh and organization membership revocation with the organization lock", async () => {
+  const f = await fixture();
+
+  await organizations.remove(
+    f.owner.user.id, f.organization.id, f.manager.member.id, "analytics-membership-lock-revoke",
+  );
+  await expect(analytics.refresh(
+    f.manager.user.id, f.organization.id, f.project.id,
+  )).rejects.toMatchObject({ status: 404 });
+  expect(await db.analyticsJob.count({
+    where: { organizationId: f.organization.id, projectId: f.project.id },
+  })).toBe(0);
+
+  const f2 = await fixture();
+  const refreshed = await analytics.refresh(
+    f2.owner.user.id, f2.organization.id, f2.project.id,
+  );
+  expect(refreshed.repeated).toBe(false);
+  await organizations.remove(
+    f2.owner.user.id, f2.organization.id, f2.manager.member.id, "analytics-membership-lock-after-refresh",
+  );
+  await expect(analytics.refresh(
+    f2.manager.user.id, f2.organization.id, f2.project.id,
+  )).rejects.toMatchObject({ status: 404 });
+  const jobs = await db.analyticsJob.findMany({
+    where: { organizationId: f2.organization.id, projectId: f2.project.id },
+  });
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].requestedById).toBe(f2.owner.member.id);
 });
 
 it("serializes refresh and project revocation with the organization lock", async () => {

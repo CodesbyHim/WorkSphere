@@ -130,6 +130,55 @@ test("revoking a project grant clears an open task and inbox without deleting hi
   } finally { await ownerContext.close(); await recipientContext.close(); }
 });
 
+test("organization membership revocation clears an open browser session", async ({ browser }) => {
+  const ownerContext = await browser.newContext(), memberContext = await browser.newContext();
+  try {
+    const owner = await ownerContext.newPage(), member = await memberContext.newPage();
+    await owner.goto("/login");
+    await owner.getByLabel("Email", { exact: true }).fill("cobalt-owner@example.test");
+    await owner.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
+    await owner.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(owner).toHaveURL(/\/api\/workspace/);
+    await member.goto("/login");
+    await member.getByLabel("Email", { exact: true }).fill("membership-revoked@example.test");
+    await member.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
+    await member.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(member).toHaveURL(/\/api\/workspace/);
+
+    const taskPath = `${project}/tasks/${id(84)}`;
+    await member.goto(taskPath);
+    await expect(member.getByRole("heading", { name: "Assigned task", exact: true })).toBeVisible();
+
+    const membership = await db.query<{ id: string }>(
+      `SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id
+       WHERE u.normalized_email='membership-revoked@example.test' AND m.organization_id=$1`,
+      [id(1)],
+    );
+    expect(membership.rows).toHaveLength(1);
+    const revokeStatus = await owner.evaluate(async ({ organizationId, membershipId }) => {
+      const csrf = document.cookie.split("; ").find(value => value.startsWith("ws_csrf="))?.slice(8) ?? "";
+      const response = await fetch(`/api/v1/organizations/${organizationId}/memberships/${membershipId}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": decodeURIComponent(csrf) },
+        body: "{}",
+      });
+      return response.status;
+    }, { organizationId: id(1), membershipId: membership.rows[0].id });
+    expect(revokeStatus).toBe(204);
+
+    await expect(member.getByText(/not available|not have access|no longer available/i)).toBeVisible({ timeout: 20_000 });
+    await expect(member.getByRole("button", { name: "Edit task" })).toHaveCount(0);
+    expect((await member.request.get(`/api/v1/organizations/${id(1)}/projects/${id(61)}/tasks/${id(84)}`)).status()).toBe(404);
+    expect((await member.request.get("/api/v1/organizations")).status()).toBe(200);
+    const remaining = await db.query(
+      "SELECT removed_at FROM memberships WHERE id=$1",
+      [membership.rows[0].id],
+    );
+    expect(remaining.rows[0].removed_at).not.toBeNull();
+  } finally { await ownerContext.close(); await memberContext.close(); }
+});
+
 test("missed stream hints recover on reconnect and independently on the periodic read", async ({ browser }) => {
   const ownerContext = await browser.newContext(), viewerContext = await browser.newContext();
   try {

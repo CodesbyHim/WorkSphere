@@ -52,8 +52,8 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
         try { payload = JSON.parse((event as MessageEvent).data); } catch { return; }
         const hint = parseInvalidation(payload, organizationId);
         if (!hint || hint.type === "notifications.changed" && hint.recipientId !== membershipId) return;
-        if (hint.type === "access.changed") onAccess();
         emit(hint);
+        if (hint.type === "access.changed") onAccess();
       });
       current.onerror = () => {
         if (stopped || stream !== current) return;

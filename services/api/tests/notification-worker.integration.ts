@@ -155,6 +155,67 @@ function beforeCommit(hook: (client: PoolClient) => Promise<unknown>) {
   });
 }
 
+it("recovers a missed due-today reminder after midnight and delivers exactly one notification", async () => {
+  const fixture = await setup();
+  const clock = await pool.query<{ date: string }>(`
+    SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::date)::text AS date
+  `);
+  const dueDate = clock.rows[0].date;
+  await db.task.update({
+    where: { id: fixture.task.id },
+    data: { dueOn: new Date(`${dueDate}T00:00:00Z`) },
+  });
+  const missed = new Date(`${dueDate}T08:59:59Z`);
+  const scheduled = new Date(`${dueDate}T09:00:00Z`);
+  const recoveryDate = new Date(`${dueDate}T00:00:00Z`);
+  recoveryDate.setUTCDate(recoveryDate.getUTCDate() + 1);
+  const recovered = new Date(recoveryDate);
+  recovered.setUTCHours(8, 59, 59, 0);
+
+  const scheduler = createReminderScheduler(pool, {
+    REMINDER_POLL_MS: 300_000,
+    REMINDER_BATCH_SIZE: 50,
+    REMINDER_ORGANIZATION_BATCH_SIZE: 50,
+    REMINDER_CATCHUP_MS: 86_400_000,
+  }, () => missed);
+  expect(await scheduler.tick()).toBe(0);
+  const catchUp = createReminderScheduler(pool, {
+    REMINDER_POLL_MS: 300_000,
+    REMINDER_BATCH_SIZE: 50,
+    REMINDER_ORGANIZATION_BATCH_SIZE: 50,
+    REMINDER_CATCHUP_MS: 86_400_000,
+  }, () => recovered);
+  expect(await catchUp.tick()).toBe(1);
+  expect(await catchUp.tick()).toBe(0);
+
+  const occurrence = await db.reminderOccurrence.findFirstOrThrow({
+    where: { taskId: fixture.task.id, kind: "task.due_today" },
+  });
+  expect(occurrence.scheduledAt.toISOString()).toBe(scheduled.toISOString());
+  const event = await db.outboxEvent.findFirstOrThrow({
+    where: { reminderOccurrenceId: occurrence.id },
+  });
+  const reminderJob: OutboxJobPayload = {
+    organizationId: fixture.org,
+    eventId: event.id,
+    version: 1,
+  };
+  await consume(async () => {
+    await tick();
+    await waitForState(reminderJob, "completed");
+  });
+  expect(await durable(reminderJob)).toMatchObject({ state: "completed" });
+  expect(await targets(reminderJob)).toMatchObject([
+    { state: "created", recipientId: fixture.recipient.id },
+  ]);
+  expect(await effects(reminderJob)).toHaveLength(1);
+  expect(await effects(reminderJob)).toMatchObject([
+    { kind: "task.due_today", recipientId: fixture.recipient.id },
+  ]);
+  expect(await notifications.process(reminderJob)).toBe("already_completed");
+  expect(await effects(reminderJob)).toHaveLength(1);
+});
+
 it.each(["task.due_today", "task.overdue"] as const)("delivers %s through scheduler, dispatcher and worker exactly once", async kind => {
   const { reminderJob, recipient } = await reminderSetup(kind);
   await consume(async () => {

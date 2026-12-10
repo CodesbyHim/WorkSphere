@@ -35,7 +35,13 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
       void (async () => {
         try {
           const projectId = message.type === "access.changed" ? undefined : message.projectId;
-          if (!await access(projectId)) { close(); return; }
+          if (!await access(projectId)) {
+            if (message.type === "access.changed") {
+              write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
+            }
+            close();
+            return;
+          }
           if (message.type === "notifications.changed" && !await prisma.task.findFirst({ where: {
             organizationId, projectId: message.projectId, id: message.taskId, archivedAt: null }, select: { id: true } })) return;
           if (message.type === "notifications.changed") {
@@ -43,7 +49,11 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
               removedAt: null }, select: { id: true } });
             if (member?.id !== message.recipientId) return;
           }
-          if (message.type === "access.changed") { close(); return; }
+          if (message.type === "access.changed") {
+            write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
+            close();
+            return;
+          }
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
         } catch { close(); } finally { checking = false; }
       })();

@@ -2,6 +2,10 @@
 
 The browser runner starts a fresh PostgreSQL and Redis stack, seeds synthetic fixtures, launches the API and dedicated workers, and serves the production Next.js build. Processes and containers are removed at the end of each run. The current suite contains the workflow, notification, reminder, and analytics journeys; Task 033D evidence and totals are recorded below.
 
+## Final workflow browser regression
+
+The complete Playwright suite passed 11 real-stack journeys on fresh disposable PostgreSQL and Redis. It covers independent task editors, stale-draft conflict reconciliation, authentication and refresh/logout, role boundaries, cross-tenant isolation, organization switching, workflow notifications and redelivery, project-grant and organization-membership revocation, missed SSE recovery, scheduled reminders, and analytics refresh with persisted known metrics. The organization-membership journey uses a dedicated synthetic member and verifies that an open browser session removes the task content and edit action after the owner revokes membership.
+
 ## Task 033D analytics evidence — 2026-12-11
 
 The complete browser regression passed **10/10** Playwright tests on fresh PostgreSQL and Redis. The new analytics journey uses a real authorized refresh request, durable PostgreSQL job, BullMQ dispatcher and worker, authenticated FastAPI metrics route, and production frontend. Its FastAPI test wrapper injects exactly one synthetic HTTP 503, then forwards the retry to the actual calculation route; it does not substitute a mocked metric response. The runner creates the internal bearer credential in process memory, starts the FastAPI wrapper, analytics dispatcher and worker, and tears them down with the rest of the disposable stack. The scheduler itself is independently covered in real-store tests; this browser journey exercises the authorized refresh entry point.
