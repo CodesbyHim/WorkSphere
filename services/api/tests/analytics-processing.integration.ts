@@ -287,6 +287,13 @@ it("recovers a removed Redis delivery and retries a transient FastAPI failure wi
   expect(current).toBeTruthy();
   await current?.remove();
   const restartedDispatcher = createAnalyticsDispatcher(pool, queue, dispatcherConfig);
+  await expect.poll(async () => {
+    const row = await pool.query<{ due: boolean }>(
+      "SELECT next_attempt_at<=clock_timestamp() due FROM analytics_jobs WHERE id=$1",
+      [f.payload.analyticsJobId],
+    );
+    return row.rows[0]?.due;
+  }, { timeout: 5_000 }).toBe(true);
   expect(await restartedDispatcher.tick()).toBe(1);
   const repository = createAnalyticsRepository(pool, workerConfig, () => 0.5);
   const worker = createAnalyticsWorker({ ...workerConfig, ANALYTICS_BASE_URL: baseUrl }, repository);
@@ -400,6 +407,64 @@ it("fails malformed service results terminally with only sanitized durable codes
   const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
   expect(row).toMatchObject({ state: "failed", attempts: 1, errorCode: "MALFORMED_RESULT", result: null });
   expect(JSON.stringify(row)).not.toMatch(/raw trace|password|private/);
+});
+
+it("bounds successful headers while the response body stalls", async () => {
+  const f = await fixture();
+  const baseUrl = await fastApiStub((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json", "Content-Length": "2000000" });
+    response.write('{"partial":');
+  });
+  const services = analyticsServices(baseUrl);
+  await services.worker.waitUntilReady();
+  await services.dispatcher.tick();
+  await expect.poll(async () => {
+    const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
+    return { state: row.state, attempts: row.attempts };
+  }, { timeout: 10_000 }).toMatchObject({ state: "pending", attempts: 1 });
+  const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
+  expect(row).toMatchObject({ state: "pending", attempts: 1, errorCode: null });
+  expect(services.logs).toContain("ANALYTICS_FASTAPI_UNAVAILABLE");
+  await pool.query(`UPDATE analytics_jobs SET state='failed',lease_token=NULL,lease_until=NULL,
+    completed_at=clock_timestamp(),error_code='TEST_CLEANUP' WHERE id=$1`,
+  [f.payload.analyticsJobId]);
+});
+
+it("bounds a response that slowly streams beyond the total HTTP deadline", async () => {
+  const f = await fixture();
+  const baseUrl = await fastApiStub((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.write("{");
+    const interval = setInterval(() => response.write("\"slow\":true"), 750);
+    response.on("close", () => clearInterval(interval));
+  });
+  const services = analyticsServices(baseUrl);
+  await services.worker.waitUntilReady();
+  await services.dispatcher.tick();
+  await expect.poll(async () => {
+    const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
+    return { state: row.state, attempts: row.attempts };
+  }, { timeout: 10_000 }).toMatchObject({ state: "pending", attempts: 1 });
+  const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
+  expect(row).toMatchObject({ state: "pending", attempts: 1 });
+  expect(services.logs).toContain("ANALYTICS_FASTAPI_UNAVAILABLE");
+  await pool.query(`UPDATE analytics_jobs SET state='failed',lease_token=NULL,lease_until=NULL,
+    completed_at=clock_timestamp(),error_code='TEST_CLEANUP' WHERE id=$1`,
+  [f.payload.analyticsJobId]);
+});
+
+it("rejects an oversized streaming body and releases its response resources", async () => {
+  const f = await fixture();
+  const baseUrl = await fastApiStub((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end("x".repeat(2_000_001));
+  });
+  const services = analyticsServices(baseUrl);
+  await services.worker.waitUntilReady();
+  await services.dispatcher.tick();
+  await waitForJob(f.payload.analyticsJobId, "failed");
+  const row = await db.analyticsJob.findUniqueOrThrow({ where: { id: f.payload.analyticsJobId } });
+  expect(row).toMatchObject({ state: "failed", attempts: 1, errorCode: "INPUT_LIMIT", result: null });
 });
 
 it("fails a project above the task cap without calling FastAPI", async () => {

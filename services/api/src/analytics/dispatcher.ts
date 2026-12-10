@@ -89,15 +89,23 @@ export function createAnalyticsDispatcher(
   ) {
     const client = await pool.connect();
     try {
-      const dueDelay = Math.min(config.ANALYTICS_DISPATCHER_POLL_MS * 2, 5_000);
+      await client.query("BEGIN");
+      const dueDelay = Math.min(
+        config.ANALYTICS_DISPATCHER_RECONCILE_MS,
+        Math.max(config.ANALYTICS_DISPATCHER_POLL_MS * 2, 1_000),
+      );
       await client.query(`
         UPDATE analytics_jobs SET state=$3,lease_token=NULL,lease_until=NULL,
-          next_attempt_at=CASE WHEN $3='pending'
+          next_attempt_at=CASE WHEN $3 IN ('pending','dispatched')
             THEN clock_timestamp()+($4::int || ' milliseconds')::interval ELSE next_attempt_at END,
           completed_at=CASE WHEN $3='failed' THEN clock_timestamp() ELSE NULL END,
           error_code=CASE WHEN $3='failed' THEN $5 ELSE NULL END
         WHERE id=$1 AND state='leased' AND lease_token=$2
       `, [id, token, state, dueDelay, errorCode ?? null]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
     } finally {
       client.release();
     }

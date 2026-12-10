@@ -47,50 +47,56 @@ export function createAnalyticsService(prisma: PrismaClient) {
     },
 
     async refresh(userId: string, organizationId: string, projectId: string) {
-      const { membership } = await access(userId, organizationId, projectId);
-      if (!["owner", "manager"].includes(membership.role)) {
-        throw new ProjectError(403, "FORBIDDEN", "Access denied.");
-      }
-      const [{ snapshotDate }] = await prisma.$queryRaw<{ snapshotDate: Date }[]>`
-        SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS "snapshotDate"
-      `;
-      const existing = await prisma.analyticsJob.findUnique({
-        where: { organizationId_projectId_snapshotDate_metricVersion: {
-          organizationId, projectId, snapshotDate, metricVersion: 1,
-        } },
-      });
-      if (existing) return {
-        job: {
-          id: existing.id,
-          state: existing.state,
-          snapshotDate: existing.snapshotDate.toISOString().slice(0, 10),
-          attempts: existing.attempts,
-        },
-        repeated: true,
-      };
-      try {
-        const job = await prisma.analyticsJob.create({
-          data: {
-            organizationId, projectId, snapshotDate, metricVersion: 1,
-            requestSource: "manual", requestedById: membership.id,
-            state: "pending",
-          },
-        });
-        return { job: { id: job.id, state: job.state,
-          snapshotDate: job.snapshotDate.toISOString().slice(0, 10), attempts: job.attempts }, repeated: false };
-      } catch (error) {
-        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {
-          throw error;
+      return prisma.$transaction(async tx => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM organizations WHERE id=${organizationId}::uuid AND archived_at IS NULL FOR UPDATE
+        `;
+        if (!locked.length) throw new ProjectError(404, "NOT_FOUND", "Resource not found.");
+        const { membership } = await authorizeProjectAccess(tx, userId, organizationId, projectId, "read");
+        if (!["owner", "manager"].includes(membership.role)) {
+          throw new ProjectError(403, "FORBIDDEN", "Access denied.");
         }
-        const found = await prisma.analyticsJob.findUnique({
+        const [{ snapshotDate }] = await tx.$queryRaw<{ snapshotDate: Date }[]>`
+          SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS "snapshotDate"
+        `;
+        const existing = await tx.analyticsJob.findUnique({
           where: { organizationId_projectId_snapshotDate_metricVersion: {
             organizationId, projectId, snapshotDate, metricVersion: 1,
           } },
         });
-        if (!found) throw error;
-        return { job: { id: found.id, state: found.state,
-          snapshotDate: found.snapshotDate.toISOString().slice(0, 10), attempts: found.attempts }, repeated: true };
-      }
+        if (existing) return {
+          job: {
+            id: existing.id,
+            state: existing.state,
+            snapshotDate: existing.snapshotDate.toISOString().slice(0, 10),
+            attempts: existing.attempts,
+          },
+          repeated: true,
+        };
+        try {
+          const job = await tx.analyticsJob.create({
+            data: {
+              organizationId, projectId, snapshotDate, metricVersion: 1,
+              requestSource: "manual", requestedById: membership.id,
+              state: "pending",
+            },
+          });
+          return { job: { id: job.id, state: job.state,
+            snapshotDate: job.snapshotDate.toISOString().slice(0, 10), attempts: job.attempts }, repeated: false };
+        } catch (error) {
+          if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {
+            throw error;
+          }
+          const found = await tx.analyticsJob.findUnique({
+            where: { organizationId_projectId_snapshotDate_metricVersion: {
+              organizationId, projectId, snapshotDate, metricVersion: 1,
+            } },
+          });
+          if (!found) throw error;
+          return { job: { id: found.id, state: found.state,
+            snapshotDate: found.snapshotDate.toISOString().slice(0, 10), attempts: found.attempts }, repeated: true };
+        }
+      });
     },
   };
 }

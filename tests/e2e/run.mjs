@@ -76,11 +76,15 @@ try {
   } else if (process.argv.includes("--integration")) {
     const analyticsOnly = process.argv.includes("--analytics-only");
     const analyticsName = process.argv.find(argument => argument.startsWith("--analytics-name="))?.slice("--analytics-name=".length);
+    const reminderOnly = process.argv.includes("--reminder-only");
+    const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
     await node([
       resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
       "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--pool=threads",
       ...(analyticsOnly ? ["tests/analytics.integration.ts", "tests/analytics-processing.integration.ts"] : []),
       ...(analyticsName ? ["--testNamePattern", analyticsName] : []),
+      ...(reminderOnly ? ["tests/reminder-scheduler.integration.ts", "tests/notification-worker.integration.ts"] : []),
+      ...(reminderName ? ["--testNamePattern", reminderName] : []),
     ], resolve(root, "services/api"));
   } else {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);

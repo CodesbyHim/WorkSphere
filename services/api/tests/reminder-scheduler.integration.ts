@@ -39,6 +39,22 @@ it("honors due-today, overdue and 24-hour boundaries with no duplicates",async()
   expect(await rows(expired)).toHaveLength(0);
 });
 
+it("recovers a missed due-today occurrence after midnight within the open catch-up window",async()=>{
+  const due=await task("2027-07-15");
+  expect(await createReminderScheduler(pool,config,()=>new Date("2027-07-16T08:59:59Z")).tick()).toBe(1);
+  expect(await rows(due)).toHaveLength(1);
+  expect((await rows(due))[0].kind).toBe("task.due_today");
+});
+
+it("uses the exact 24-hour lower-bound contract and excludes occurrences at the cutoff",async()=>{
+  const due=await task("2027-08-16");
+  expect(await createReminderScheduler(pool,config,()=>new Date("2027-08-17T09:00:00Z")).tick()).toBe(1);
+  expect((await rows(due)).map(row=>row.kind)).toEqual(["task.overdue"]);
+  const within=await task("2027-08-17");
+  expect(await createReminderScheduler(pool,config,()=>new Date("2027-08-18T08:59:59.999Z")).tick()).toBe(1);
+  expect((await rows(within)).map(row=>row.kind)).toEqual(["task.due_today"]);
+});
+
 it("excludes completed, unassigned and archived tasks and honors a changed due date",async()=>{
   const done=await task("2027-02-01","DONE");
   const unassigned=await task("2027-02-01","TODO",null);

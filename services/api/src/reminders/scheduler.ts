@@ -24,8 +24,7 @@ async function createForOrganization(client: PoolClient, organizationId: string,
       WHERE task.organization_id=$1 AND task.due_on IS NOT NULL AND task.assignee_id IS NOT NULL
         AND task.status <> 'DONE' AND task.completed_at IS NULL AND task.archived_at IS NULL
         AND project.archived_at IS NULL AND reminder.scheduled_at <= $2 AND reminder.scheduled_at > $3
-        AND ((reminder.kind='task.due_today' AND task.due_on=($2::timestamptz AT TIME ZONE 'UTC')::date)
-          OR (reminder.kind='task.overdue' AND task.due_on < ($2::timestamptz AT TIME ZONE 'UTC')::date))
+        AND (reminder.kind='task.due_today' OR reminder.kind='task.overdue')
         AND EXISTS (SELECT FROM organizations o WHERE o.id=task.organization_id AND o.archived_at IS NULL)
         AND EXISTS (SELECT FROM project_memberships g JOIN memberships m ON m.organization_id=g.organization_id AND m.id=g.member_id
           JOIN users u ON u.id=m.user_id WHERE g.organization_id=task.organization_id AND g.project_id=task.project_id

@@ -46,7 +46,7 @@ const outputSchema = z.object({
 }).strict();
 const MAX_ANALYTICS_BYTES = 2_000_000;
 
-async function boundedBody(response: Response) {
+async function boundedBody(response: Response, signal: AbortSignal) {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_ANALYTICS_BYTES) {
     await response.body?.cancel();
@@ -56,17 +56,22 @@ async function boundedBody(response: Response) {
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
-    if (length > MAX_ANALYTICS_BYTES) {
-      await reader.cancel();
-      throw new Error("ANALYTICS_RESPONSE_TOO_LARGE");
+  try {
+    while (true) {
+      if (signal.aborted) throw new Error("ANALYTICS_HTTP_DEADLINE");
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_ANALYTICS_BYTES) {
+        throw new Error("ANALYTICS_RESPONSE_TOO_LARGE");
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
 export function createAnalyticsProcessor(
@@ -116,7 +121,9 @@ export function createAnalyticsProcessor(
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.ANALYTICS_HTTP_TIMEOUT_MS);
-    let response: Response;
+    let response: Response | undefined;
+    let raw: unknown;
+    let parsed: ReturnType<typeof outputSchema.safeParse>;
     try {
       response = await fetch(`${config.ANALYTICS_BASE_URL}/api/v1/project-metrics`, {
         method: "POST",
@@ -129,47 +136,58 @@ export function createAnalyticsProcessor(
         redirect: "error",
         signal: controller.signal,
       });
-    } catch {
+      if (!response.ok) {
+        await response.body?.cancel();
+        const retryable = response.status === 429 || response.status >= 500;
+        const code = response.status === 401 || response.status === 403 ? "AUTH_FAILED"
+          : response.status === 413 ? "INPUT_LIMIT"
+          : response.status === 400 || response.status === 422 ? "INVALID_INPUT"
+          : retryable ? "FASTAPI_RETRY" : "FASTAPI_ERROR";
+        await repository.fail(payload, claimed.leaseToken, code, claimed.job.attempts, !retryable);
+        log(`ANALYTICS_${code}`, payload.analyticsJobId);
+        if (!retryable) throw new UnrecoverableError(code);
+        throw new Error("ANALYTICS_FASTAPI_RETRY");
+      }
+      raw = await boundedBody(response, controller.signal);
+      parsed = outputSchema.safeParse(raw);
+      if (!parsed.success ||
+        parsed.data.organizationId !== payload.organizationId ||
+        parsed.data.projectId !== payload.projectId ||
+        Date.parse(parsed.data.asOf) !== snapshot.asOf.getTime() ||
+        Date.parse(parsed.data.delivery.observationPeriod.asOf) !== snapshot.asOf.getTime()) {
+        await repository.fail(payload, claimed.leaseToken, "MALFORMED_RESULT", claimed.job.attempts, true);
+        log("ANALYTICS_MALFORMED_RESULT", payload.analyticsJobId);
+        throw new UnrecoverableError("MALFORMED_RESULT");
+      }
+    } catch (error) {
+      if (error instanceof UnrecoverableError) throw error;
+      const deadline = controller.signal.aborted ||
+        (error instanceof Error && error.message === "ANALYTICS_HTTP_DEADLINE");
+      if (deadline) {
+        await response?.body?.cancel().catch(() => {});
+        await repository.fail(payload, claimed.leaseToken, "FASTAPI_UNAVAILABLE", claimed.job.attempts);
+        log("ANALYTICS_FASTAPI_UNAVAILABLE", payload.analyticsJobId);
+        throw new Error("ANALYTICS_FASTAPI_UNAVAILABLE", { cause: error });
+      }
+      if (error instanceof Error && error.message === "ANALYTICS_RESPONSE_TOO_LARGE") {
+        await repository.fail(payload, claimed.leaseToken, "INPUT_LIMIT", claimed.job.attempts, true);
+        log("ANALYTICS_INPUT_LIMIT", payload.analyticsJobId);
+        throw new UnrecoverableError("INPUT_LIMIT");
+      }
+      if (response?.ok) {
+        await response.body?.cancel();
+        await repository.fail(payload, claimed.leaseToken, "MALFORMED_RESULT", claimed.job.attempts, true);
+        log("ANALYTICS_MALFORMED_RESULT", payload.analyticsJobId);
+        throw new UnrecoverableError("MALFORMED_RESULT");
+      }
       await repository.fail(payload, claimed.leaseToken, "FASTAPI_UNAVAILABLE", claimed.job.attempts);
       log("ANALYTICS_FASTAPI_UNAVAILABLE", payload.analyticsJobId);
-      throw new Error("ANALYTICS_FASTAPI_UNAVAILABLE");
+      throw new Error("ANALYTICS_FASTAPI_UNAVAILABLE", { cause: error });
     } finally {
       clearTimeout(timer);
     }
 
-    if (!response.ok) {
-      await response.body?.cancel();
-      const retryable = response.status === 429 || response.status >= 500;
-      const code = response.status === 401 || response.status === 403 ? "AUTH_FAILED"
-        : response.status === 413 ? "INPUT_LIMIT"
-        : response.status === 400 || response.status === 422 ? "INVALID_INPUT"
-        : retryable ? "FASTAPI_RETRY" : "FASTAPI_ERROR";
-      await repository.fail(payload, claimed.leaseToken, code, claimed.job.attempts, !retryable);
-      log(`ANALYTICS_${code}`, payload.analyticsJobId);
-      if (!retryable) throw new UnrecoverableError(code);
-      throw new Error("ANALYTICS_FASTAPI_RETRY");
-    }
-
-    let raw: unknown;
-    try {
-      raw = await boundedBody(response);
-    } catch {
-      await repository.fail(payload, claimed.leaseToken, "MALFORMED_RESULT", claimed.job.attempts, true);
-      log("ANALYTICS_MALFORMED_RESULT", payload.analyticsJobId);
-      throw new UnrecoverableError("MALFORMED_RESULT");
-    }
-    const parsed = outputSchema.safeParse(raw);
-    if (!parsed.success ||
-      parsed.data.organizationId !== payload.organizationId ||
-      parsed.data.projectId !== payload.projectId ||
-      Date.parse(parsed.data.asOf) !== snapshot.asOf.getTime() ||
-      Date.parse(parsed.data.delivery.observationPeriod.asOf) !== snapshot.asOf.getTime()) {
-      await repository.fail(payload, claimed.leaseToken, "MALFORMED_RESULT", claimed.job.attempts, true);
-      log("ANALYTICS_MALFORMED_RESULT", payload.analyticsJobId);
-      throw new UnrecoverableError("MALFORMED_RESULT");
-    }
-
-    const completed = await repository.complete(payload, claimed.leaseToken, parsed.data, snapshot.asOf);
+    const completed = await repository.complete(payload, claimed.leaseToken, parsed!.data, snapshot.asOf);
     if (!completed) {
       log("ANALYTICS_STALE_LEASE", payload.analyticsJobId);
       throw new Error("ANALYTICS_STALE_LEASE");

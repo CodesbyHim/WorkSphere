@@ -30,7 +30,7 @@ export function createAnalyticsRepository(
         WHERE id=$1 AND organization_id=$2 AND project_id=$3
           AND snapshot_date=$4::date AND metric_version=1
           AND state IN ('pending','dispatched')
-          AND next_attempt_at <= clock_timestamp() AND attempts < 8
+          AND (state='dispatched' OR next_attempt_at <= clock_timestamp()) AND attempts < 8
         FOR UPDATE SKIP LOCKED
       `,[payload.analyticsJobId,payload.organizationId,payload.projectId,payload.snapshotDate]);
       if(!row.rowCount) { await client.query("ROLLBACK"); return null; }

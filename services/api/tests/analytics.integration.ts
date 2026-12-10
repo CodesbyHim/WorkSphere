@@ -11,6 +11,7 @@ import { parseEnvironment } from "../src/config/env.js";
 import type { AuthDependencies } from "../src/routes/auth.routes.js";
 import { createProjectService } from "../src/projects/service.js";
 import { createAnalyticsScheduler } from "../src/analytics/scheduler.js";
+import { createAnalyticsService } from "../src/analytics/service.js";
 
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, max: 8 }) });
@@ -24,6 +25,7 @@ const parsed = parseEnvironment({
 });
 if (!parsed.success) throw new Error("Invalid synthetic integration configuration");
 const projects = createProjectService(db);
+const analytics = createAnalyticsService(db);
 const schedulerConfig = {
   ANALYTICS_SCHEDULER_POLL_MS: 300_000,
   ANALYTICS_SCHEDULER_BATCH_SIZE: 1,
@@ -188,6 +190,47 @@ it("rolls back scheduler writes and deduplicates overlapping scheduled ticks", a
   expect(await db.analyticsJob.count({
     where: { organizationId: f.organization.id, snapshotDate: new Date("2099-12-12T00:00:00.000Z") },
   })).toBe(0);
+});
+
+it("serializes refresh and project revocation with the organization lock", async () => {
+  const f = await fixture();
+  const holder = await pool.connect();
+  await holder.query("BEGIN");
+  await holder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f.organization.id]);
+  const refreshFirst = analytics.refresh(f.owner.user.id, f.organization.id, f.project.id);
+  await new Promise(resolve => setImmediate(resolve));
+  const revokeSecond = projects.revoke(
+    f.owner.user.id, f.organization.id, f.project.id, f.manager.member.id, "analytics-lock-test",
+  );
+  await holder.query("COMMIT");
+  const refreshed = await refreshFirst;
+  await revokeSecond;
+  expect(refreshed.repeated).toBe(false);
+  const jobs = await db.analyticsJob.findMany({
+    where: { organizationId: f.organization.id, projectId: f.project.id },
+  });
+  expect(jobs).toHaveLength(1);
+  await expect(analytics.refresh(
+    f.manager.user.id, f.organization.id, f.project.id,
+  )).rejects.toMatchObject({ status: 404 });
+  holder.release();
+
+  const f2 = await fixture();
+  const secondHolder = await pool.connect();
+  await secondHolder.query("BEGIN");
+  await secondHolder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f2.organization.id]);
+  const revokeFirst = projects.revoke(
+    f2.owner.user.id, f2.organization.id, f2.project.id, f2.manager.member.id, "analytics-lock-test",
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  const refreshSecond = analytics.refresh(f2.manager.user.id, f2.organization.id, f2.project.id);
+  await secondHolder.query("COMMIT");
+  await revokeFirst;
+  await expect(refreshSecond).rejects.toMatchObject({ status: 404 });
+  await expect(db.analyticsJob.count({
+    where: { organizationId: f2.organization.id, projectId: f2.project.id },
+  })).resolves.toBe(0);
+  secondHolder.release();
 });
 
 it("authorizes project reads and refreshes, deduplicates concurrent requests, and enforces CSRF", async () => {
