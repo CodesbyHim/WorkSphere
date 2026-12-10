@@ -25,6 +25,9 @@
     "start:dispatcher": "node --env-file-if-exists=../../.env dist/dispatcher.js",
     "start:notification-worker": "node --env-file-if-exists=../../.env dist/notification-worker.js",
     "start:reminder-scheduler": "node --env-file-if-exists=../../.env dist/reminder-scheduler.js",
+    "start:analytics-scheduler": "node --env-file-if-exists=../../.env dist/analytics-scheduler.js",
+    "start:analytics-dispatcher": "node --env-file-if-exists=../../.env dist/analytics-dispatcher.js",
+    "start:analytics-worker": "node --env-file-if-exists=../../.env dist/analytics-worker.js",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

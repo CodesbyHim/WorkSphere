@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test-fixtures.js";
 import { Pool } from "pg";
 import { Queue } from "bullmq";
 

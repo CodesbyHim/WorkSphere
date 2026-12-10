@@ -30,6 +30,7 @@ const environment = z.object({
   REDIS_PORT: port.default(6379),
   REDIS_PASSWORD: z.string().min(1),
   ANALYTICS_BASE_URL: httpOrigin.default("http://127.0.0.1:8000"),
+  ANALYTICS_INTERNAL_SECRET: z.string().min(32).optional(),
   AUTH_JWT_SECRET: z.string().regex(/^[A-Za-z0-9_-]{43,}$/).refine((value) => {
     try { return Buffer.from(value, "base64url").length >= 32; } catch { return false; }
   }),

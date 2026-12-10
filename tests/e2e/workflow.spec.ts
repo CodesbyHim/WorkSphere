@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "./test-fixtures.js";
+import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
@@ -191,7 +192,9 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
   await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
   await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
   await page.getByRole("combobox", { name: "Milestone", exact: true }).selectOption({ label: "Browser milestone" });
+  const taskCreated = page.waitForResponse(response => response.url().includes("/tasks") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Create task", exact: true }).click();
+  expect((await taskCreated).status()).toBe(201);
   await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
   await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
   for (const width of [1280, 390]) {

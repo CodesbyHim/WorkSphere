@@ -7,6 +7,7 @@ import { createProjectRoutes } from "./projects.routes.js";
 import { createWorkRoutes } from "./work.routes.js";
 import { createNotificationRoutes } from "./notifications.routes.js";
 import { createStreamRoutes } from "./streams.routes.js";
+import { createAnalyticsRoutes } from "./analytics.routes.js";
 import type { createInvalidationTransport } from "../realtime/transport.js";
 import type { createStreams } from "../realtime/streams.js";
 
@@ -25,6 +26,8 @@ export function createRoutes(checks: DependencyChecks, isReady: () => boolean, a
     auth.redis, auth.ensureRedisReady, realtime?.transport.publish));
   if (auth?.prisma && realtime) router.use("/api/v1", createStreamRoutes(auth.prisma, auth.sessions, auth.config,
     realtime.streams, auth.redis, auth.ensureRedisReady));
+  if (auth?.prisma) router.use("/api/v1", createAnalyticsRoutes(auth.prisma, auth.sessions, auth.config,
+    auth.redis, auth.ensureRedisReady));
   router.get("/api/v1", (_req, res) => {
     res.json({ name: "WorkSphere API", version: "v1" });
   });

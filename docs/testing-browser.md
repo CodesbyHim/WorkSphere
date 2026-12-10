@@ -1,6 +1,31 @@
 # Browser verification
 
-Task 032 through 033C use the same isolated stack. The runner starts its own dispatcher and notification worker after seeding, and stops both with the API and web processes. The current browser suite passed **9/9** Playwright tests on fresh PostgreSQL and Redis. The rule journey creates an assigned task and enabled rule, observes a live unread count without reloading, then reads and dismisses the notification. It retries the retained completed BullMQ job under its original organization/event identity and confirms one database notification with unchanged read/dismissal timestamps and a correct browser count.
+The browser runner starts a fresh PostgreSQL and Redis stack, seeds synthetic fixtures, launches the API and dedicated workers, and serves the production Next.js build. Processes and containers are removed at the end of each run. The current suite contains the workflow, notification, reminder, and analytics journeys; Task 033D evidence and totals are recorded below.
+
+## Task 033D analytics evidence — 2026-12-11
+
+The complete browser regression passed **10/10** Playwright tests on fresh PostgreSQL and Redis. The new analytics journey uses a real authorized refresh request, durable PostgreSQL job, BullMQ dispatcher and worker, authenticated FastAPI metrics route, and production frontend. Its FastAPI test wrapper injects exactly one synthetic HTTP 503, then forwards the retry to the actual calculation route; it does not substitute a mocked metric response. The runner creates the internal bearer credential in process memory, starts the FastAPI wrapper, analytics dispatcher and worker, and tears them down with the rest of the disposable stack. The scheduler itself is independently covered in real-store tests; this browser journey exercises the authorized refresh entry point.
+
+The deterministic project contains four current tasks: two `TODO` and two `DONE`, one overdue incomplete task, two unassigned open tasks (one overdue), one valid first-in-progress/completion pair, one completed task without cycle history, and one on-time plus one late completion. PostgreSQL records the durable job as completed on attempt two after the injected 503. The UI renders 50.0% completion, status counts, one overdue incomplete task, the unassigned workload, cycle-time sample size one, delivery counts, snapshot date and computation freshness. A repeated refresh returns the same completed job identity without another row. The granted manager reads the result; revoking the manager's project grant makes the same request return 404, and a foreign-tenant owner also receives 404.
+
+The test fixtures clear only disposable Redis login-rate-limit keys before each browser journey. This keeps independent synthetic journeys from exhausting the production login limit while preserving the API's actual rate limiting; no application configuration is relaxed.
+
+Final Task 033D regression: Prisma schema validation and client generation passed; API unit tests **100/100**; serial PostgreSQL/Redis integration **236/236 across 20 files**; API typecheck, lint and production build passed; FastAPI **28/28**, Ruff check and format check passed; frontend **70/70**, typecheck, lint and production build passed; browser TypeScript check passed; the complete browser suite passed **10/10**. Normal Compose configuration validated without an analytics credential and omitted analytics services; the analytics profile validated with a generated secret. A disposable Linux Compose run started the analytics scheduler, dispatcher and worker, then stopped all three within the configured 15-second grace period; each emitted its `*_STOPPED` marker with no shutdown-deadline or cleanup-failure marker. Its project-scoped containers and volumes and temporary empty env file were removed. The full command list is recorded in the [Task 033D verification summary](#task-033d-verification-summary).
+
+## Task 033D verification summary
+
+| Area | Command or procedure | Result |
+| --- | --- | --- |
+| Prisma | `npm.cmd run db:validate --workspace=@worksphere/api`; `npm.cmd run db:generate --workspace=@worksphere/api` | Valid; client generated |
+| API unit | `npm.cmd run test:api` | 100 passed |
+| PostgreSQL/Redis | `node tests/e2e/run.mjs --integration` | 236 passed, serial, 20 files |
+| API checks | `npm.cmd run typecheck:api`; `npm.cmd run lint:api`; `npm.cmd run build:api` | All passed |
+| FastAPI | `.\.venv\Scripts\python.exe -m pytest`; `.\.venv\Scripts\python.exe -m ruff check .`; `.\.venv\Scripts\python.exe -m ruff format --check .` from `services/analytics` | 28 passed; both Ruff checks passed |
+| Frontend | `npm.cmd run test:web`; `npm.cmd run typecheck:web`; `npm.cmd run lint:web`; `npm.cmd run build:web` | 70 passed; all checks passed |
+| Browser | `node node_modules/typescript/bin/tsc --project tests/e2e/tsconfig.json`; `node tests/e2e/run.mjs` | Typecheck passed; 10/10 journeys passed |
+| Compose | Default `config --quiet`; `--profile analytics config --quiet` using an empty env file and synthetic process variables | Both passed; no analytics service in default profile; no secret required while disabled |
+| Runtime stop | Disposable analytics-profile Compose stack with synthetic internal credential | Scheduler, dispatcher and worker emitted clean stop markers within 15 seconds; containers and volumes removed |
+| Worktree | `git diff --check` | Passed |
 
 Task 033C adds a reminder journey using the real scheduler implementation with a controlled clock. A synthetic assigned task produces one durable due-today occurrence, event and target. The running dispatcher and notification worker deliver it to an already open recipient inbox through SSE without a page reload. The browser checks label, unread count, task navigation, read and dismissal; database assertions confirm event completion, one notification, preserved timestamps, and no activity or task-version change. A second scheduler tick creates nothing. Both reminder kinds are covered across the PostgreSQL integration suite. The separate `node tests/e2e/run.mjs --scheduler-smoke` mode starts the opt-in scheduler on disposable stores and verifies bounded process exit; the real PostgreSQL integration suite verifies prompt scheduler-loop abort.
 
@@ -13,13 +38,17 @@ npm.cmd ci
 npm.cmd run db:generate --workspace=@worksphere/api
 npm.cmd run build:web
 npm.cmd run test:e2e
+# Focused real analytics browser journey:
+node tests/e2e/run.mjs --e2e-file=analytics.spec.ts
 # Separate real database/Redis regression suite:
 node tests/e2e/run.mjs --integration
+# Analytics scheduler/worker integration tests only:
+node tests/e2e/run.mjs --integration --analytics-only
 ```
 
 On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft Edge (Chromium); set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. Linux CI uses Playwright's Chromium: install only that engine with `npx --no-install playwright install --with-deps chromium`. Channel configuration follows [Playwright's browser options](https://playwright.dev/docs/browsers).
 
-The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords and signing keys are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
+The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords, signing keys and the analytics internal bearer credential are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
 
 The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are fixed. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or change the runner and corresponding fixture guard/config together. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
 

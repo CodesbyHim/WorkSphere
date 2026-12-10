@@ -16,3 +16,4 @@ class Settings(BaseSettings):
 
     host: IPvAnyAddress = IPv4Address("127.0.0.1")
     port: Annotated[int, Field(ge=1, le=65535)] = 8000
+    internal_secret: str = ""

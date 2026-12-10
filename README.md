@@ -2,7 +2,7 @@
 
 WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
 
-The Next.js frontend provides sign-in and a protected workspace shell. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Organization and project interfaces and analytics calculations are planned.
+The Next.js frontend provides sign-in and a protected workspace with organization, project, task, workflow, notification, and project analytics views. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Scheduled analytics and refresh processing are opt-in.
 
 The first PostgreSQL migration implements the identity and organization tables. See the [database schema, migration, seed and test guide](docs/architecture/identity-database.md).
 
@@ -20,10 +20,10 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | Path | Purpose |
 | --- | --- |
 | `apps/web` | Next.js frontend with the App Router, TypeScript, Tailwind CSS, and ESLint |
-| `services/api` | Express API foundation with TypeScript and HTTP tests |
-| `services/analytics` | FastAPI service foundation and reusable Python metrics package |
+| `services/api` | Express business API, durable job processing, TypeScript and HTTP tests |
+| `services/analytics` | Authenticated FastAPI metrics service and reusable Python metrics package |
 | `compose.yaml` | Local PostgreSQL and Redis services, network, and persistent volumes |
-| `tests/e2e` | Placeholder for Playwright browser tests |
+| `tests/e2e` | Disposable PostgreSQL/Redis integration and production-browser verification |
 | `infra` | Placeholder for deployment and infrastructure configuration |
 | `docs` | Product requirements, architecture, and engineering documentation |
 
@@ -42,17 +42,17 @@ docker compose ps
 | --- | --- | --- |
 | Web | `http://127.0.0.1:3000` | `web:3000` on `frontend` |
 | Express | `http://127.0.0.1:4000/ready` | `api:4000` on both networks |
-| FastAPI | `http://127.0.0.1:8000/docs` | `analytics:8000` on `infrastructure` |
+| FastAPI | Not published to the host | `analytics:8000` on `infrastructure` when the analytics profile is enabled |
 | PostgreSQL | `127.0.0.1:5432` | `postgres:5432` on `infrastructure` |
 | Redis | `127.0.0.1:6379` | `redis:6379` on `infrastructure` |
 
 `WEB_PORT`, `API_PORT`, and `ANALYTICS_PORT` override published application ports. Internal ports stay fixed. Compose sets service-name URLs at runtime and passes the data-store credentials only to the services that use them. The native host and URL settings in `.env` apply to the Windows workflow. Service listeners inside containers bind to `0.0.0.0` so peer containers can reach them. All published ports bind to Windows loopback.
 
-Startup waits for PostgreSQL and Redis before starting Express, and for Express readiness before starting Next.js. FastAPI starts independently. The web health check verifies the page can render, including during an API outage. If a service stays unhealthy, check `docker compose ps`, run `docker compose logs --tail 50 web api analytics`, and check the Express readiness response for dependency status. Use `docker compose config --quiet` because resolved configuration can include credentials.
+Startup waits for PostgreSQL and Redis before starting Express, and for Express readiness before starting Next.js. FastAPI is an opt-in analytics-profile service, not a prerequisite for core API startup. The web health check verifies the page can render, including during an API outage. If a service stays unhealthy, check `docker compose ps`, run `docker compose logs --tail 50 web api analytics`, and check the Express readiness response for dependency status. Use `docker compose config --quiet` because resolved configuration can include credentials.
 
-Run `docker compose stop web api analytics` to switch back to native development while keeping PostgreSQL and Redis running. Run `docker compose stop` to stop all five services or `docker compose down` to remove containers and networks while retaining named volumes. **Adding `--volumes` to `down` deletes the stored data.**
+Run `docker compose stop web api analytics` to switch back to native development while keeping PostgreSQL and Redis running. Run `docker compose stop` to stop all currently running services or `docker compose down` to remove containers and networks while retaining named volumes. **Adding `--volumes` to `down` deletes the stored data.**
 
-This local stack uses production-style application images. The API image also runs the dispatcher and notification worker. Public TLS, staging and production configuration, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+This local stack uses production-style application images. Background notification, reminder, and analytics processing are opt-in Compose profiles; ordinary API startup does not enable them. Public TLS, staging and production configuration, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
 
 ## Run the outbox dispatcher and notification worker
 
@@ -243,6 +243,39 @@ The service reads `.env` from the current directory, so start it from the reposi
 | `GET /health` | HTTP 200 with `{"status":"ok"}` |
 | `GET /ready` | HTTP 200 with `{"status":"ready"}` after application startup, or HTTP 503 while it is unready |
 | `GET /api/v1` | HTTP 200 with the analytics service name and API version |
+| `POST /api/v1/project-metrics` | HTTP 200 with versioned project metrics; requires the deployment-held bearer secret |
+
+When analytics processing is enabled, set `ANALYTICS_INTERNAL_SECRET` to the same random value in the dedicated worker and FastAPI environments. The analytics worker requires a secret of at least 32 characters and fails closed when it is absent; the normal API and default Compose profile do not require it. It must never be sent by a browser or copied into frontend code. The protected metrics endpoint rejects missing, invalid, malformed, or mismatched requests.
+
+Analytics scheduling and processing are opt-in. Normal application startup does not enable background analytics and does not require the internal analytics credential. To enable the full isolated processing profile, set a randomly generated `ANALYTICS_INTERNAL_SECRET` of at least 32 characters in the process/deployment secret store, then start:
+
+```powershell
+docker compose --profile analytics up -d analytics analytics-scheduler analytics-dispatcher analytics-worker
+```
+
+The scheduler creates one snapshot per active project for the current UTC date, on the first eligible five-minute tick; older missed dates are skipped. A tick visits at most 50 organizations and creates at most 100 jobs. Owners and managers with current project access may request a refresh; the scheduled and manual paths share the same project/date identity, so repeated requests return the existing job rather than enqueueing duplicates. A failed daily job remains terminal and visible until a later daily key; refresh is not an operator retry control.
+
+The project analytics API and workspace show the latest completed result, its snapshot date, `asOf` and computation time, and the latest pending/processing or failed job. A failed job exposes a sanitized error code, not exception text or request data. Access is checked against the current session, organization membership and explicit project grant for each read and refresh. Refresh requires trusted-origin and CSRF proof, and is limited to 120 requests per user per minute. The browser only calls Express; the internal bearer credential is used from the analytics worker to FastAPI and is never sent to the browser or written to logs.
+
+Metric definitions and the durable job lifecycle are in the [analytics architecture contract](docs/architecture/workflows-and-realtime.md#analytics-contract). In brief: health reports completion percentage, status counts and overdue incomplete tasks; workload reports open and overdue counts by assignee plus unassigned totals; cycle time is first accepted in-progress transition to the accepted completion, in seconds; delivery reports on-time/late outcomes among completed tasks with due dates. Empty denominators are unavailable (`null`), not zero. Inputs include only active project tasks, are limited to 5,000 tasks and 2,000,000 bytes, and never include task descriptions or personal display data. FastAPI validates the versioned payload and response; the worker rejects oversized or malformed results.
+
+The PostgreSQL job row is authoritative (`pending`, `leased`/`dispatched`, `completed`, or terminal `failed`). The BullMQ ID is stable per durable job; dispatch reconciliation repairs Redis loss and restart. The worker commits the result before acknowledging its queue delivery, and lease tokens fence stale workers. Network, 429 and 5xx failures retry with jitter for at most eight reserved attempts; permanent authentication/input/contract failures are recorded with sanitized codes. The default backoff ceiling is 15 minutes. No database transaction or organization lock is held during the FastAPI call. Scheduler, dispatcher and worker concurrency, polling, lease, request timeout and retry limits are bounded; shutdown is bounded to 10 seconds (Compose grants 15 seconds).
+
+| Variable | Default | Accepted range |
+| --- | ---: | ---: |
+| `ANALYTICS_SCHEDULER_POLL_MS` | 300,000 ms | 60,000–3,600,000 |
+| `ANALYTICS_SCHEDULER_BATCH_SIZE` | 100 jobs | 1–500 |
+| `ANALYTICS_SCHEDULER_ORGANIZATION_BATCH_SIZE` | 50 organizations | 1–50 |
+| `ANALYTICS_DISPATCHER_BATCH_SIZE` | 5 jobs | 1–50 |
+| `ANALYTICS_DISPATCHER_LEASE_MS` | 60,000 ms | 10,000–300,000 |
+| `ANALYTICS_DISPATCHER_POLL_MS` | 1,000 ms | 100–60,000 |
+| `ANALYTICS_DISPATCHER_RECONCILE_MS` | 60,000 ms | 1,000–3,600,000 |
+| `ANALYTICS_WORKER_CONCURRENCY` | 2 jobs | 1–8 |
+| `ANALYTICS_HTTP_TIMEOUT_MS` | 5,000 ms | 1,000–30,000 |
+| `ANALYTICS_RETRY_BASE_MS` | 30,000 ms | 100–300,000 |
+| `ANALYTICS_RETRY_MAX_MS` | 900,000 ms | 1,000–3,600,000 |
+
+Run the dedicated real-store analytics and processing tests through `node tests/e2e/run.mjs --integration --analytics-only`. The [browser runbook](docs/testing-browser.md) records the real production-stack analytics journey and final verification evidence. Do not start the opt-in workers against persistent development data merely to inspect job status.
 
 Readiness covers the FastAPI application lifecycle. Responses carry an `X-Request-Id` header and errors use the shared WorkSphere JSON envelope.
 
