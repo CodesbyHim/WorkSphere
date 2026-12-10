@@ -139,7 +139,7 @@ function beforeCommit(hook: (client: PoolClient) => Promise<unknown>) {
 
 it("runs the pipeline before dispatcher finalization, then safely redelivers after queue loss", async () => {
   const { job, recipient, update, task } = await setup();
-  expect(await db.activity.findUnique({ where: { id: update.activityId } }))
+  expect(await db.activity.findUnique({ where: { id: update.activityId! } }))
     .toMatchObject({ taskId: task.id, kind: "task.updated", acceptedVersion: 2 });
   expect(await targets(job)).toMatchObject([{ recipientId: recipient.id, state: "pending", processedAt: null }]);
   expect(await effects(job)).toEqual([]);

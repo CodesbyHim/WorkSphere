@@ -5,14 +5,21 @@ type Db = PrismaClient | Prisma.TransactionClient;
 const missing = () => new ProjectError(404, "NOT_FOUND", "Resource not found.");
 const eligible = (organizationId: string, recipientId: string): Prisma.NotificationWhereInput => ({
   organizationId, recipientId,
-  target: { sourceEvent: { activity: {
+  target: { sourceEvent: { activity: { is: {
     project: { archivedAt: null, memberships: { some: { organizationId, memberId: recipientId, endedAt: null } } },
     task: { is: { archivedAt: null } },
-  } } },
+  } } } },
 });
 const fields = { id: true, kind: true, createdAt: true, readAt: true, dismissedAt: true,
   target: { select: { sourceEvent: { select: { activity: { select: { projectId: true, taskId: true } } } } } },
 } as const;
+// The current inbox serves activity-backed notifications. Reminder projection
+// and authorization are added with the future reminder worker and API change.
+function activityFor(row: Prisma.NotificationGetPayload<{ select: typeof fields }>) {
+  const activity = row.target.sourceEvent.activity;
+  if (!activity?.taskId) throw missing();
+  return activity;
+}
 
 export function createNotificationService(db: PrismaClient, publish?: (event: { version: 1; type: "notifications.changed"; organizationId: string; recipientId: string; projectId: string; taskId: string }) => void) {
   async function member(tx: Db, userId: string, organizationId: string) {
@@ -32,7 +39,7 @@ export function createNotificationService(db: PrismaClient, publish?: (event: { 
       ] } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, select: fields });
       return { data: rows.slice(0, limit).map(row => ({ id: row.id, kind: row.kind, createdAt: row.createdAt,
         readAt: row.readAt, dismissedAt: row.dismissedAt,
-        projectId: row.target.sourceEvent.activity.projectId, taskId: row.target.sourceEvent.activity.taskId })),
+        projectId: activityFor(row).projectId, taskId: activityFor(row).taskId })),
         nextCursor: rows.length > limit ? rows[limit - 1]?.id ?? null : null };
     },
     async unreadCount(userId: string, organizationId: string) {
@@ -53,12 +60,12 @@ export function createNotificationService(db: PrismaClient, publish?: (event: { 
         return { row: updated, recipientId, changed: true };
       });
       if (result.changed) publish?.({ version: 1, type: "notifications.changed", organizationId,
-        recipientId: result.recipientId, projectId: result.row.target.sourceEvent.activity.projectId,
-        taskId: result.row.target.sourceEvent.activity.taskId! });
+        recipientId: result.recipientId, projectId: activityFor(result.row).projectId,
+        taskId: activityFor(result.row).taskId! });
       const row = result.row;
       return { notification: { id: row.id, kind: row.kind, createdAt: row.createdAt, readAt: row.readAt,
-        dismissedAt: row.dismissedAt, projectId: row.target.sourceEvent.activity.projectId,
-        taskId: row.target.sourceEvent.activity.taskId } };
+        dismissedAt: row.dismissedAt, projectId: activityFor(row).projectId,
+        taskId: activityFor(row).taskId } };
     },
   };
 }

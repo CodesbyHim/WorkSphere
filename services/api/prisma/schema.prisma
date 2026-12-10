@@ -58,6 +58,8 @@ model Organization {
   milestones Milestone[]
   tasks Task[]
   activity Activity[]
+  reminderOccurrences ReminderOccurrence[]
+  analyticsJobs AnalyticsJob[]
   outboxEvents OutboxEvent[]
   workflowRules WorkflowRule[]
   notificationTargets NotificationTarget[]
@@ -81,6 +83,7 @@ model Membership {
   teamMemberships TeamMembership[]
   projectMemberships ProjectMembership[]
   activity Activity[]
+  requestedAnalyticsJobs AnalyticsJob[]
 
   notificationTargets NotificationTarget[]
 
@@ -202,6 +205,8 @@ model Project {
   milestones Milestone[]
   tasks Task[]
   activity Activity[]
+  reminderOccurrences ReminderOccurrence[]
+  analyticsJobs AnalyticsJob[]
   workflowRules WorkflowRule[]
   @@unique([organizationId, projectKey])
   @@unique([organizationId, id])
@@ -218,6 +223,7 @@ model ProjectMembership {
   project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   member Membership @relation(fields: [organizationId, memberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   assignedTasks Task[]
+  reminderOccurrences ReminderOccurrence[]
   @@id([organizationId, projectId, memberId])
   @@index([organizationId, memberId, endedAt, projectId])
   @@map("project_memberships")
@@ -262,6 +268,7 @@ model Task {
   milestone Milestone? @relation(fields: [organizationId, projectId, milestoneId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
   assignee ProjectMembership? @relation(fields: [organizationId, projectId, assigneeId], references: [organizationId, projectId, memberId], onDelete: Restrict, onUpdate: Restrict)
   activity Activity[]
+  reminderOccurrences ReminderOccurrence[]
   @@unique([organizationId, projectId, id])
   @@index([organizationId, projectId, status, updatedAt, id])
   @@index([organizationId, assigneeId, dueOn, id])
@@ -295,7 +302,8 @@ model Activity {
 model OutboxEvent {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId String @map("organization_id") @db.Uuid
-  activityId String @map("activity_id") @db.Uuid
+  activityId String? @map("activity_id") @db.Uuid
+  reminderOccurrenceId String? @map("reminder_occurrence_id") @db.Uuid
   kind String
   payloadVersion Int @default(1) @map("payload_version")
   payload Json @default("{}")
@@ -308,11 +316,64 @@ model OutboxEvent {
   completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
   errorCode String? @map("error_code")
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  activity Activity @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  activity Activity? @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  reminderOccurrence ReminderOccurrence? @relation(fields: [organizationId, reminderOccurrenceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_reminder_occurrence_fkey")
   notificationTargets NotificationTarget[]
   @@unique([organizationId, id])
   @@unique([organizationId, activityId, kind])
+  @@unique([organizationId, reminderOccurrenceId, kind], map: "outbox_events_reminder_occurrence_kind_key")
   @@map("outbox_events")
+}
+
+// SQL migration 5 enforces UTC occurrence time, source and lifecycle checks.
+model ReminderOccurrence {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  taskId String @map("task_id") @db.Uuid
+  assigneeId String @map("assignee_id") @db.Uuid
+  kind String
+  dueOn DateTime @map("due_on") @db.Date
+  scheduledAt DateTime @map("scheduled_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  task Task @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  assignee ProjectMembership @relation(fields: [organizationId, projectId, assigneeId], references: [organizationId, projectId, memberId], onDelete: Restrict, onUpdate: Restrict)
+  outboxEvents OutboxEvent[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, taskId, kind, dueOn])
+  @@index([scheduledAt, id])
+  @@index([organizationId, projectId, taskId])
+  @@map("reminder_occurrences")
+}
+
+// One row and at most one result per project, UTC day and metric version.
+model AnalyticsJob {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  snapshotDate DateTime @map("snapshot_date") @db.Date
+  metricVersion Int @default(1) @map("metric_version")
+  requestSource String @map("request_source")
+  requestedById String? @map("requested_by_id") @db.Uuid
+  state String @default("pending")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken String? @map("lease_token") @db.Uuid
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+  errorCode String? @map("error_code")
+  result Json?
+  asOf DateTime? @map("as_of") @db.Timestamptz(3)
+  computedAt DateTime? @map("computed_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project Project @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy Membership? @relation(fields: [organizationId, requestedById], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([organizationId, projectId, snapshotDate, metricVersion], map: "analytics_jobs_identity_key")
+  @@index([organizationId, projectId, snapshotDate(sort: Desc), id])
+  @@map("analytics_jobs")
 }
 
 // SQL checks and triggers additionally enforce policies, timestamps and identity.
