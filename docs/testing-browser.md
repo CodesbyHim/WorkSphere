@@ -1,5 +1,9 @@
 # Browser verification
 
+Task 032 and 032B use the same isolated stack. The runner starts its own dispatcher and notification worker after seeding, and stops both with the API and web processes. The current browser suite passed **8/8** Playwright tests on fresh PostgreSQL and Redis. The rule journey creates an assigned task and enabled rule, observes a live unread count without reloading, then reads and dismisses the notification. It retries the retained completed BullMQ job under its original organization/event identity and confirms one database notification with unchanged read/dismissal timestamps and a correct browser count.
+
+The additional journeys revoke a synthetic recipient's project grant through the owner API and observe the open task, editor controls and inbox clear without reloading; the backend denies later task access while retaining the notification row. Another journey disconnects the viewer during a committed task edit, reconnects and observes the authorized task refetch; it then blocks the stream and advances the browser clock 60 seconds to verify periodic refetch independently of a replacement hint. The two-editor journey observes a live newer-version notice while preserving the dirty draft and version-one baseline, receives HTTP 409 on stale save, then explicitly reconciles to version three. A separate clean task view refreshes to version two and shows the corresponding activity. Organization membership revocation, hosted CI and long-running reliability remain outside this browser run.
+
 Task 024 adds a separate Playwright 1.65.2 suite. It uses actual production Next.js, Express, PostgreSQL and Redis, without mocked HTTP or authentication. Run from the repository root with Node 24.15.0, npm 11.12.1, Docker Engine, and free loopback ports 3400 (web), 4400 (API), 55434 (PostgreSQL) and 55381 (Redis).
 
 ```powershell

@@ -25,7 +25,9 @@ function docker(args, input) {
 }
 function node(args, cwd = root, background = false) {
   const child = spawn(process.execPath, args, { cwd, env, stdio: "inherit" });
-  if (background) { children.push(child); return child; }
+  if (background) { children.push(child); child.on("exit", (code, signal) => {
+    if (code !== 0 && signal !== "SIGTERM") console.error(`Owned test process exited: ${args.at(-1)} (${code ?? signal})`);
+  }); return child; }
   return new Promise((done, fail) => { child.on("error", fail); child.on("exit", code => code === 0 ? done() : fail(new Error("Verification command failed"))); });
 }
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -66,6 +68,8 @@ try {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);
     const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
     await ready("http://127.0.0.1:4400/health", api);
+    node(["--import", "tsx", "services/api/src/dispatcher.ts"], root, true);
+    node(["--import", "tsx", "services/api/src/notification-worker.ts"], root, true);
     // Run the production build produced by npm run build:web.
     const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
     await ready("http://127.0.0.1:3400/login", web);

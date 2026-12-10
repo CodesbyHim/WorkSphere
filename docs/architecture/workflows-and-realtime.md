@@ -1,6 +1,6 @@
 # Workflow Automation and Real-Time Architecture
 
-Migration 4, project workflow rules, transactional recipient selection, the BullMQ outbox dispatcher, durable notification processing, inbox APIs and authenticated SSE are implemented. Reminders and analytics jobs remain planned.
+Migration 4, project workflow rules, transactional recipient selection, the BullMQ outbox dispatcher, durable notification processing, inbox APIs, authenticated SSE and frontend management/inbox views are implemented. Reminders and analytics jobs remain planned.
 
 PostgreSQL is authoritative for pending work and durable outcomes. The dispatcher uses BullMQ and Redis for recoverable delivery. Transient live hints belong to the planned SSE implementation. See the [implemented database guarantees](identity-database.md#workflow-and-notification-foundation-migration-4).
 
@@ -64,7 +64,7 @@ The worker may commit while the dispatcher still holds a lease. It clears the le
 
 Each API process permits at most 100 streams total and five per user. `SSE_MAX_CONNECTIONS`, `SSE_MAX_CONNECTIONS_PER_USER`, `SSE_HEARTBEAT_MS`, and `SSE_REVALIDATE_MS` set validated limits and intervals; defaults are 100, 5, 25,000 ms and 60,000 ms. These limits are process-local, not distributed quotas. Session and membership are checked on connection, before emission and every 60 seconds while idle. Project grants and task existence are checked before related hints. Disconnect, backpressure and graceful shutdown close streams and release subscriptions and timers. No PostgreSQL connection is held for a stream's lifetime.
 
-Dedicated Redis Pub/Sub connections carry validated, minimal invalidations across API and worker processes. Task creation and accepted version changes, durable worker notification completion, inbox writes and relevant access changes publish after their PostgreSQL transactions commit. Publication failure is logged with a sanitized message and never undoes durable state. Pub/Sub is a transient hint channel: duplicates are harmless, missed messages require authoritative API refetch, and there is no replay or `Last-Event-ID` contract. Task 032 clients must refetch on connection and reconnection and reconcile periodically. Events never replace a dirty task draft or in-flight save; the expected-version conflict review remains authoritative. Frontend notification UI and live-update behavior are deferred to Task 032.
+Dedicated Redis Pub/Sub connections carry validated, minimal invalidations across API and worker processes. Task creation and accepted version changes, durable worker notification completion, inbox writes and relevant access changes publish after their PostgreSQL transactions commit. Publication failure is logged with a sanitized message and never undoes durable state. Pub/Sub is a transient hint channel: duplicates are harmless, missed messages require authoritative API refetch, and there is no replay or `Last-Event-ID` contract. The frontend refetches on connection and reconnection, reconciles every 60 seconds and on browser visibility/connectivity return, and coalesces duplicate hints. Events never replace a dirty task draft or in-flight save; the expected-version conflict review remains authoritative. See [frontend behavior](frontend-authentication.md#workflow-rules-inbox-and-live-reconciliation-task-032).
 
 ## Scheduled reminders and analytics
 

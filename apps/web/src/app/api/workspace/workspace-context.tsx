@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { apiRequest, ApiError } from "@/lib/auth-client";
 
 export type WorkspaceRole = "owner" | "manager" | "member" | "auditor";
@@ -38,6 +38,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [projectsError, setProjectsError] = useState("");
   const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload((value) => value + 1), []);
 
   useEffect(() => {
     let current = true;
@@ -78,7 +79,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ContextValue>(() => ({ organizations, organization, projects, loading, projectsLoading, error, projectsError,
     selectOrganization: (id) => { if (organizations.some((item) => item.id === id)) { setSelectedId(id); window.localStorage.setItem(preferenceKey, id); } },
-    refresh: () => setReload((value) => value + 1), }), [organizations, organization, projects, loading, projectsLoading, error, projectsError]);
+    refresh, }), [organizations, organization, projects, loading, projectsLoading, error, projectsError, refresh]);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 
