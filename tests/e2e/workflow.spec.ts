@@ -53,15 +53,20 @@ async function attachWorkflowDiagnostics(page: Page, testInfo: TestInfo, events:
   });
 }
 
-async function login(page: Page, name: string) {
-  page.setDefaultTimeout(10_000);
-  page.on("dialog", dialog => { void dialog.accept(); });
-  await page.goto("/login");
+async function submitLogin(page: Page, name: string) {
   await page.getByLabel("Email", { exact: true }).fill(`${name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/api\/workspace/);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+}
+
+async function login(page: Page, name: string) {
+  page.setDefaultTimeout(10_000);
+  page.on("dialog", dialog => { void dialog.accept(); });
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await submitLogin(page, name);
 }
 async function openEditor(page: Page, path = task) {
   await page.goto(path);
@@ -213,7 +218,9 @@ test("tenant isolation and organization switching", async ({ page }) => {
   await expect(page.getByText("Fixture willow task", { exact: true })).toHaveCount(0);
   expect((await page.request.get(taskApi.replace(id(1), id(2)).replace(id(61), id(62)).replace(id(81), id(82)))).status()).toBe(404);
   await page.getByRole("button", { name: "Sign out" }).click();
-  await login(page, "shared");
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await submitLogin(page, "shared");
   await page.getByLabel("Current organization").selectOption(id(2));
   await expect(page.getByRole("heading", { name: "Welcome to Fixture willow", exact: true })).toBeVisible();
   await page.getByLabel("Current organization").selectOption(id(1));
