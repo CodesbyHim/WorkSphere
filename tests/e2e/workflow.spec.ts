@@ -1,5 +1,5 @@
 import { test, expect } from "./test-fixtures.js";
-import type { Page } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
 import { Pool } from "pg";
 
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
@@ -8,6 +8,50 @@ const task = `${project}/tasks/${id(81)}`;
 const taskApi = `/api/v1/organizations/${id(1)}/projects/${id(61)}/tasks/${id(81)}`;
 const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1 });
 test.afterAll(async () => { await db.end(); });
+
+function addWorkflowDiagnostics(page: Page) {
+  const events: { type: string; detail: string }[] = [];
+  page.on("console", message => {
+    if (message.type() === "error") events.push({ type: "console", detail: "Browser console error" });
+  });
+  page.on("pageerror", () => {
+    events.push({ type: "pageerror", detail: "Unhandled browser exception" });
+  });
+  page.on("requestfailed", () => {
+    events.push({ type: "requestfailed", detail: "Browser request failed" });
+  });
+  page.on("response", response => {
+    const path = new URL(response.url()).pathname;
+    if (response.status() >= 400) {
+      events.push({ type: "http-response", detail: `${response.request().method()} ${response.status()}` });
+    }
+    if (response.request().method() === "POST") {
+      const operation = path.endsWith("/projects") ? "project" : path.endsWith("/milestones") ? "milestone" : path.endsWith("/tasks") ? "task" : undefined;
+      if (operation) events.push({ type: "creation-response", detail: `${operation}: ${response.status()}` });
+    }
+  });
+  return events;
+}
+
+async function attachWorkflowDiagnostics(page: Page, testInfo: TestInfo, events: { type: string; detail: string }[]) {
+  const state = await page.evaluate(() => ({
+    path: location.pathname,
+    messages: Array.from(document.querySelectorAll("h1,[role=alert],[role=status]"))
+      .map(element => element.textContent?.trim() ?? "").filter(Boolean),
+    forms: Array.from(document.forms).map(form => Array.from(form.querySelectorAll("input,textarea,select")).map(control => {
+      const field = control as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+      return {
+        label: field.labels?.[0]?.textContent?.trim() ?? field.id ?? field.name,
+        valid: field.validity.valid,
+        validationMessage: field.validationMessage,
+      };
+    })),
+  })).catch(() => ({ path: "[unavailable]", messages: [], forms: [] }));
+  await testInfo.attach("workflow-diagnostics.json", {
+    body: JSON.stringify({ events, state }),
+    contentType: "application/json",
+  });
+}
 
 async function login(page: Page, name: string) {
   page.setDefaultTimeout(10_000);
@@ -177,34 +221,45 @@ test("tenant isolation and organization switching", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Fixture cobalt project", exact: true })).toBeVisible();
 });
 
-test("owner creates project, milestone and task; desktop/mobile and keyboard", async ({ page }) => {
-  await login(page, "cobalt-owner");
-  await page.getByRole("link", { name: "Organization management", exact: true }).click();
-  await page.getByRole("link", { name: "New project", exact: true }).click();
-  await page.getByLabel("Project key", { exact: true }).fill("BROWSER");
-  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser project");
-  await page.getByRole("button", { name: "Create project", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Browser project", exact: true })).toBeVisible();
-  await page.getByLabel("Milestone title", { exact: true }).fill("Browser milestone");
-  await page.getByRole("button", { name: "Add milestone", exact: true }).click();
-  await expect(page.getByText("Browser milestone", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "New task", exact: true }).click();
-  await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
-  await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
-  await page.getByRole("combobox", { name: "Milestone", exact: true }).selectOption({ label: "Browser milestone" });
-  const taskCreated = page.waitForResponse(response => response.url().includes("/tasks") && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Create task", exact: true }).click();
-  expect((await taskCreated).status()).toBe(201);
-  await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
-  await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole("button", { name: "Edit task", exact: true }).click();
-    const title = page.getByRole("textbox", { name: "Title", exact: true });
-    await title.focus(); await page.keyboard.press("Tab");
-    await expect(page.getByRole("textbox", { name: "Description", exact: true })).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole("button", { name: "Cancel editing" }).click();
+test("owner creates project, milestone and task; desktop/mobile and keyboard", async ({ page }, testInfo) => {
+  const events = addWorkflowDiagnostics(page);
+  try {
+    await login(page, "cobalt-owner");
+    await page.getByRole("link", { name: "Organization management", exact: true }).click();
+    await page.getByRole("link", { name: "New project", exact: true }).click();
+    await page.getByLabel("Project key", { exact: true }).fill("BROWSER");
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser project");
+    const projectCreated = page.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith("/projects") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Create project", exact: true }).click();
+    expect((await projectCreated).status()).toBe(201);
+    await expect(page.getByRole("heading", { name: "Browser project", exact: true })).toBeVisible();
+    await page.getByLabel("Milestone title", { exact: true }).fill("Browser milestone");
+    await page.getByRole("button", { name: "Add milestone", exact: true }).click();
+    await expect(page.getByText("Browser milestone", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "New task", exact: true }).click();
+    await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
+    await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
+    await page.getByRole("combobox", { name: "Milestone", exact: true }).selectOption({ label: "Browser milestone" });
+    const taskCreated = page.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith("/tasks") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Create task", exact: true }).click();
+    expect((await taskCreated).status()).toBe(201);
+    await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
+    await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole("button", { name: "Edit task", exact: true }).click();
+      const title = page.getByRole("textbox", { name: "Title", exact: true });
+      await title.focus(); await page.keyboard.press("Tab");
+      await expect(page.getByRole("textbox", { name: "Description", exact: true })).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole("button", { name: "Cancel editing" }).click();
+    }
+    console.log(`Workflow diagnostics: ${JSON.stringify(events)}`);
+  } catch (error) {
+    await attachWorkflowDiagnostics(page, testInfo, events);
+    throw error;
   }
 });
