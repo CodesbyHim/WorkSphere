@@ -46,9 +46,23 @@ jobs:
           python -m pip install -c constraints-py311.txt ".[dev]"
           python -m pip check
           python -c "import fastapi, uvicorn; print('Analytics runtime imports: OK')"
+      - name: Test Playwright trace sanitizer
+        run: python tests/e2e/sanitize_traces_test.py
       - run: npm run test:e2e
         env:
           PYTHON: python
+      - name: Sanitize Playwright traces for upload
+        id: sanitize-traces
+        if: failure()
+        run: python tests/e2e/sanitize_traces.py test-results
+      - name: Upload safe Playwright failure diagnostics
+        if: failure() && steps.sanitize-traces.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-failure-diagnostics-${{ github.run_attempt }}
+          path: test-results/sanitized-traces/trace-*.zip
+          if-no-files-found: ignore
+          retention-days: 3
 
   frontend:
     name: Frontend

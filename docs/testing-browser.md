@@ -58,7 +58,9 @@ The runner removes only containers it created (including anonymous volumes) and 
 
 Before creating resources, the runner refuses occupied test ports, and readiness checks fail if an owned application process exits. This prevents an existing listener from being treated as the test API or web server.
 
-No auth storage state, traces, video, screenshots, database URLs or cookie headers are published. Ignored `test-results/` may contain failure context for synthetic pages. Do not attach raw authentication/network dumps as evidence. CI preserves existing jobs and adds a focused Chromium job with the existing pinned checkout/setup actions and read-only permissions. Hosted execution of this revision has not been observed.
+Playwright retains raw traces, screenshots and error context under ignored `test-results/`; the runner's `finally` block stops owned processes and removes its disposable containers without deleting those files. On Chromium job failure, CI runs the sanitizer and uploads only generated files under `test-results/sanitized-traces/`, for three days, and only if sanitization succeeds. The sanitizer keeps a small set of trace metadata (record type, HTTP method/status, loopback origin and timings), drops free text, request/response content, unknown fields and archive members, and fails on malformed records. Screenshots, error-context Markdown, workflow diagnostic JSON, raw traces and authentication storage state are not uploaded. The sanitizer's synthetic-data regression tests run in the Chromium job. The job keeps its existing read-only permissions and pinned actions.
+
+For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running the affected journey; the normal failure-only trace behavior remains the default. Local traces may contain synthetic authentication material and must not be shared or attached to issues. To create a shareable trace manually, run `python tests/e2e/sanitize_traces.py test-results` and share only the generated `trace-sanitized.zip`.
 
 ## Executed evidence — 2026-12-09
 

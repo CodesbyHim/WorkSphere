@@ -118,6 +118,25 @@ function scopedSchedulerPool(organizationIds: string[], source = pool) {
   } as never;
 }
 
+async function waitForOrganizationLockWaiters(expected: number) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const { rows: [result] } = await pool.query<{ count: number }>(`
+      SELECT count(*)::int AS count
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND pid <> pg_backend_pid()
+        AND state = 'active'
+        AND wait_event_type = 'Lock'
+        AND query LIKE '%FROM organizations%'
+        AND query LIKE '%FOR UPDATE%'
+    `);
+    if (result.count >= expected) return;
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  throw new Error(`Expected ${expected} transaction(s) waiting for the organization lock`);
+}
+
 function mutate(who: ReturnType<typeof actor>, path: string, body: object, origin = "http://localhost:3000") {
   const proof = createHmac("sha256", Buffer.from(authSecret, "base64url"))
     .update(`csrf:${who.sessionId}`).digest("base64url");
@@ -228,42 +247,76 @@ it("serializes refresh and organization membership revocation with the organizat
 it("serializes refresh and project revocation with the organization lock", async () => {
   const f = await fixture();
   const holder = await pool.connect();
-  await holder.query("BEGIN");
-  await holder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f.organization.id]);
-  const refreshFirst = analytics.refresh(f.owner.user.id, f.organization.id, f.project.id);
-  await new Promise(resolve => setImmediate(resolve));
-  const revokeSecond = projects.revoke(
-    f.owner.user.id, f.organization.id, f.project.id, f.manager.member.id, "analytics-lock-test",
-  );
-  await holder.query("COMMIT");
-  const refreshed = await refreshFirst;
-  await revokeSecond;
-  expect(refreshed.repeated).toBe(false);
-  const jobs = await db.analyticsJob.findMany({
-    where: { organizationId: f.organization.id, projectId: f.project.id },
-  });
-  expect(jobs).toHaveLength(1);
-  await expect(analytics.refresh(
-    f.manager.user.id, f.organization.id, f.project.id,
-  )).rejects.toMatchObject({ status: 404 });
-  holder.release();
+  let transactionOpen = false;
+  let refreshFirst: ReturnType<typeof analytics.refresh> | undefined;
+  let revokeSecond: ReturnType<typeof projects.revoke> | undefined;
+  try {
+    await holder.query("BEGIN");
+    transactionOpen = true;
+    await holder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f.organization.id]);
+    refreshFirst = analytics.refresh(f.owner.user.id, f.organization.id, f.project.id);
+    await waitForOrganizationLockWaiters(1);
+    revokeSecond = projects.revoke(
+      f.owner.user.id, f.organization.id, f.project.id, f.manager.member.id, "analytics-lock-test",
+    );
+    await waitForOrganizationLockWaiters(2);
+    await holder.query("COMMIT");
+    transactionOpen = false;
+    const refreshed = await refreshFirst;
+    await revokeSecond;
+    expect(refreshed.repeated).toBe(false);
+    const jobs = await db.analyticsJob.findMany({
+      where: { organizationId: f.organization.id, projectId: f.project.id },
+    });
+    expect(jobs).toHaveLength(1);
+    await expect(analytics.refresh(
+      f.manager.user.id, f.organization.id, f.project.id,
+    )).rejects.toMatchObject({ status: 404 });
+  } finally {
+    try {
+      if (transactionOpen) await holder.query("ROLLBACK");
+      const pending: Promise<unknown>[] = [];
+      if (refreshFirst) pending.push(refreshFirst);
+      if (revokeSecond) pending.push(revokeSecond);
+      await Promise.allSettled(pending);
+    } finally {
+      holder.release();
+    }
+  }
 
   const f2 = await fixture();
   const secondHolder = await pool.connect();
-  await secondHolder.query("BEGIN");
-  await secondHolder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f2.organization.id]);
-  const revokeFirst = projects.revoke(
-    f2.owner.user.id, f2.organization.id, f2.project.id, f2.manager.member.id, "analytics-lock-test",
-  );
-  await new Promise(resolve => setImmediate(resolve));
-  const refreshSecond = analytics.refresh(f2.manager.user.id, f2.organization.id, f2.project.id);
-  await secondHolder.query("COMMIT");
-  await revokeFirst;
-  await expect(refreshSecond).rejects.toMatchObject({ status: 404 });
-  await expect(db.analyticsJob.count({
-    where: { organizationId: f2.organization.id, projectId: f2.project.id },
-  })).resolves.toBe(0);
-  secondHolder.release();
+  let secondTransactionOpen = false;
+  let revokeFirst: ReturnType<typeof projects.revoke> | undefined;
+  let refreshSecond: ReturnType<typeof analytics.refresh> | undefined;
+  try {
+    await secondHolder.query("BEGIN");
+    secondTransactionOpen = true;
+    await secondHolder.query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE", [f2.organization.id]);
+    revokeFirst = projects.revoke(
+      f2.owner.user.id, f2.organization.id, f2.project.id, f2.manager.member.id, "analytics-lock-test",
+    );
+    await waitForOrganizationLockWaiters(1);
+    refreshSecond = analytics.refresh(f2.manager.user.id, f2.organization.id, f2.project.id);
+    await waitForOrganizationLockWaiters(2);
+    await secondHolder.query("COMMIT");
+    secondTransactionOpen = false;
+    await revokeFirst;
+    await expect(refreshSecond).rejects.toMatchObject({ status: 404 });
+    await expect(db.analyticsJob.count({
+      where: { organizationId: f2.organization.id, projectId: f2.project.id },
+    })).resolves.toBe(0);
+  } finally {
+    try {
+      if (secondTransactionOpen) await secondHolder.query("ROLLBACK");
+      const pending: Promise<unknown>[] = [];
+      if (revokeFirst) pending.push(revokeFirst);
+      if (refreshSecond) pending.push(refreshSecond);
+      await Promise.allSettled(pending);
+    } finally {
+      secondHolder.release();
+    }
+  }
 });
 
 it("authorizes project reads and refreshes, deduplicates concurrent requests, and enforces CSRF", async () => {
