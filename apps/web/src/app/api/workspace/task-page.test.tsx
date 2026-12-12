@@ -463,14 +463,17 @@ it("warns before navigation or cancel and drops the draft on a confirmed tenant 
 });
 
 it("remounts the editor when the authenticated user changes and clears it on session end", async () => {
-  simulate((url) => url.includes("organizations?") || url.includes("projects?") ? json({ data: [] }) : taskResponse());
   const user = { id: "user-1", normalizedEmail: "one@example.test", displayName: "User one", platformAdmin: false };
+  let activeUser = user;
+  simulate((url) => url.endsWith("/auth/me") ? json({ user: activeUser })
+    : url.includes("organizations?") || url.includes("projects?") ? json({ data: [], nextCursor: null }) : taskResponse());
   const child = <TaskPage {...route} membership={owner} />;
   const view = render(<WorkspaceShell user={user}>{child}</WorkspaceShell>);
   await screen.findByRole("button", { name: "Edit task" });
   edit();
   change("Description", "Previous user draft");
-  view.rerender(<WorkspaceShell user={{ ...user, id: "user-2" }}>{child}</WorkspaceShell>);
+  activeUser = { ...user, id: "user-2" };
+  view.rerender(<WorkspaceShell user={activeUser}>{child}</WorkspaceShell>);
   expect(screen.queryByDisplayValue("Previous user draft")).toBeNull();
   await screen.findByRole("button", { name: "Edit task" });
   edit();

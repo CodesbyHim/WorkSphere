@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const user = { id: "u1", normalizedEmail: "member@example.test", displayName: "Member", platformAdmin: false };
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -6,8 +6,10 @@ const error = (status: number) => new Response(JSON.stringify({ error: { code: "
 
 beforeEach(() => {
   vi.resetModules();
+  vi.stubGlobal("BroadcastChannel", undefined);
   document.cookie = "ws_csrf=proof; path=/";
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("browser API client", () => {
   it("logs in and sends JSON without browser storage", async () => {
@@ -46,9 +48,11 @@ describe("browser API client", () => {
       throw new Error("unexpected request");
     });
     vi.stubGlobal("fetch", fetcher);
-    const { auth } = await import("./auth-client");
+    const { auth, getSessionGeneration } = await import("./auth-client");
+    const generation = getSessionGeneration();
     expect(await Promise.all([auth.me(), auth.me()])).toEqual([user, user]);
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith("auth/refresh"))).toHaveLength(1);
+    expect(getSessionGeneration()).toBe(generation);
   });
 
   it("does not recurse after failed refresh", async () => {
@@ -119,6 +123,65 @@ describe("browser API client", () => {
     await expect(request).rejects.toMatchObject({ code: "SESSION_ENDED" });
   });
 
+  it("aborts the transport and avoids starting refresh for an obsolete caller", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    const { apiRequest } = await import("./auth-client");
+    const controller = new AbortController();
+    const request = apiRequest("organizations", "GET", undefined, { signal: controller.signal });
+    controller.abort();
+    finish(error(401));
+    await expect(request).rejects.toHaveProperty("name", "AbortError");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not replay an aborted read after a shared refresh", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn((url: string) => url.endsWith("auth/refresh")
+      ? new Promise<Response>(resolve => { finish = resolve; }) : Promise.resolve(error(401)));
+    vi.stubGlobal("fetch", fetcher);
+    const { apiRequest } = await import("./auth-client");
+    const controller = new AbortController();
+    const request = apiRequest("organizations", "GET", undefined, { signal: controller.signal });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    controller.abort();
+    finish(new Response(null, { status: 204 }));
+    await expect(request).rejects.toHaveProperty("name", "AbortError");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects an old response when a cross-tab replacement cookie arrives before the session event", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(ok({ user }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    const { apiRequest, auth, getSessionGeneration } = await import("./auth-client");
+    await auth.verifyWorkspace(user.id, new AbortController().signal);
+    const generation = getSessionGeneration();
+    const request = apiRequest("organizations");
+    document.cookie = "ws_csrf=other-session; path=/";
+    finish(ok({ data: ["other identity"] }));
+    await expect(request).rejects.toHaveProperty("code", "SESSION_ENDED");
+    expect(getSessionGeneration()).toBe(generation + 1);
+  });
+
+  it("recognizes a cross-tab login via the storage fallback without persisting session data", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    const { apiRequest, getSessionGeneration } = await import("./auth-client");
+    const generation = getSessionGeneration();
+    const request = apiRequest("organizations");
+    window.dispatchEvent(new StorageEvent("storage", { key: "worksphere-session", newValue: "login" }));
+    finish(error(401));
+    await expect(request).rejects.toHaveProperty("code", "SESSION_ENDED");
+    expect(getSessionGeneration()).toBe(generation + 1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem("worksphere-session")).toBeNull();
+  });
+
   it("rejects an in-flight login response after a session ends in another tab", async () => {
     let resolve!: (value: Response) => void;
     const pending = new Promise<Response>((done) => { resolve = done; });
@@ -126,7 +189,8 @@ describe("browser API client", () => {
     vi.stubGlobal("fetch", fetcher);
     const { auth } = await import("./auth-client");
     const request = auth.login(user.normalizedEmail, "secret");
-    await auth.logout();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new StorageEvent("storage", { key: "worksphere-session", newValue: "logout" }));
     resolve(ok({ user }));
     await expect(request).rejects.toMatchObject({ code: "SESSION_ENDED" });
   });

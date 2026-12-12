@@ -15,41 +15,88 @@ export class ApiError extends Error {
 
 function csrfToken() {
   const entry = document.cookie.split("; ").find((part) => part.startsWith("ws_csrf="));
-  return entry ? decodeURIComponent(entry.slice("ws_csrf=".length)) : undefined;
+  try { return entry ? decodeURIComponent(entry.slice("ws_csrf=".length)) : undefined; }
+  catch { return undefined; }
 }
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-let refreshFlight: Promise<void> | undefined;
+type SessionChange = "login" | "logout" | "expired";
+let refreshFlight: { generation: number; promise: Promise<void> } | undefined;
 let generation = 0;
-const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("worksphere-session") : undefined;
-channel?.addEventListener("message", (event: MessageEvent) => {
-  if (event.data === "logout" || event.data === "expired") {
-    generation++;
-    window.dispatchEvent(new Event("worksphere-session-ended"));
-  }
-});
+let sessionRequests = new AbortController();
+let signingOut = false;
+let workspaceSession: { csrf: string | undefined } | undefined;
+const sessionChannel = "worksphere-session";
+const channel = typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
+  ? new BroadcastChannel(sessionChannel) : undefined;
 
-function endSession(reason: "logout" | "expired") {
-  generation++;
-  channel?.postMessage(reason);
-  window.dispatchEvent(new Event("worksphere-session-ended"));
+export function getSessionGeneration() {
+  return generation;
 }
 
-async function raw<T>(path: string, method: Method, body?: unknown): Promise<T> {
+function invalidateSession() {
+  generation++;
+  workspaceSession = undefined;
+  sessionRequests.abort();
+  sessionRequests = new AbortController();
+  window.dispatchEvent(new Event("worksphere-session-invalidated"));
+}
+
+function receiveSessionChange(value: unknown) {
+  if (value === "login" || value === "logout" || value === "expired") {
+    invalidateSession();
+    window.dispatchEvent(new Event("worksphere-session-ended"));
+  }
+}
+
+channel?.addEventListener("message", (event: MessageEvent) => receiveSessionChange(event.data));
+if (!channel && typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === sessionChannel) receiveSessionChange(event.newValue);
+  });
+}
+
+function announceSessionChange(reason: SessionChange) {
+  receiveSessionChange(reason);
+  if (channel) channel.postMessage(reason);
+  else {
+    try {
+      window.localStorage.setItem(sessionChannel, reason);
+      window.localStorage.removeItem(sessionChannel);
+    } catch {
+      // Storage may be disabled. The current tab is already invalidated.
+    }
+  }
+}
+
+function assertGeneration(started: number) {
+  if (started !== generation) throw new ApiError(401, "SESSION_ENDED");
+}
+
+function assertWorkspaceSession() {
+  if (workspaceSession && workspaceSession.csrf !== csrfToken()) {
+    receiveSessionChange("login");
+    throw new ApiError(401, "SESSION_ENDED");
+  }
+}
+
+async function raw<T>(path: string, method: Method, body?: unknown, signal?: AbortSignal, csrf?: string): Promise<T> {
+  signal?.throwIfAborted();
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
-    const csrf = csrfToken();
     if (csrf) headers["X-CSRF-Token"] = csrf;
   }
   let response: Response;
+  const deadline = AbortSignal.timeout(8_000);
   try {
     response = await fetch(`/api/v1/${path}`, {
       method, headers, credentials: "include", cache: "no-store",
-      signal: AbortSignal.timeout(8_000),
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
     });
   } catch {
+    signal?.throwIfAborted();
     throw new ApiError(0, "NETWORK_ERROR");
   }
   if (!response.ok) {
@@ -61,49 +108,69 @@ async function raw<T>(path: string, method: Method, body?: unknown): Promise<T> 
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
-async function refresh() {
-  if (!refreshFlight) {
-    refreshFlight = (async () => {
-      // Web Locks serialize rotation across tabs. A waiting tab first checks
-      // whether another tab already refreshed the shared access cookie.
-      if (typeof navigator !== "undefined" && navigator.locks) {
-        await navigator.locks.request("worksphere-refresh", { signal: AbortSignal.timeout(8_000) }, async () => {
-          try { await raw("auth/me", "GET"); return; }
-          catch (error) { if (!(error instanceof ApiError) || error.status !== 401) throw error; }
-          await raw("auth/refresh", "POST");
-        });
-      } else {
-        await raw("auth/refresh", "POST");
-      }
-    })().finally(() => { refreshFlight = undefined; });
-  }
-  return refreshFlight;
+function withSessionLock<T>(operation: () => Promise<T>) {
+  return navigator.locks
+    ? navigator.locks.request("worksphere-refresh", { signal: AbortSignal.timeout(8_000) }, operation)
+    : operation();
 }
 
-export async function apiRequest<T>(path: string, method: Method = "GET", body?: unknown): Promise<T> {
+function refresh(started: number, csrf: string | undefined) {
+  if (refreshFlight?.generation !== started) {
+    const promise = withSessionLock(async () => {
+      assertGeneration(started);
+      assertWorkspaceSession();
+      // A waiting tab first checks whether another tab refreshed the shared cookie.
+      if (navigator.locks) {
+        try { await raw("auth/me", "GET"); return; }
+        catch (error) { if (!(error instanceof ApiError) || error.status !== 401) throw error; }
+      }
+      assertGeneration(started);
+      assertWorkspaceSession();
+      await raw("auth/refresh", "POST", undefined, undefined, csrf);
+    }).finally(() => { if (refreshFlight?.promise === promise) refreshFlight = undefined; });
+    refreshFlight = { generation: started, promise };
+  }
+  return refreshFlight.promise;
+}
+
+export async function apiRequest<T>(path: string, method: Method = "GET", body?: unknown,
+  options: { signal?: AbortSignal } = {}): Promise<T> {
+  if (signingOut) throw new ApiError(401, "SESSION_ENDED");
+  assertWorkspaceSession();
   const started = generation;
+  const csrf = workspaceSession ? workspaceSession.csrf : csrfToken();
+  const { signal } = options;
+  const requestSignal = signal ? AbortSignal.any([sessionRequests.signal, signal]) : sessionRequests.signal;
+  function assertCurrent() {
+    assertGeneration(started);
+    assertWorkspaceSession();
+    signal?.throwIfAborted();
+  }
   try {
-    const result = await raw<T>(path, method, body);
-    if (started !== generation) throw new ApiError(401, "SESSION_ENDED");
+    const result = await raw<T>(path, method, body, requestSignal, csrf);
+    assertCurrent();
     return result;
   } catch (error) {
+    assertCurrent();
     if (!(error instanceof ApiError) || error.status !== 401 ||
         path === "auth/refresh" || path === "auth/login" || path === "auth/logout" ||
         error.code === "SESSION_ENDED") throw error;
-    try { await refresh(); }
+    try { await refresh(started, csrf); }
     catch (refreshError) {
-      if (refreshError instanceof ApiError && refreshError.status === 401) endSession("expired");
+      assertCurrent();
+      if (refreshError instanceof ApiError && refreshError.status === 401) announceSessionChange("expired");
       throw refreshError;
     }
-    if (started !== generation) throw new ApiError(401, "SESSION_ENDED");
+    assertCurrent();
     if (method !== "GET") throw error;
     let result: T;
-    try { result = await raw<T>(path, method, body); }
+    try { result = await raw<T>(path, method, body, requestSignal); }
     catch (retryError) {
-      if (retryError instanceof ApiError && retryError.status === 401) endSession("expired");
+      assertCurrent();
+      if (retryError instanceof ApiError && retryError.status === 401) announceSessionChange("expired");
       throw retryError;
     }
-    if (started !== generation) throw new ApiError(401, "SESSION_ENDED");
+    assertCurrent();
     return result;
   }
 }
@@ -111,17 +178,57 @@ export async function apiRequest<T>(path: string, method: Method = "GET", body?:
 export const auth = {
   login: async (email: string, password: string) => {
     const started = generation;
-    const result = await raw<{ user: User }>("auth/login", "POST", { email, password });
-    if (started !== generation) throw new ApiError(401, "SESSION_ENDED");
-    generation++;
-    return result.user;
+    if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);
+    return withSessionLock(async () => {
+      assertGeneration(started);
+      const result = await raw<{ user: User }>("auth/login", "POST", { email, password });
+      assertGeneration(started);
+      announceSessionChange("login");
+      return result.user;
+    });
   },
   me: async () => (await apiRequest<{ user: User }>("auth/me")).user,
+  verifyWorkspace: async (userId: string, signal: AbortSignal) => {
+    const csrf = csrfToken();
+    const { user } = await apiRequest<{ user: User }>("auth/me", "GET", undefined, { signal });
+    if (user.id !== userId || csrf !== csrfToken()) {
+      receiveSessionChange("login");
+      throw new ApiError(401, "SESSION_ENDED");
+    }
+    // Express derives this proof from the session ID. Rotation preserves it.
+    workspaceSession = { csrf };
+  },
+  checkWorkspace: assertWorkspaceSession,
   logout: async () => {
-    generation++;
-    try { await raw("auth/logout", "POST"); }
-    catch (error) { if (!(error instanceof ApiError) || error.status !== 401) throw error; }
-    endSession("logout");
+    if (signingOut) return;
+    assertWorkspaceSession();
+    const csrf = csrfToken();
+    const previousWorkspace = workspaceSession;
+    signingOut = true;
+    invalidateSession();
+    const started = generation;
+    try {
+      if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);
+      await withSessionLock(async () => {
+        assertGeneration(started);
+        if (csrf !== csrfToken()) {
+          receiveSessionChange("login");
+          throw new ApiError(401, "SESSION_ENDED");
+        }
+        try { await raw("auth/logout", "POST", undefined, undefined, csrf); }
+        catch (error) { if (!(error instanceof ApiError) || error.status !== 401) throw error; }
+        assertGeneration(started);
+        announceSessionChange("logout");
+      });
+    } catch (error) {
+      if (started === generation) {
+        if (csrf !== csrfToken()) receiveSessionChange("login");
+        else workspaceSession = previousWorkspace;
+      }
+      throw error;
+    } finally {
+      signingOut = false;
+    }
   },
 };
 

@@ -1,7 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { apiRequest, ApiError } from "@/lib/auth-client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "@/lib/auth-client";
+import { organizationDirectory, organizationProjects } from "./organization-queries";
+import { invalidateWorkspaceQueries, isAccessError, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
 
 export type WorkspaceRole = "owner" | "manager" | "member" | "auditor";
 export type Organization = { id: string; name: string; slug: string; createdAt: string };
@@ -22,6 +25,23 @@ type ContextValue = {
 
 const WorkspaceContext = createContext<ContextValue | null>(null);
 const preferenceKey = "worksphere.organization";
+const noOrganizations: OrganizationAccess[] = [];
+
+function preferredOrganization() {
+  const route = window.location.pathname.match(/^\/api\/workspace\/organizations\/([^/]+)/);
+  if (route) return route[1];
+  try { return window.localStorage.getItem(preferenceKey) ?? ""; }
+  catch { return ""; }
+}
+
+function storePreference(id: string) {
+  try {
+    if (id) window.localStorage.setItem(preferenceKey, id);
+    else window.localStorage.removeItem(preferenceKey);
+  } catch {
+    // Organization switching remains available when storage is blocked.
+  }
+}
 
 function message(error: unknown) {
   if (error instanceof ApiError && error.status === 403) return "You do not have access to this organization.";
@@ -29,57 +49,60 @@ function message(error: unknown) {
   return "Workspace data is temporarily unavailable. Please try again.";
 }
 
-export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [organizations, setOrganizations] = useState<OrganizationAccess[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [projectsLoading, setProjectsLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [projectsError, setProjectsError] = useState("");
-  const [reload, setReload] = useState(0);
-  const refresh = useCallback(() => setReload((value) => value + 1), []);
+export function WorkspaceProvider({ children, paused }: { children: ReactNode; paused: boolean }) {
+  const session = useWorkspaceQuerySession();
+  const client = useQueryClient();
+  const [preferredId, setPreferredId] = useState(preferredOrganization);
+  const directory = useQuery({ ...organizationDirectory(session), enabled: !paused });
+  const results = isAccessError(directory.error) ? noOrganizations : directory.data ?? noOrganizations;
+  const selected = results.find(({ id }) => id === preferredId) ?? results[0];
+  const selectedId = selected?.id ?? "";
+  if (selectedId && selectedId !== preferredId) setPreferredId(selectedId);
+  const projects = useQuery({ ...organizationProjects(session, selectedId), enabled: !paused && Boolean(selectedId) });
+  const scopeDenied = isAccessError(projects.error);
+  const previousId = useRef("");
+
+  const refresh = useCallback(() => {
+    if (paused) return;
+    void invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
+    if (selectedId) void invalidateWorkspaceQueries(client, workspaceKeys.organization(session, selectedId));
+  }, [client, paused, session, selectedId]);
+
+  // Scope changes cancel obsolete readers and discard any cached tenant data.
+  useEffect(() => {
+    if (previousId.current && previousId.current !== selectedId) {
+      client.removeQueries({ queryKey: workspaceKeys.organization(session, previousId.current) });
+    }
+    previousId.current = selectedId;
+  }, [client, session, selectedId]);
 
   useEffect(() => {
-    let current = true;
-    setLoading(true);
-    setError("");
-    apiRequest<{ data: OrganizationAccess[] }>("organizations?limit=100").then((result) => {
-      if (!current) return;
-      setOrganizations(result.data);
-      const stored = window.localStorage.getItem(preferenceKey);
-      const next = result.data.some((item) => item.id === stored) ? stored! : result.data[0]?.id ?? "";
-      setSelectedId(next);
-      if (next) window.localStorage.setItem(preferenceKey, next);
-    }).catch((cause) => { if (current) setError(message(cause)); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
-  }, [reload]);
-
-  const organization = organizations.find((item) => item.id === selectedId) ?? null;
+    if (scopeDenied) void invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
+    else if (selectedId) storePreference(selectedId);
+  }, [client, session, scopeDenied, selectedId]);
 
   useEffect(() => {
-    let current = true;
-    setProjects([]);
-    setProjectsError("");
-    if (!organization) { setProjectsLoading(false); return () => { current = false; }; }
-    setProjectsLoading(true);
-    apiRequest<{ data: Project[] }>(`organizations/${organization.id}/projects?limit=100`).then((result) => {
-      if (current) setProjects(result.data);
-    }).catch((cause) => { if (current) setProjectsError(message(cause)); })
-      .finally(() => { if (current) setProjectsLoading(false); });
-    return () => { current = false; };
-  }, [organization?.id]);
-
-  useEffect(() => {
-    const clear = () => { setOrganizations([]); setSelectedId(""); setProjects([]); window.localStorage.removeItem(preferenceKey); };
+    const clear = () => storePreference("");
     window.addEventListener("worksphere-session-ended", clear);
     return () => window.removeEventListener("worksphere-session-ended", clear);
   }, []);
 
-  const value = useMemo<ContextValue>(() => ({ organizations, organization, projects, loading, projectsLoading, error, projectsError,
-    selectOrganization: (id) => { if (organizations.some((item) => item.id === id)) { setSelectedId(id); window.localStorage.setItem(preferenceKey, id); } },
-    refresh, }), [organizations, organization, projects, loading, projectsLoading, error, projectsError, refresh]);
+  const organizations = scopeDenied ? results.filter(({ id }) => id !== selectedId) : results;
+  const value: ContextValue = {
+    organizations,
+    organization: scopeDenied ? null : selected ?? null,
+    projects: scopeDenied ? [] : projects.data ?? [],
+    loading: directory.isPending,
+    projectsLoading: Boolean(selectedId) && projects.isPending,
+    error: directory.isError ? message(directory.error) : "",
+    projectsError: projects.isError ? message(projects.error) : "",
+    selectOrganization(id) {
+      if (!organizations.some((item) => item.id === id)) return;
+      setPreferredId(id);
+      storePreference(id);
+    },
+    refresh,
+  };
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 
