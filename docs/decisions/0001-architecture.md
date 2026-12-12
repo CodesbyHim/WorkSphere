@@ -1,6 +1,6 @@
 # 0001. WorkSphere architecture
 
-**Status:** Approved for design. Prisma 7.10.1 is integrated. Provider and hosting selection are pending.
+**Status:** Approved architectural decision. The implementation notes below record adoption and deferred areas.
 
 ## Decisions
 
@@ -17,6 +17,13 @@
 | Use Vitest for both TypeScript applications, React Testing Library, Supertest, pytest, HTTPX, and Playwright. | Jest can cover JavaScript tests. One runner keeps the JavaScript setup common. API, database, Python, and browser tools cover the behavior at their respective boundaries. |
 | Use Docker Compose in `compose.yaml` and GitHub Actions for checks and release automation. Publish OpenAPI/Swagger and a Postman collection. | Larger orchestration systems add setup and operating cost. Compose is suitable for a small deployment but needs explicit migration, rollback, persistence, and backup procedures. |
 | Use private object storage, sandbox email, and signed webhooks. Exclude subscription plans and payments from the current scope. Provider and hosting choices are provisional. | Calendar integration supports scheduling, while signed delivery callbacks support verification and retry recovery for the notification workflow. Sandbox and deployment verification depend on account access. |
+
+## Implementation notes
+
+- The current workspace uses Next.js, React, TypeScript, Tailwind, local React state, and a same-origin API client. TanStack Query, React Hook Form, and frontend Zod validation are the approved direction for incremental adoption in new and updated workflows. Express already uses Zod at service boundaries.
+- Prisma 7.10.1, five forward migrations, durable notification and analytics processing, and scoped task, inbox, and access invalidations are implemented. Operator-controlled replay and dedicated project-metadata invalidation remain pending.
+- The Python package ships a standalone export processor alongside FastAPI metrics. Application report jobs, private storage, and provider delivery remain future integrations.
+- Docker Compose and four CI quality jobs are implemented. Image publishing, deployment automation, provider and hosting choices, and formal API publication remain pending.
 
 See the [architecture overview](../architecture/overview.md) for ownership and data flow.
 
