@@ -2,11 +2,12 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { apiRequest, ApiError, getSessionGeneration } from "@/lib/auth-client";
 import { invalidateWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
+import type { Organization } from "./workspace-context";
 
 const organizationSchema = z.object({
   name: z.string().trim()
@@ -38,21 +39,26 @@ function submissionError(error: unknown): { field: "name" | "root.server"; messa
   return { field: "root.server", message: "Could not create the organization. Try again." };
 }
 
-export function CreateOrganizationForm() {
+export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string) => boolean } = {}) {
   const client = useQueryClient();
   const session = useWorkspaceQuerySession();
   const submitting = useRef(false);
+  const mounted = useRef(false);
   const [succeeded, setSucceeded] = useState(false);
+  const [createdId, setCreatedId] = useState("");
   const { register, handleSubmit, reset, setError, clearErrors, formState: { errors, isSubmitting } } =
     useForm<OrganizationInput, unknown, OrganizationValues>({
       resolver: zodResolver(organizationSchema),
       defaultValues: { name: "" },
     });
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   const { mutateAsync, reset: resetMutation } = useMutation({
-    mutationFn: async (values: OrganizationValues) => {
-      await apiRequest("organizations", "POST", values);
-    },
+    mutationFn: (values: OrganizationValues) => apiRequest<{ organization: Organization }>("organizations", "POST", values),
     onSuccess: () => {
       if (session.generation === getSessionGeneration()) {
         return invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
@@ -69,14 +75,17 @@ export function CreateOrganizationForm() {
     try {
       await handleSubmit(async (values) => {
         try {
-          await mutateAsync(values);
+          const { organization } = await mutateAsync(values);
+          if (!mounted.current || session.generation !== getSessionGeneration()) return;
           reset();
           setSucceeded(true);
+          setCreatedId(organization.id);
+          onCreated?.(organization.id);
         } catch (cause) {
-          if (session.generation !== getSessionGeneration()) return;
+          if (!mounted.current || session.generation !== getSessionGeneration()) return;
           const { field, message, reconcile } = submissionError(cause);
           if (reconcile) await invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
-          if (session.generation !== getSessionGeneration()) return;
+          if (!mounted.current || session.generation !== getSessionGeneration()) return;
           setError(field, { type: "server", message }, { shouldFocus: field === "name" });
         }
       })(event);
@@ -87,7 +96,7 @@ export function CreateOrganizationForm() {
   }
 
   return <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-    <h2 className="text-xl font-semibold">Create an organization</h2>
+    <h1 className="text-xl font-semibold">Create an organization</h1>
     <p className="mt-1 text-sm text-stone-600">You will be the owner of the new organization.</p>
     <form noValidate onSubmit={submit} className="mt-4 max-w-xl space-y-3">
       <div>
@@ -102,6 +111,13 @@ export function CreateOrganizationForm() {
         {isSubmitting ? "Creating…" : "Create organization"}
       </button>
       {succeeded && <p role="status" className="text-sm text-teal-800">Organization created. You can select it from the organization menu.</p>}
+      {succeeded && createdId && onCreated && <button type="button" className="text-sm font-medium text-teal-800 underline"
+        onClick={async () => {
+          await invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
+          if (mounted.current && session.generation === getSessionGeneration() && !onCreated(createdId)) {
+            setError("root.server", { message: "The new organization is temporarily unavailable. Try opening it again." });
+          }
+        }}>Open organization</button>}
     </form>
   </section>;
 }

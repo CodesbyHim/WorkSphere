@@ -31,6 +31,8 @@ Playwright retains raw traces, screenshots and error context under ignored `test
 
 For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running the affected journey; the normal failure-only trace behavior remains the default. Local traces may contain synthetic authentication material and must not be shared or attached to issues. To create a shareable trace manually, run `python tests/e2e/sanitize_traces.py test-results` and review the generated archives in `test-results/sanitized-traces/` before sharing.
 
+The organization administration browser journeys disable traces and screenshots. They cover first-organization creation, settings conflicts, draft-safe navigation, member filtering and removal, password confirmation, and owner navigation reconciliation across tabs.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

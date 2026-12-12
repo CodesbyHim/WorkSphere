@@ -46,7 +46,7 @@ it("trims values, prevents duplicate submission, and refetches discovery after s
   const pending = new Promise<void>(resolve => { complete = resolve; });
   let created = false;
   apiRequest.mockImplementation(async (_path: string, method: string) => {
-    if (method === "POST") { await pending; created = true; return {}; }
+    if (method === "POST") { await pending; created = true; return { organization: { id: "new", name: "New Workspace" } }; }
     return { nextCursor: null, data: created ? [{ id: "new", name: "New Workspace" }] : [] };
   });
   function DirectoryCount() {

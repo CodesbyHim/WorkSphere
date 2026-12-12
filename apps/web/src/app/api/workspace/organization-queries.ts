@@ -1,9 +1,45 @@
 import { queryOptions } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/auth-client";
-import type { OrganizationAccess, Project } from "./workspace-context";
+import type { Organization, OrganizationAccess, Project, WorkspaceRole } from "./workspace-context";
 import { workspaceKeys, type QuerySession } from "./workspace-query";
 
 type Page<T> = { data: T[]; nextCursor: string | null };
+export const organizationRoles = ["owner", "manager", "member", "auditor"] as const;
+export type MemberReview = { role: WorkspaceRole; joinedAt: string; enabled: boolean };
+export type OrganizationMember = MemberReview & {
+  id: string;
+  user: { displayName: string; normalizedEmail: string };
+};
+export type OrganizationDetail = Organization & {
+  membership: { id: string; role: WorkspaceRole; joinedAt: string };
+};
+export function reviewedMember({ role, joinedAt, enabled }: MemberReview): MemberReview {
+  return { role, joinedAt, enabled };
+}
+
+export function organizationDetails(session: QuerySession, organizationId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.detail(session, organizationId),
+    queryFn: async ({ signal }) => {
+      const result = await apiRequest<{ organization: OrganizationDetail }>(`organizations/${organizationId}`, "GET", undefined, { signal });
+      return result.organization;
+    },
+  });
+}
+
+export function organizationMembers(session: QuerySession, organizationId: string, search: string, role: string, cursor: string | null) {
+  return queryOptions({
+    queryKey: workspaceKeys.members(session, organizationId, { search, role, cursor, limit: 25 }),
+    queryFn: ({ queryKey, signal }) => {
+      const filters = queryKey[7];
+      const params = new URLSearchParams({ limit: String(filters.limit) });
+      if (filters.search) params.set("search", filters.search);
+      if (filters.role) params.set("role", filters.role);
+      if (filters.cursor) params.set("cursor", filters.cursor);
+      return apiRequest<Page<OrganizationMember>>(`organizations/${organizationId}/memberships?${params}`, "GET", undefined, { signal });
+    },
+  });
+}
 
 export function organizationDirectory(session: QuerySession) {
   return queryOptions({

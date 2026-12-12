@@ -6,8 +6,13 @@ import type { ApiEnvironment } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 import { createOrganizationService, DomainError } from "../organizations/service.js";
+import { memberCursor, memberListQuery, memberReview } from "../organizations/membership-contract.js";
+import { roles } from "../authorization/policy.js";
+import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
+import type { AuthDependencies } from "./auth.routes.js";
 
 export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
+  { redis, ensureRedisReady }: Pick<AuthDependencies, "redis" | "ensureRedisReady">,
   publish?: (event: { version: 1; type: "access.changed"; organizationId: string }) => void) {
   const router = Router(); const service = createOrganizationService(prisma); const auth = requireAuthentication(sessions);
   const name = z.string().trim().min(1).max(120); const params = z.object({ organizationId: z.string().uuid() });
@@ -18,11 +23,13 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     try { const data = await fn(req, res); if (data === undefined) return; res.status(status).json(data); }
     catch (e) { if (e instanceof DomainError) res.status(e.status).json({ error: { code: e.code, message: e.message, requestId: res.getHeader("X-Request-Id") } }); else next(e); }
   };
-  const user = (res: Response) => res.locals.auth.identity.id; const requestId = (res: Response) => String(res.getHeader("X-Request-Id"));
-  const orgId = (req: Request) => { const p = params.safeParse(req.params); if (!p.success) throw new DomainError(404, "NOT_FOUND", "Resource not found."); return p.data.organizationId; };
+  const user = (res: Response): string => res.locals.auth.identity.id; const requestId = (res: Response) => String(res.getHeader("X-Request-Id"));
+  const orgId = (req: Request) => { const p = params.safeParse(req.params); if (!p.success) throw new DomainError(404, "NOT_FOUND", "Resource not found."); return p.data.organizationId.toLowerCase(); };
   const uuidParam = (req: Request, key: string) => { const p = z.string().uuid().safeParse(req.params[key]); if (!p.success) throw new DomainError(404, "NOT_FOUND", "Resource not found."); return p.data; };
   const page = (req: Request) => ({ cursor: typeof req.query.cursor === "string" && z.string().uuid().safeParse(req.query.cursor).success ? req.query.cursor : undefined,
     limit: Math.min(100, Math.max(1, Number.isInteger(Number(req.query.limit)) ? Number(req.query.limit) : 50)) });
+  const accessChanged = (organizationId: string) => publish?.({ version: 1, type: "access.changed", organizationId });
+  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.use(auth);
   router.use((req, res, next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(req.method)) { next(); return; }
@@ -43,10 +50,55 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
   router.post("/", run(async (req, res) => { const b = body(z.object({ name }).strict(), req, res); if (!b) return; return { organization: await service.create(user(res), b.name, requestId(res)) }; }, 201));
   router.get("/:organizationId", run(async (req, res) => ({ organization: await service.get(user(res), orgId(req)) })));
   router.patch("/:organizationId", run(async (req, res) => { const b = body(z.object({ name: name.optional(), slug: z.string().trim().min(1).max(100).optional() }).strict().refine(v => Object.keys(v).length > 0), req, res); if (!b) return; return { organization: await service.update(user(res), orgId(req), b, requestId(res)) }; }));
-  router.get("/:organizationId/memberships", run(async (req, res) => { const p = page(req); const rows = await service.memberships(user(res), orgId(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
-  router.patch("/:organizationId/memberships/:membershipId", run(async (req, res) => { const b = body(z.object({ role: z.string() }).strict(), req, res); if (!b) return; const organizationId=orgId(req);const membership=await service.changeRole(user(res), organizationId, uuidParam(req, "membershipId"), b.role, requestId(res));publish?.({version:1,type:"access.changed",organizationId});return { membership }; }));
-  router.delete("/:organizationId/memberships/:membershipId", run(async (req, res) => { const organizationId=orgId(req);await service.remove(user(res), organizationId, uuidParam(req, "membershipId"), requestId(res));publish?.({version:1,type:"access.changed",organizationId});res.status(204).end(); return undefined; }));
-  router.post("/:organizationId/ownership-transfer", run(async (req, res) => { const b = body(z.object({ membershipId: z.string().uuid() }).strict(), req, res); if (!b) return; return { membership: await service.transfer(user(res), orgId(req), b.membershipId, requestId(res)) }; }));
+  router.get("/:organizationId/memberships", run(async (req, res) => {
+    const organizationId = orgId(req);
+    const parsed = memberListQuery.safeParse(req.query);
+    if (!parsed.success) throw new DomainError(400, "INVALID_QUERY", "Membership filters or cursor are invalid.");
+    const filters = parsed.data;
+    const cursors = memberCursor(config.AUTH_JWT_SECRET, organizationId, filters);
+    const cursor = filters.cursor ? cursors.decode(filters.cursor) : undefined;
+    if (filters.cursor && !cursor) throw new DomainError(400, "INVALID_QUERY", "Membership cursor is invalid for this directory.");
+    const rows = await service.memberships(user(res), organizationId, { ...filters, cursor });
+    return { data: rows.slice(0, filters.limit), nextCursor: rows.length > filters.limit ? cursors.encode(rows[filters.limit - 1].id) : null };
+  }));
+  router.patch("/:organizationId/memberships/:membershipId", run(async (req, res) => {
+    const b = body(z.strictObject({ role: z.enum(roles), expected: memberReview }), req, res);
+    if (!b) return;
+    const organizationId = orgId(req);
+    const membership = await service.changeRole(user(res), organizationId, uuidParam(req, "membershipId"), b.role, b.expected, requestId(res));
+    if (b.expected.role !== membership.role) accessChanged(organizationId);
+    return { membership };
+  }));
+  router.delete("/:organizationId/memberships/:membershipId", run(async (req, res) => {
+    const b = body(z.strictObject({ expected: memberReview }), req, res);
+    if (!b) return;
+    const organizationId = orgId(req);
+    await service.remove(user(res), organizationId, uuidParam(req, "membershipId"), b.expected, requestId(res));
+    accessChanged(organizationId);
+    res.status(204).end();
+  }));
+  router.post("/:organizationId/ownership-transfer", run(async (req, res) => {
+    const b = body(z.strictObject({
+      membershipId: z.uuid(), password: z.string().max(256),
+      expected: z.strictObject({ actorMembershipId: z.uuid(), actor: memberReview, target: memberReview }),
+    }), req, res);
+    if (!b) return;
+    const organizationId = orgId(req);
+    const userId = user(res);
+    let allowed: boolean;
+    try {
+      allowed = await allowAuthAttempt(redis, ensureRedisReady, `transfer:account:${digestAttemptKey(userId)}`, 5);
+    } catch {
+      throw new DomainError(503, "AUTH_UNAVAILABLE", "Credential verification is temporarily unavailable.");
+    }
+    if (!allowed) {
+      res.set("Retry-After", "60");
+      throw new DomainError(429, "RATE_LIMITED", "Too many attempts.");
+    }
+    const membership = await service.transfer(userId, res.locals.auth.sessionId, organizationId, b.membershipId, b.expected, b.password, requestId(res));
+    accessChanged(organizationId);
+    return { membership };
+  }));
   router.get("/:organizationId/invitations", run(async (req, res) => { const p = page(req); const rows = await service.invitations(user(res), orgId(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
   router.post("/:organizationId/invitations", run(async (req, res) => { const b = body(z.object({ email: z.string().max(320), role: z.string() }).strict(), req, res); if (!b) return; return service.invite(user(res), orgId(req), b.email, b.role, requestId(res)); }, 201));
   router.delete("/:organizationId/invitations/:invitationId", run(async (req, res) => ({ invitation: await service.revoke(user(res), orgId(req), uuidParam(req, "invitationId"), requestId(res)) })));

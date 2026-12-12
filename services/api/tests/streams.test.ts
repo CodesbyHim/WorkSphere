@@ -87,6 +87,21 @@ it("closes a stream on revoked session or membership and blocks revoked project 
   expect(c.writes.filter(write => write.includes("event: invalidate"))).toHaveLength(1);
 });
 
+it("rechecks a queued access change after an in-flight task hint", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  try {
+    h.emit({ version: 1, type: "tasks.changed", organizationId: org, projectId: project, taskId: task });
+    const changed = { version: 1, type: "access.changed", organizationId: org };
+    h.emit(changed);
+    h.emit(changed);
+    await pause();
+    expect(response.writes.slice(1)).toHaveLength(2);
+    expect(response.writes[2]).toContain(JSON.stringify(changed));
+    expect(response.ended).toBe(true);
+  } finally { h.streams.close(); }
+});
+
 it("rejects malformed internal invalidations", () => {
   expect(invalidation.safeParse({ version: 1, type: "tasks.changed", organizationId: org,
     projectId: project, taskId: task, title: "private" }).success).toBe(false);

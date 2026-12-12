@@ -58,6 +58,7 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
       current.onerror = () => {
         if (stopped || stream !== current) return;
         current.close(); stream = null;
+        reconcile();
         void apiRequest("auth/me").catch(() => undefined);
         const delay = Math.min(30_000, 1000 * 2 ** Math.min(attempt++, 5));
         retry = setTimeout(connect, delay / 2 + Math.random() * delay / 2);
@@ -69,11 +70,13 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
     connect();
     const interval = setInterval(reconcile, 60_000);
     document.addEventListener("visibilitychange", recover);
+    window.addEventListener("focus", recover);
     window.addEventListener("online", recover);
     window.addEventListener("offline", offline);
     window.addEventListener("worksphere-session-ended", ended);
     return () => { stopped = true; offline(); clearInterval(interval); clearTimeout(flushTimer); pending.clear();
       document.removeEventListener("visibilitychange", recover); window.removeEventListener("online", recover);
+      window.removeEventListener("focus", recover);
       window.removeEventListener("offline", offline); window.removeEventListener("worksphere-session-ended", ended); };
   }, [organizationId, membershipId, onAccess, listeners]);
   return <LiveContext.Provider value={bus}>{children}</LiveContext.Provider>;

@@ -71,7 +71,8 @@ it("revokes grant access and preserves ended history",async()=>{
 
 it("ends grants transactionally on organization removal and never restores them on reactivation",async()=>{
   const lifecycleRequest=randomUUID();const project=await projects.createProject(owner,org,`LIFE-${randomUUID().slice(0,8)}`,"Lifecycle","create");const target=await addMember();
-  await projects.grant(owner,org,project.id,target.id,"before-removal");await organizations.remove(owner,org,target.id,lifecycleRequest);
+  await projects.grant(owner,org,project.id,target.id,"before-removal");await organizations.remove(owner,org,target.id,
+    {role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},lifecycleRequest);
   expect(await prisma.projectMembership.count({where:{organizationId:org,projectId:project.id,memberId:target.id,endedAt:{not:null}}})).toBe(1);
   await prisma.membership.update({where:{id:target.id},data:{removedAt:null}});
   await expect(projects.getProject(target.userId,org,project.id)).rejects.toMatchObject({status:404});
@@ -89,7 +90,8 @@ it("serializes concurrent grant and revocation with durable matching audits",asy
 
 it("serializes a project grant against organization membership removal",async()=>{
   const project=await projects.createProject(owner,org,`MEMR-${randomUUID().slice(0,8)}`,"Membership race","create"),target=await addMember();
-  const grantRequest=randomUUID(),removeRequest=randomUUID();await Promise.allSettled([projects.grant(owner,org,project.id,target.id,grantRequest),organizations.remove(owner,org,target.id,removeRequest)]);
+  const grantRequest=randomUUID(),removeRequest=randomUUID();await Promise.allSettled([projects.grant(owner,org,project.id,target.id,grantRequest),
+    organizations.remove(owner,org,target.id,{role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},removeRequest)]);
   expect(await prisma.projectMembership.count({where:{organizationId:org,projectId:project.id,memberId:target.id,endedAt:null}})).toBe(0);
   expect(await prisma.auditEvent.count({where:{organizationId:org,requestId:{in:[grantRequest,removeRequest]}}})).toBeGreaterThanOrEqual(1);
 });
@@ -241,7 +243,8 @@ it("serializes task creation with organization membership removal",async()=>{
   const project=await projects.createProject(owner,org,`MEMR-${randomUUID().slice(0,8)}`,"Membership task race","create");
   const target=await addMember("member");await projects.grant(owner,org,project.id,target.id,`grant-${randomUUID()}`);
   const path=`/api/v1/organizations/${org}/projects/${project.id}/tasks`;
-  const [created]=await Promise.all([mutate("post",path).send({title:"Membership race",assigneeId:target.id}),organizations.remove(owner,org,target.id,`remove-${randomUUID()}`)]);
+  const [created]=await Promise.all([mutate("post",path).send({title:"Membership race",assigneeId:target.id}),
+    organizations.remove(owner,org,target.id,{role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},`remove-${randomUUID()}`)]);
   expect([201,400,404]).toContain(created.status);
   expect(await prisma.task.count({where:{organizationId:org,projectId:project.id,assigneeId:target.id}})).toBe(0);
 });

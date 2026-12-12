@@ -217,7 +217,8 @@ it("serializes refresh and organization membership revocation with the organizat
   const f = await fixture();
 
   await organizations.remove(
-    f.owner.user.id, f.organization.id, f.manager.member.id, "analytics-membership-lock-revoke",
+    f.owner.user.id, f.organization.id, f.manager.member.id,
+    { role: "manager", joinedAt: f.manager.member.joinedAt.toISOString(), enabled: true }, "analytics-membership-lock-revoke",
   );
   await expect(analytics.refresh(
     f.manager.user.id, f.organization.id, f.project.id,
@@ -232,7 +233,8 @@ it("serializes refresh and organization membership revocation with the organizat
   );
   expect(refreshed.repeated).toBe(false);
   await organizations.remove(
-    f2.owner.user.id, f2.organization.id, f2.manager.member.id, "analytics-membership-lock-after-refresh",
+    f2.owner.user.id, f2.organization.id, f2.manager.member.id,
+    { role: "manager", joinedAt: f2.manager.member.joinedAt.toISOString(), enabled: true }, "analytics-membership-lock-after-refresh",
   );
   await expect(analytics.refresh(
     f2.manager.user.id, f2.organization.id, f2.project.id,

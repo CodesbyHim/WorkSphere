@@ -15,6 +15,15 @@ const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href
 try {
   const passwordHash = await hashPassword(process.env.E2E_PASSWORD);
   await db.user.updateMany({ data: { passwordHash } });
+  const administration = await db.organization.create({ data: {
+    id: id(3), name: "Administration fixture", slug: "administration-fixture",
+  } });
+  await db.membership.createMany({ data: [
+    { organizationId: administration.id, userId: id(11), role: "owner" },
+    { organizationId: administration.id, userId: id(13), role: "member" },
+    { organizationId: administration.id, userId: id(14), role: "auditor" },
+    { organizationId: administration.id, userId: id(12), role: "member" },
+  ] });
   for (const memberId of [id(23), id(25)]) {
     await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId } });
   }

@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { apiRequest, ApiError } from "@/lib/auth-client";
 import type { Project, WorkspaceRole } from "./workspace-context";
 import { useLiveHint } from "./live-events";
 import { WorkflowRules } from "./workflow-rules";
-import { CreateOrganizationForm } from "./create-organization-form";
+import { organizationDetails, organizationProjects } from "./organization-queries";
+import { useWorkspaceQuerySession } from "./workspace-query";
 
 export type Milestone = { id: string; title: string; dueOn: string | null };
 export type Task = { id: string; title: string; description: string; status: string; priority: string; version: number; dueOn: string | null; milestoneId: string | null; assigneeId: string | null; createdAt: string; updatedAt: string };
@@ -66,15 +68,17 @@ export function AnalyticsPanel({ organizationId, projectId, role }: { organizati
   </section>;
 }
 
-export function OrganizationOverview({ organizationId, role }: { organizationId: string; role: WorkspaceRole | null }) {
-  const [organization, setOrganization] = useState<{ name: string; slug: string; createdAt: string } | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]); const [error, setError] = useState("");
-  useEffect(() => { let live = true; setError(""); Promise.all([apiRequest<{ organization: typeof organization }>(`organizations/${organizationId}`), apiRequest<{ data: Project[] }>(`organizations/${organizationId}/projects?limit=20`)]).then(([o, p]) => { if (live) { setOrganization(o.organization); setProjects(p.data); } }).catch(e => { if (live) setError(humanError(e)); }); return () => { live = false; }; }, [organizationId]);
-  if (error) return <Notice error>{error}</Notice>;
+export function OrganizationOverview({ organizationId }: { organizationId: string }) {
+  const session = useWorkspaceQuerySession();
+  const detail = useQuery(organizationDetails(session, organizationId));
+  const projectList = useQuery(organizationProjects(session, organizationId));
+  const organization = detail.data;
+  const projects = projectList.data ?? [];
+  if (detail.error || projectList.error) return <Notice error>{humanError(detail.error ?? projectList.error)}</Notice>;
   if (!organization) return <Notice>Loading organization…</Notice>;
+  const { role } = organization.membership;
   return <div className="space-y-6"><section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><p className="text-sm font-medium uppercase tracking-wide text-teal-800">Organization overview</p><h1 className="mt-2 text-2xl font-semibold">{organization.name}</h1><p className="mt-2 text-stone-600">{organization.slug} · Created {date(organization.createdAt)}</p><p className="mt-4 text-sm text-stone-700">Your membership role: <strong>{role ?? "Unavailable"}</strong></p></section>
     <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Projects</h2><p className="mt-1 text-sm text-stone-600">Only projects granted to your active membership are shown.</p></div>{role === "owner" && <a className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</a>}</div>{projects.length ? <ul className="mt-6 grid gap-3 sm:grid-cols-2">{projects.map(p => <li key={p.id} className="rounded-xl border border-stone-200 p-4"><a className="font-semibold text-teal-900 underline-offset-4 hover:underline" href={`/api/workspace/organizations/${organizationId}/projects/${p.id}`}><span className="text-xs uppercase tracking-wide">{p.projectKey}</span><span className="mt-1 block">{p.title}</span></a><p className="mt-2 text-sm text-stone-600">Created {date(p.createdAt)}</p></li>)}</ul> : <Notice>No authorized projects are available in this organization.</Notice>}</section>
-    <CreateOrganizationForm />
   </div>;
 }
 

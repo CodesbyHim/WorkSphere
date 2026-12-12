@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskPage } from "./task-page";
 import { WorkspaceShell } from "./workspace-shell";
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useRouter: () => ({ push: vi.fn() }) }));
 import type { Task } from "./workspace-ui";
 
 const fetchApi = vi.fn<typeof fetch>();

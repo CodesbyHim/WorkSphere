@@ -241,7 +241,8 @@ it.each(["due date", "assignee", "completed", "archived", "membership", "project
     if (change === "completed") await db.task.update({ where: { id: task.id },
       data: { status: "DONE", completedAt: new Date() } });
     if (change === "archived") await db.task.update({ where: { id: task.id }, data: { archivedAt: new Date() } });
-    if (change === "membership") await organizations.remove(owner.userId, org, recipient.id, "reminder-test");
+    if (change === "membership") await organizations.remove(owner.userId, org, recipient.id,
+      { role: "member", joinedAt: recipient.joinedAt.toISOString(), enabled: true }, "reminder-test");
     if (change === "project access") await projects.revoke(owner.userId, org, project.id, recipient.id, "reminder-test");
     expect(await reminderNotifications.process(reminderJob)).toBe("completed");
     expect(await targets(reminderJob)).toMatchObject([{ state: "suppressed", recipientId: recipient.id }]);
@@ -366,8 +367,9 @@ it.each(["disabled user", "removed member", "auditor", "archived project", "arch
     const { job, recipient, owner, org, project, task } = await setup();
     const at = new Date();
     if (change === "disabled user") await db.user.update({ where: { id: recipient.userId }, data: { disabledAt: at } });
-    if (change === "removed member") await organizations.remove(owner.userId, org, recipient.id, "worker-test");
-    if (change === "auditor") await organizations.changeRole(owner.userId, org, recipient.id, "auditor", "worker-test");
+    const expected = { role: "member", joinedAt: recipient.joinedAt.toISOString(), enabled: true } as const;
+    if (change === "removed member") await organizations.remove(owner.userId, org, recipient.id, expected, "worker-test");
+    if (change === "auditor") await organizations.changeRole(owner.userId, org, recipient.id, "auditor", expected, "worker-test");
     if (change === "archived project") await projects.updateProject(owner.userId, org, project.id, { archived: true }, "worker-test");
     if (change === "archived task") await db.task.update({ where: { id: task.id }, data: { archivedAt: at } });
     if (change === "archived organization") await db.organization.update({ where: { id: org }, data: { archivedAt: at } });

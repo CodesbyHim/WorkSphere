@@ -109,7 +109,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       event.returnValue = true;
     }
     function switchOrganization(event: Event) {
-      if (!window.confirm("Switch organizations and discard your unsaved task changes?")) {
+      if (!window.confirm("Leave this page and discard your unsaved task changes?")) {
         event.preventDefault();
         return;
       }

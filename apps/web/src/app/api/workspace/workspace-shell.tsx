@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { ApiError, auth, type User } from "@/lib/auth-client";
-import { WorkspaceProvider, useWorkspace } from "./workspace-context";
+import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
 import { WorkspaceQueryProvider } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
@@ -88,7 +90,9 @@ function VerifiedWorkspace({ userId, onUnauthorized, children }: {
 
 function WorkspaceFrame({ user, children, error, logout }: { user: User; children: ReactNode; error: string; logout: () => void }) {
   const { organizations, organization, loading, error: discoveryError, selectOrganization, refresh } = useWorkspace();
-  const [leavingOrganization, setLeavingOrganization] = useState(false);
+  const pathname = usePathname();
+  const router = useRouter();
+  const [switching, startSwitch] = useTransition();
   const organizationId = organization?.id ?? "";
   const lastOrganization = useRef("");
   useLayoutEffect(() => {
@@ -96,29 +100,53 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   }, [loading, organizationId]);
   const role = organization?.membership?.role;
   const label = role ? role[0].toUpperCase() + role.slice(1) : user.platformAdmin ? "Platform administrator" : "No organization membership";
+  const base = "/api/workspace";
+  const creationPath = `${base}/new-organization`;
+  const routeOrganizationId = organizationRouteId(pathname);
+  const routeAccessLost = routeOrganizationId && !loading &&
+    !organizations.some(item => item.id === routeOrganizationId);
+  const organizationPath = `${base}/organizations/${organizationId}`;
+  const links = [
+    { href: base, label: "Workspace" },
+    ...(role && !switching ? [{ href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" }] : []),
+    ...(role === "owner" && !switching ? [
+      { href: `${organizationPath}/settings`, label: "Organization management" },
+      { href: `${organizationPath}/members`, label: "Members" },
+    ] : []),
+    { href: creationPath, label: "Create an organization" },
+  ];
+  function allowNavigation() {
+    return window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }));
+  }
   function switchOrganization(id: string) {
-    if (!window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }))) return;
-    selectOrganization(id);
-    if (window.location.pathname.startsWith("/api/workspace/organizations/")) {
-      setLeavingOrganization(true);
-      window.location.assign(`/api/workspace/organizations/${id}`);
+    if (switching || !allowNavigation() || !selectOrganization(id)) return;
+    if (routeOrganizationId) {
+      startSwitch(() => router.push(`${base}/organizations/${id}`));
     }
   }
-  return <LiveEvents key={loading ? lastOrganization.current : organizationId} organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} refresh={refresh} /><div className="min-h-dvh md:flex">
+  let main = children;
+  if (switching) main = <p role="status">Switching organization…</p>;
+  else if (loading && routeOrganizationId) main = <p role="status">Loading your workspace…</p>;
+  else if (routeAccessLost) main = <div className="space-y-3">
+    <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{discoveryError || "This organization is no longer available."}</p>
+    {discoveryError && <button type="button" onClick={refresh} className="rounded-lg border border-stone-300 px-4 py-2">Try again</button>}
+  </div>;
+  const workspaceKey = pathname === creationPath ? creationPath : loading ? lastOrganization.current : organizationId;
+  return <LiveEvents key={workspaceKey} organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} refresh={refresh} /><div className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
-      <a href="/api/workspace" className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</a>
+      <Link href={base} onNavigate={event => { if (pathname !== base && !allowNavigation()) event.preventDefault(); }}
+        className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
       <nav aria-label="Main navigation" className="mt-5 md:mt-10">
-        <a href="/api/workspace" aria-current="page" className="block rounded-lg bg-teal-50 px-4 py-3 font-medium text-teal-900 focus-visible:outline-2 focus-visible:outline-teal-700">Workspace</a>
-        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Organization management</a>}
-        {role && role !== "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Authorized projects</a>}
-        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Projects</a>}
+        {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}
+          onNavigate={event => { if (pathname !== href && !allowNavigation()) event.preventDefault(); }}
+          className={`mt-2 block rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 ${pathname === href ? "bg-teal-50 text-teal-900" : "text-stone-700 hover:bg-stone-100"}`}>{label}</Link>)}
       </nav>
     </aside>
     <div className="min-w-0 flex-1">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
         <div><p className="font-medium">{user.displayName}</p><p className="text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
         <label className="flex items-center gap-2 text-sm font-medium text-stone-700">Organization
-          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || leavingOrganization} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
+          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
             {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
@@ -127,7 +155,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
         <button type="button" onClick={logout} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">Sign out</button>
         {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
       </header>
-      <main className="mx-auto max-w-6xl p-5 sm:p-8">{leavingOrganization ? <p role="status">Switching organization…</p> : children}</main>
+      <main className="mx-auto max-w-6xl p-5 sm:p-8">{main}</main>
     </div>
   </div></LiveEvents>;
 }

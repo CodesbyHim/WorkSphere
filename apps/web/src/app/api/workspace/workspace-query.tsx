@@ -14,12 +14,19 @@ const sessionKey = ({ userId, generation }: QuerySession) => ["session", userId,
 const directoryKey = (session: QuerySession) => [...sessionKey(session), "organizations"] as const;
 const organizationKey = (session: QuerySession, organizationId: string) =>
   [...sessionKey(session), "org", organizationId] as const;
+const adminKey = (session: QuerySession, organizationId: string) =>
+  [...organizationKey(session, organizationId), "administration"] as const;
 
 export const workspaceKeys = {
   session: sessionKey,
   directory: directoryKey,
   organizations: (session: QuerySession, limit?: number) => [...directoryKey(session), pageFilters(limit)] as const,
   organization: organizationKey,
+  detail: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "detail"] as const,
+  administration: adminKey,
+  members: (session: QuerySession, organizationId: string, filters: {
+    search: string; role: string; cursor: string | null; limit: number;
+  }) => [...adminKey(session, organizationId), "members", { ...filters, search: filters.search.trim().toLowerCase() }] as const,
   projects: (session: QuerySession, organizationId: string, limit?: number) =>
     [...organizationKey(session, organizationId), "projects", pageFilters(limit)] as const,
 };

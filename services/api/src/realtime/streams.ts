@@ -19,6 +19,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     }
     let closed = false;
     let checking = false;
+    let pendingAccess: Invalidation | undefined;
     const access = async (projectId?: string) => {
       await sessions.authenticate(token);
       const member = await prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
@@ -30,7 +31,11 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     };
     const write = (data: string) => { if (closed) return; if (res.writableLength > 16_384 || !res.write(data)) close(); };
     const onMessage = (message: Invalidation) => {
-      if (closed || message.organizationId !== organizationId || checking) return;
+      if (closed || message.organizationId !== organizationId) return;
+      if (checking) {
+        if (message.type === "access.changed") pendingAccess = message;
+        return;
+      }
       checking = true;
       void (async () => {
         try {
@@ -55,7 +60,12 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
             return;
           }
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
-        } catch { close(); } finally { checking = false; }
+        } catch { close(); } finally {
+          checking = false;
+          const queued = pendingAccess;
+          pendingAccess = undefined;
+          if (queued) onMessage(queued);
+        }
       })();
     };
     const unsubscribe = transport.subscribe(onMessage);

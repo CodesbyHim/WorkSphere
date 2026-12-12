@@ -232,7 +232,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
   const events = addWorkflowDiagnostics(page);
   try {
     await login(page, "cobalt-owner");
-    await page.getByRole("link", { name: "Organization management", exact: true }).click();
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
     await page.getByRole("link", { name: "New project", exact: true }).click();
     await page.getByLabel("Project key", { exact: true }).fill("BROWSER");
     await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser project");

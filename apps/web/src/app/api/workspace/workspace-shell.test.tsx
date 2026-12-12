@@ -15,6 +15,7 @@ vi.mock("@/lib/auth-client", () => ({
   auth: { logout, verifyWorkspace, checkWorkspace: vi.fn() },
   ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } },
 }));
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useRouter: () => ({ push: vi.fn() }) }));
 
 const user = { id: "user-1", normalizedEmail: "owner@example.test", displayName: "Owner", platformAdmin: false };
 const session = { userId: user.id, generation: 0 };
@@ -40,6 +41,22 @@ it("shows owner navigation and project data returned for the active organization
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("organizations/org-1/projects?limit=100", "GET", undefined,
     { signal: expect.any(AbortSignal) }));
   expect(screen.getByLabelText("Current organization")).toBeTruthy();
+});
+
+it("waits for the initial scope before making a direct tenant form interactive", async () => {
+  let finish!: (result: ReturnType<typeof page>) => void;
+  const pending = new Promise<ReturnType<typeof page>>(resolve => { finish = resolve; });
+  apiRequest.mockImplementation((path: string) => path.startsWith("organizations?") ? pending : page());
+  window.history.replaceState(null, "", "/api/workspace/organizations/org-1/projects/new");
+  try {
+    render(<WorkspaceShell user={user}><label>Project title <input /></label></WorkspaceShell>);
+    await screen.findByText("Loading your workspace…");
+    expect(screen.queryByRole("textbox", { name: "Project title" })).toBeNull();
+    await act(async () => finish(page([acme])));
+    expect(await screen.findByRole("textbox", { name: "Project title" })).toBeTruthy();
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
 });
 
 it("keeps platform administrators without memberships in platform context", async () => {
@@ -174,4 +191,26 @@ it("removes cached project data and rechecks the directory after access is revok
   expect(await screen.findByText("Welcome to Beta")).toBeTruthy();
   expect(screen.queryByText("Only Acme")).toBeNull();
   expect(client.getQueryData(workspaceKeys.projects(session, acme.id))).toBeUndefined();
+});
+
+it("unmounts the open tenant route when discovery confirms membership loss", async () => {
+  let client!: QueryClient;
+  let revoked = false;
+  function CaptureClient() { client = useQueryClient(); return <h1>Private organization detail</h1>; }
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?")
+    ? page(revoked ? [beta] : [acme, beta])
+    : page());
+  window.history.replaceState(null, "", "/api/workspace/organizations/org-1");
+  try {
+    render(<WorkspaceShell user={user}><CaptureClient /></WorkspaceShell>);
+    await screen.findByRole("heading", { name: "Private organization detail" });
+    client.setQueryData(workspaceKeys.detail(session, acme.id), acme);
+    revoked = true;
+    await act(async () => client.invalidateQueries({ queryKey: workspaceKeys.directory(session) }));
+    expect(await screen.findByText("This organization is no longer available.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Private organization detail" })).toBeNull();
+    expect(client.getQueryData(workspaceKeys.detail(session, acme.id))).toBeUndefined();
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
 });

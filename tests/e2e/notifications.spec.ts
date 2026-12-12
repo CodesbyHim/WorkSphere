@@ -149,22 +149,23 @@ test("organization membership revocation clears an open browser session", async 
     await member.goto(taskPath);
     await expect(member.getByRole("heading", { name: "Assigned task", exact: true })).toBeVisible();
 
-    const membership = await db.query<{ id: string }>(
-      `SELECT m.id FROM memberships m JOIN users u ON u.id=m.user_id
+    const membership = await db.query<{ id: string; role: string; joined_at: Date }>(
+      `SELECT m.id, m.role, m.joined_at FROM memberships m JOIN users u ON u.id=m.user_id
        WHERE u.normalized_email='membership-revoked@example.test' AND m.organization_id=$1`,
       [id(1)],
     );
     expect(membership.rows).toHaveLength(1);
-    const revokeStatus = await owner.evaluate(async ({ organizationId, membershipId }) => {
+    const revokeStatus = await owner.evaluate(async ({ organizationId, membershipId, expected }) => {
       const csrf = document.cookie.split("; ").find(value => value.startsWith("ws_csrf="))?.slice(8) ?? "";
       const response = await fetch(`/api/v1/organizations/${organizationId}/memberships/${membershipId}`, {
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": decodeURIComponent(csrf) },
-        body: "{}",
+        body: JSON.stringify({ expected }),
       });
       return response.status;
-    }, { organizationId: id(1), membershipId: membership.rows[0].id });
+    }, { organizationId: id(1), membershipId: membership.rows[0].id,
+      expected: { role: membership.rows[0].role, joinedAt: membership.rows[0].joined_at.toISOString(), enabled: true } });
     expect(revokeStatus).toBe(204);
 
     await expect(member.getByText(/not available|not have access|no longer available/i)).toBeVisible({ timeout: 20_000 });

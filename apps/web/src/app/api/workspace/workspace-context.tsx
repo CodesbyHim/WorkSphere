@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/auth-client";
 import { organizationDirectory, organizationProjects } from "./organization-queries";
@@ -19,7 +20,7 @@ type ContextValue = {
   projectsLoading: boolean;
   error: string;
   projectsError: string;
-  selectOrganization: (id: string) => void;
+  selectOrganization: (id: string) => boolean;
   refresh: () => void;
 };
 
@@ -27,9 +28,12 @@ const WorkspaceContext = createContext<ContextValue | null>(null);
 const preferenceKey = "worksphere.organization";
 const noOrganizations: OrganizationAccess[] = [];
 
+export function organizationRouteId(pathname: string | null) {
+  return pathname?.match(/^\/api\/workspace\/organizations\/([^/]+)/)?.[1];
+}
+
 function preferredOrganization() {
-  const route = window.location.pathname.match(/^\/api\/workspace\/organizations\/([^/]+)/);
-  if (route) return route[1];
+  if (typeof window === "undefined") return "";
   try { return window.localStorage.getItem(preferenceKey) ?? ""; }
   catch { return ""; }
 }
@@ -52,15 +56,18 @@ function message(error: unknown) {
 export function WorkspaceProvider({ children, paused }: { children: ReactNode; paused: boolean }) {
   const session = useWorkspaceQuerySession();
   const client = useQueryClient();
+  const pathname = usePathname();
+  const routeId = organizationRouteId(pathname);
   const [preferredId, setPreferredId] = useState(preferredOrganization);
   const directory = useQuery({ ...organizationDirectory(session), enabled: !paused });
   const results = isAccessError(directory.error) ? noOrganizations : directory.data ?? noOrganizations;
-  const selected = results.find(({ id }) => id === preferredId) ?? results[0];
+  const selected = results.find(({ id }) => id === (routeId ?? preferredId)) ?? results[0];
   const selectedId = selected?.id ?? "";
   if (selectedId && selectedId !== preferredId) setPreferredId(selectedId);
   const projects = useQuery({ ...organizationProjects(session, selectedId), enabled: !paused && Boolean(selectedId) });
   const scopeDenied = isAccessError(projects.error);
   const previousId = useRef("");
+  const previousDirectory = useRef<OrganizationAccess[]>([]);
 
   const refresh = useCallback(() => {
     if (paused) return;
@@ -77,9 +84,25 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
   }, [client, session, selectedId]);
 
   useEffect(() => {
-    if (scopeDenied) void invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
-    else if (selectedId) storePreference(selectedId);
+    if (scopeDenied) {
+      const queryKey = workspaceKeys.organization(session, selectedId);
+      client.removeQueries({ queryKey, type: "inactive" });
+      void invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
+    } else if (selectedId) storePreference(selectedId);
   }, [client, session, scopeDenied, selectedId]);
+
+  useEffect(() => {
+    if (!directory.isSuccess && !isAccessError(directory.error)) return;
+    const currentDirectory = new Map(results.map(item => [item.id, item]));
+    for (const previous of previousDirectory.current) {
+      const current = currentDirectory.get(previous.id);
+      if (!current) client.removeQueries({ queryKey: workspaceKeys.organization(session, previous.id) });
+      else if (previous.membership?.role === "owner" && current.membership?.role !== "owner") {
+        client.removeQueries({ queryKey: workspaceKeys.administration(session, previous.id) });
+      }
+    }
+    previousDirectory.current = results;
+  }, [client, directory.error, directory.isSuccess, results, session]);
 
   useEffect(() => {
     const clear = () => storePreference("");
@@ -97,9 +120,12 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
     error: directory.isError ? message(directory.error) : "",
     projectsError: projects.isError ? message(projects.error) : "",
     selectOrganization(id) {
-      if (!organizations.some((item) => item.id === id)) return;
+      // Read current discovery data because a completed creation can select before the observer rerenders.
+      const available = client.getQueryData(organizationDirectory(session).queryKey);
+      if (!available?.some(item => item.id === id) || (scopeDenied && id === selectedId)) return false;
       setPreferredId(id);
       storePreference(id);
+      return true;
     },
     refresh,
   };
