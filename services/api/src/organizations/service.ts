@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import type { OrganizationRole } from "../authorization/policy.js";
+import { lockMemberAccounts } from "../authorization/organization.js";
 import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../identity/password.js";
 import { normalizeEmail } from "../identity/email.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
@@ -65,12 +66,6 @@ export function createOrganizationService(db: Db) {
   async function audit(tx: Db, orgId: string | null, memberId: string | null, userId: string, reqId: string, action: string, type: string, key: string | null, detail: object = {}) {
     await tx.auditEvent.create({ data: { organizationId: orgId, actorKind: memberId ? "member" : "user", actorMemberId: memberId,
       actorUserId: memberId ? null : userId, requestId: reqId, action, subjectType: type, subjectKey: key, detail } });
-  }
-  async function lockMemberAccounts(tx: Db, organizationId: string, actorId: string, targetId: string) {
-    // Keep account availability and the verified password stable until commit.
-    await tx.$queryRaw`SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id
-      WHERE m.organization_id = ${organizationId}::uuid AND m.removed_at IS NULL
-        AND m.id IN (${actorId}::uuid, ${targetId}::uuid) ORDER BY u.id FOR SHARE OF u`;
   }
   async function reviewedTarget(tx: Db, id: string, memberId: string, expected: MemberReview) {
     const target = await tx.membership.findFirst({

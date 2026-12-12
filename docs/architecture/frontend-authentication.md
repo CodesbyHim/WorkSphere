@@ -42,6 +42,12 @@ Manual links use `/invitations/accept#<token>` at the configured trusted origin.
 
 Membership writes refresh discovery and tenant queries in the submitting tab. Same-tenant tabs reconcile independently from the committed SSE hint or a stream error, and returning to a tab triggers reconciliation on visibility or focus. The client refetches from the API, evicts owner-only query data when ownership is lost and removes tenant queries when membership ends or when switching tenants. The workspace hides the open tenant route when access is lost. Authorized project and task views recheck resource access while preserving task drafts and their versions. Same-user session refresh retains the current session's query cache.
 
+### Teams and rosters
+
+Active organization members can open Teams from the workspace navigation, search paginated team names, and open each roster to see display names, roles, account availability and team join dates. Owners can create or rename teams, search the paginated eligible-member picker, and confirm roster removal in a keyboard-dismissible dialog. The rename form keeps the entered draft while the owner reviews a changed server name. Roster removal submits the join timestamp from the reviewed row. [Team and project API](identity-database.md#team-and-project-api)
+
+Team reads share the session and tenant query prefix. Owner-only candidate pages live under the administration prefix and are cleared on ownership loss. A successful write or tenant-scoped `teams.changed` hint invalidates team and candidate queries. Access hints and reconnect or focus reconciliation recheck tenant authority through the API. Writes are submitted once, and ambiguous outcomes trigger a refetch before another explicit submission.
+
 ## Version-aware task editing
 
 The editor initializes a draft from the authorized task response. Owners and managers with project access can edit title, description, status, priority, due date, milestone and assignee. An assigned member can edit status. Auditors, unassigned members and platform administrators without tenant membership receive no editor. Milestone choices and the owner’s project grant choices use scoped pagination. Managers can enter an eligible project member’s membership ID or clear the assignee field. The existing grant directory requires owner access, so managers need to obtain the ID separately. Express enforces current access, reference eligibility and status transitions, including assignee revalidation when reopening a completed task.

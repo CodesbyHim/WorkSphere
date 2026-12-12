@@ -1,4 +1,4 @@
-import type { PrismaClient } from "../generated/prisma/client.js";
+import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { hasOrganizationPermission, type OrganizationPermission, type OrganizationRole } from "./policy.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,6 +12,13 @@ export interface OrganizationContext {
   readonly membershipId: string;
   readonly userId: string;
   readonly role: OrganizationRole;
+}
+
+export async function lockMemberAccounts(tx: Prisma.TransactionClient, organizationId: string, actorId: string, targetId = actorId) {
+  // Keep account availability stable until commit. Call after locking the organization.
+  await tx.$queryRaw`SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id
+    WHERE m.organization_id = ${organizationId}::uuid AND m.removed_at IS NULL
+      AND m.id IN (${actorId}::uuid, ${targetId}::uuid) ORDER BY u.id FOR SHARE OF u`;
 }
 
 export function createOrganizationAuthorization(prisma: PrismaClient) {

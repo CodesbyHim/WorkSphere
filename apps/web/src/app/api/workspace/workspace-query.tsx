@@ -24,6 +24,9 @@ export const workspaceKeys = {
   organization: organizationKey,
   detail: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "detail"] as const,
   administration: adminKey,
+  teams: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "teams"] as const,
+  teamCandidates: (session: QuerySession, organizationId: string) =>
+    [...adminKey(session, organizationId), "team-candidates"] as const,
   members: (session: QuerySession, organizationId: string, filters: {
     search: string; role: string; cursor: string | null; limit: number;
   }) => [...adminKey(session, organizationId), "members", { ...filters, search: filters.search.trim().toLowerCase() }] as const,
@@ -40,6 +43,13 @@ export function isAccessError(error: unknown) {
 export async function invalidateWorkspaceQueries(client: QueryClient, queryKey: QueryKey) {
   await client.cancelQueries({ queryKey });
   await client.invalidateQueries({ queryKey });
+}
+
+export function invalidateTeamQueries(client: QueryClient, session: QuerySession, organizationId: string) {
+  return Promise.all([
+    invalidateWorkspaceQueries(client, workspaceKeys.teams(session, organizationId)),
+    invalidateWorkspaceQueries(client, workspaceKeys.teamCandidates(session, organizationId)),
+  ]);
 }
 
 export function createWorkspaceQueryClient() {

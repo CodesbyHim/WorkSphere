@@ -20,6 +20,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     let closed = false;
     let checking = false;
     let pendingAccess: Invalidation | undefined;
+    let pendingTeams: Invalidation | undefined;
     const access = async (projectId?: string) => {
       await sessions.authenticate(token);
       const member = await prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
@@ -34,12 +35,13 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
       if (closed || message.organizationId !== organizationId) return;
       if (checking) {
         if (message.type === "access.changed") pendingAccess = message;
+        if (message.type === "teams.changed") pendingTeams = message;
         return;
       }
       checking = true;
       void (async () => {
         try {
-          const projectId = message.type === "access.changed" ? undefined : message.projectId;
+          const projectId = "projectId" in message ? message.projectId : undefined;
           if (!await access(projectId)) {
             if (message.type === "access.changed") {
               write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
@@ -62,8 +64,9 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
         } catch { close(); } finally {
           checking = false;
-          const queued = pendingAccess;
+          const queued = pendingAccess ?? pendingTeams;
           pendingAccess = undefined;
+          pendingTeams = undefined;
           if (queued) onMessage(queued);
         }
       })();

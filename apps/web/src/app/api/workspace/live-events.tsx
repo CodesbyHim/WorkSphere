@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { apiRequest } from "@/lib/auth-client";
 
-type Invalidation = { version: 1; type: "tasks.changed" | "notifications.changed" | "access.changed"; organizationId: string; projectId?: string; taskId?: string; recipientId?: string };
+type Invalidation = { version: 1; type: "tasks.changed" | "notifications.changed" | "access.changed" | "teams.changed"; organizationId: string; projectId?: string; taskId?: string; recipientId?: string };
 type Hint = Invalidation | { type: "reconcile"; organizationId: string };
 type Listener = (hint: Hint) => void;
 const LiveContext = createContext<{ subscribe: (listener: Listener) => () => void } | null>(null);
@@ -13,7 +13,7 @@ export function parseInvalidation(value: unknown, organizationId: string): Inval
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (row.version !== 1 || row.organizationId !== organizationId || !uuid.test(organizationId)) return null;
-  if (row.type === "access.changed" && Object.keys(row).sort().join() === "organizationId,type,version") return row as Invalidation;
+  if ((row.type === "access.changed" || row.type === "teams.changed") && Object.keys(row).sort().join() === "organizationId,type,version") return row as Invalidation;
   if (row.type === "tasks.changed" && typeof row.projectId === "string" && uuid.test(row.projectId) &&
       typeof row.taskId === "string" && uuid.test(row.taskId) && Object.keys(row).sort().join() === "organizationId,projectId,taskId,type,version") return row as Invalidation;
   if (row.type === "notifications.changed" && typeof row.projectId === "string" && uuid.test(row.projectId) &&

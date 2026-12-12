@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, auth, type User } from "@/lib/auth-client";
 import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
-import { WorkspaceQueryProvider } from "./workspace-query";
+import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
 
@@ -108,7 +109,10 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const organizationPath = `${base}/organizations/${organizationId}`;
   const links = [
     { href: base, label: "Workspace" },
-    ...(role && !switching ? [{ href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" }] : []),
+    ...(role && !switching ? [
+      { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
+      { href: `${organizationPath}/teams`, label: "Teams" },
+    ] : []),
     ...(role === "owner" && !switching ? [
       { href: `${organizationPath}/settings`, label: "Organization management" },
       { href: `${organizationPath}/members`, label: "Members" },
@@ -146,8 +150,8 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
     <div className="min-w-0 flex-1">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
         <div><p className="font-medium">{user.displayName}</p><p className="text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
-        <label className="flex items-center gap-2 text-sm font-medium text-stone-700">Organization
-          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
+        <label className="flex min-w-0 max-w-full items-center gap-2 text-sm font-medium text-stone-700">Organization
+          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
             {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
@@ -162,6 +166,12 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
 }
 
 function AccessReconciliation({ organizationId, refresh }: { organizationId: string; refresh: () => void }) {
-  useLiveHint(useCallback(hint => { if (organizationId && hint.organizationId === organizationId && hint.type === "reconcile") refresh(); }, [organizationId, refresh]));
+  const client = useQueryClient();
+  const session = useWorkspaceQuerySession();
+  useLiveHint(useCallback(hint => {
+    if (!organizationId || hint.organizationId !== organizationId) return;
+    if (hint.type === "reconcile") refresh();
+    if (hint.type === "teams.changed") void invalidateTeamQueries(client, session, organizationId);
+  }, [client, organizationId, refresh, session]));
   return null;
 }

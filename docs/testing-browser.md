@@ -35,6 +35,8 @@ The organization administration browser journeys disable traces and screenshots.
 
 The isolated browser runner explicitly enables manual invitation account setup in its test API. Invitation journeys cover clipboard copy, removal of the fragment from history, signed-in and newly provisioned access, revocation and owner access loss. They disable screenshots and traces for those journeys. Use synthetic identities and credentials with the disposable runner.
 
+Team journeys cover directory navigation, create validation, rename, an eligible member from a later page, and confirmed roster removal. A read-only browser observes team changes through the live workspace, and a separate journey verifies that ownership transfer removes administration controls and organization removal clears the open team view. Run them with `node tests/e2e/run.mjs --e2e-file=teams.spec.ts`. These journeys disable screenshots and traces.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

@@ -1,12 +1,28 @@
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { hasOrganizationPermission } from "../authorization/policy.js";
+import { lockMemberAccounts } from "../authorization/organization.js";
 import { authorizeProjectAccess } from "../authorization/project.js";
 import { ProjectError } from "./errors.js";
+
+type TeamPage = { after?: string; limit: number; search: string };
+const teamFields = {
+  id: true, organizationId: true, name: true, createdAt: true,
+  _count: { select: { memberships: { where: { member: { removedAt: null } } } } },
+} satisfies Prisma.TeamSelect;
+const toTeam = ({ _count, ...team }: Prisma.TeamGetPayload<{ select: typeof teamFields }>) =>
+  ({ ...team, rosterCount: _count.memberships });
+const personFields = { displayName: true, disabledAt: true } as const;
+
+function contains(search: string) {
+  return { contains: search.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
+}
 
 type Db = PrismaClient | Prisma.TransactionClient;
 const missing = () => new ProjectError(404, "NOT_FOUND", "Resource not found.");
 const denied = () => new ProjectError(403, "FORBIDDEN", "Access denied.");
 const conflict = () => new ProjectError(409, "CONFLICT", "Operation conflicts with current state.");
+const teamNameConflict = () => new ProjectError(409, "TEAM_NAME_TAKEN", "A team with this name already exists.");
+const teamChanged = () => new ProjectError(409, "TEAM_CHANGED", "The team name changed. Review the current name before trying again.");
 const canon = (v: string) => v.trim().toLowerCase();
 const key = (v: string) => v.trim().toUpperCase();
 
@@ -18,6 +34,21 @@ export function createProjectService(db: PrismaClient) {
   async function actor(tx: Db, user: string, org: string, permission?: "teams.manage" | "projects.create" | "projects.archive" | "project_grants.manage") {
     const m = await tx.membership.findFirst({ where: { organizationId: org, userId: user, removedAt: null, organization: { archivedAt: null }, user: { disabledAt: null } }, select: { id: true, role: true } });
     if (!m) throw missing(); if (permission && !hasOrganizationPermission(m.role, permission)) throw denied(); return m;
+  }
+  async function teamWriter(tx: Prisma.TransactionClient, user: string, org: string, targetId?: string) {
+    await lock(tx, org);
+    const current = await actor(tx, user, org, "teams.manage");
+    await lockMemberAccounts(tx, org, current.id, targetId);
+    return actor(tx, user, org, "teams.manage");
+  }
+  async function team(tx: Db, organizationId: string, id: string) {
+    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null }, select: teamFields });
+    if (!row) throw missing();
+    return toTeam(row);
+  }
+  async function requireTeam(tx: Db, organizationId: string, id: string) {
+    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null }, select: { id: true } });
+    if (!row) throw missing();
   }
   async function project(tx: Db, org: string, id: string) {
     const p = await tx.project.findFirst({ where: { organizationId: org, id, archivedAt: null }, select: { id: true, organizationId: true } });
@@ -32,13 +63,123 @@ export function createProjectService(db: PrismaClient) {
     return tasks.length;
   }
   return {
-    async createTeam(user: string, org: string, name: string, req: string) { try { return await db.$transaction(async tx => { await lock(tx, org); const a = await actor(tx,user,org,"teams.manage"); const n=name.trim(); const row=await tx.team.create({data:{organizationId:org,name:n,canonicalName:canon(n)},select:{id:true,organizationId:true,name:true,createdAt:true}}); await audit(tx,org,a.id,user,req,"team.created","team",row.id,{name:row.name}); return row; }); } catch(e) { if ((e as {code?:string}).code==="P2002") throw conflict(); throw e; } },
-    async listTeams(user:string,org:string,cursor?:string,limit=50) { await actor(db,user,org); return db.team.findMany({where:{organizationId:org,archivedAt:null},orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:{id:true,organizationId:true,name:true,createdAt:true}}); },
-    async getTeam(user:string,org:string,id:string) { await actor(db,user,org); const row=await db.team.findFirst({where:{organizationId:org,id,archivedAt:null},select:{id:true,organizationId:true,name:true,createdAt:true}}); if(!row)throw missing(); return row; },
-    async updateTeam(user:string,org:string,id:string,name:string,req:string) { try{return await db.$transaction(async tx=>{await lock(tx,org); const a=await actor(tx,user,org,"teams.manage"); const old=await tx.team.findFirst({where:{organizationId:org,id,archivedAt:null}}); if(!old)throw missing(); const n=name.trim(); const row=await tx.team.update({where:{id},data:{name:n,canonicalName:canon(n)},select:{id:true,organizationId:true,name:true,createdAt:true}}); await audit(tx,org,a.id,user,req,"team.updated","team",id,{name:n}); return row;});}catch(e){if((e as {code?:string}).code==="P2002")throw conflict(); throw e;} },
-    async enroll(user:string,org:string,teamId:string,memberId:string,req:string) { return db.$transaction(async tx=>{await lock(tx,org); const a=await actor(tx,user,org,"teams.manage"); const team=await tx.team.findFirst({where:{organizationId:org,id:teamId,archivedAt:null}}); if(!team)throw missing(); const member=await tx.membership.findFirst({where:{organizationId:org,id:memberId,removedAt:null,user:{disabledAt:null}}}); if(!member)throw missing(); try {const row=await tx.teamMembership.create({data:{organizationId:org,teamId,memberId},select:{teamId:true,memberId:true,joinedAt:true}}); await audit(tx,org,a.id,user,req,"team.member_enrolled","team_membership",teamId,{membershipId:memberId}); return row;}catch(e){if((e as {code?:string}).code==="P2002")throw conflict();throw e;} });},
-    async roster(user:string,org:string,teamId:string,cursor?:string,limit=50) { await actor(db,user,org); if(!await db.team.findFirst({where:{organizationId:org,id:teamId,archivedAt:null},select:{id:true}}))throw missing(); return db.teamMembership.findMany({where:{organizationId:org,teamId,member:{removedAt:null}},orderBy:{memberId:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{organizationId_teamId_memberId:{organizationId:org,teamId,memberId:cursor}}}:{}),select:{memberId:true,joinedAt:true,member:{select:{id:true,role:true,user:{select:{displayName:true}}}}}}); },
-    async unenroll(user:string,org:string,teamId:string,memberId:string,req:string) { return db.$transaction(async tx=>{await lock(tx,org);const a=await actor(tx,user,org,"teams.manage");const row=await tx.teamMembership.findFirst({where:{organizationId:org,teamId,memberId}});if(!row)throw missing();await tx.teamMembership.delete({where:{organizationId_teamId_memberId:{organizationId:org,teamId,memberId}}});await audit(tx,org,a.id,user,req,"team.member_removed","team_membership",teamId,{membershipId:memberId});});},
+    async createTeam(user: string, org: string, name: string, req: string) {
+      try {
+        return await db.$transaction(async tx => {
+          const a = await teamWriter(tx, user, org);
+          const n = name.trim();
+          const row = await tx.team.create({
+            data: { organizationId: org, name: n, canonicalName: canon(n) },
+            select: teamFields,
+          });
+          await audit(tx, org, a.id, user, req, "team.created", "team", row.id, { name: row.name });
+          return toTeam(row);
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002") throw teamNameConflict();
+        throw e;
+      }
+    },
+    async listTeams(user: string, org: string, { after, limit, search }: TeamPage) {
+      await actor(db, user, org);
+      const rows = await db.team.findMany({
+        where: { organizationId: org, archivedAt: null, id: { gt: after }, ...(search && { name: contains(search) }) },
+        orderBy: { id: "asc" }, take: limit + 1, select: teamFields,
+      });
+      return rows.map(toTeam);
+    },
+    async getTeam(user: string, org: string, id: string) {
+      await actor(db, user, org);
+      return team(db, org, id);
+    },
+    async updateTeam(user: string, org: string, id: string, name: string, expectedName: string, req: string) {
+      try {
+        return await db.$transaction(async tx => {
+          const a = await teamWriter(tx, user, org);
+          const old = await team(tx, org, id);
+          const n = name.trim();
+          if (old.name !== expectedName) throw teamChanged();
+          if (old.name === n) return old;
+          const row = await tx.team.update({
+            where: { id, organizationId: org, archivedAt: null, name: expectedName },
+            data: { name: n, canonicalName: canon(n) },
+            select: teamFields,
+          });
+          await audit(tx, org, a.id, user, req, "team.updated", "team", id, { previousName: old.name, name: n });
+          return toTeam(row);
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002") throw teamNameConflict();
+        if ((e as { code?: string }).code === "P2025") throw teamChanged();
+        throw e;
+      }
+    },
+    async enroll(user: string, org: string, teamId: string, memberId: string, req: string) {
+      try {
+        return await db.$transaction(async tx => {
+          const a = await teamWriter(tx, user, org, memberId);
+          await requireTeam(tx, org, teamId);
+          const member = await tx.membership.findFirst({
+            where: { organizationId: org, id: memberId, removedAt: null, user: { disabledAt: null } },
+            select: { id: true },
+          });
+          if (!member) throw missing();
+          const row = await tx.teamMembership.create({
+            data: { organizationId: org, teamId, memberId },
+            select: { teamId: true, memberId: true, joinedAt: true },
+          });
+          await audit(tx, org, a.id, user, req, "team.member_enrolled", "team_membership", teamId, { membershipId: memberId });
+          return row;
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002") {
+          throw new ProjectError(409, "TEAM_MEMBER_EXISTS", "This member is already on the team.");
+        }
+        throw e;
+      }
+    },
+    async roster(user: string, org: string, teamId: string, { after, limit, search }: TeamPage) {
+      await actor(db, user, org);
+      await requireTeam(db, org, teamId);
+      const rows = await db.teamMembership.findMany({
+        where: {
+          organizationId: org, teamId, memberId: { gt: after },
+          member: { removedAt: null, ...(search && { user: { displayName: contains(search) } }) },
+        },
+        orderBy: { memberId: "asc" }, take: limit + 1,
+        select: { memberId: true, joinedAt: true, member: { select: { id: true, role: true, user: { select: personFields } } } },
+      });
+      return rows.map(({ member: { user, ...member }, ...row }) =>
+        ({ ...row, member: { ...member, enabled: user.disabledAt === null, user: { displayName: user.displayName } } }));
+    },
+    async eligibleTeamMembers(user: string, org: string, teamId: string, { after, limit, search }: TeamPage) {
+      await actor(db, user, org, "teams.manage");
+      await requireTeam(db, org, teamId);
+      return db.membership.findMany({
+        where: {
+          organizationId: org, removedAt: null, id: { gt: after },
+          user: { disabledAt: null, ...(search && { displayName: contains(search) }) },
+          teamMemberships: { none: { organizationId: org, teamId } },
+        },
+        orderBy: { id: "asc" }, take: limit + 1,
+        select: { id: true, role: true, user: { select: { displayName: true } } },
+      });
+    },
+    async unenroll(user: string, org: string, teamId: string, memberId: string, req: string, expectedJoinedAt?: Date) {
+      return db.$transaction(async tx => {
+        const a = await teamWriter(tx, user, org);
+        await requireTeam(tx, org, teamId);
+        const where = { organizationId: org, teamId, memberId };
+        const removed = await tx.teamMembership.deleteMany({ where: { ...where, joinedAt: expectedJoinedAt } });
+        if (!removed.count) {
+          if (expectedJoinedAt && await tx.teamMembership.findFirst({ where, select: { joinedAt: true } })) {
+            throw new ProjectError(409, "TEAM_ROSTER_CHANGED", "Team membership changed. Review the roster before removing this member.");
+          }
+          throw missing();
+        }
+        await audit(tx, org, a.id, user, req, "team.member_removed", "team_membership", teamId, { membershipId: memberId });
+      });
+    },
     async createProject(user:string,org:string,projectKey:string,title:string,req:string) {try{return await db.$transaction(async tx=>{await lock(tx,org);const a=await actor(tx,user,org,"projects.create");const p=await tx.project.create({data:{organizationId:org,projectKey:key(projectKey),title:title.trim()},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});await tx.projectMembership.create({data:{organizationId:org,projectId:p.id,memberId:a.id}});await audit(tx,org,a.id,user,req,"project.created","project",p.id,{projectKey:p.projectKey,title:p.title,creatorGranted:true});return p;});}catch(e){if((e as {code?:string}).code==="P2002")throw conflict();throw e;}},
     async listProjects(user:string,org:string,cursor?:string,limit=50) {const a=await actor(db,user,org);return db.project.findMany({where:{organizationId:org,archivedAt:null,memberships:{some:{organizationId:org,memberId:a.id,endedAt:null,member:{removedAt:null}}}},orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});},
     async getProject(user:string,org:string,id:string) {const a=await actor(db,user,org);const p=await db.project.findFirst({where:{organizationId:org,id,archivedAt:null,memberships:{some:{organizationId:org,memberId:a.id,endedAt:null,member:{removedAt:null}}}},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});if(!p)throw missing();return p;},
