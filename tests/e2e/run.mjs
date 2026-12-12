@@ -46,7 +46,13 @@ function node(args, cwd = root, background = false) {
   if (background) { children.push(child); child.on("exit", (code, signal) => {
     if (code !== 0 && signal !== "SIGTERM") console.error(`Owned test process exited: ${args.at(-1)} (${code ?? signal})`);
   }); return child; }
-  return new Promise((done, fail) => { child.on("error", fail); child.on("exit", code => code === 0 ? done() : fail(new Error("Verification command failed"))); });
+  return new Promise((done, fail) => {
+    child.on("error", fail);
+    child.on("exit", (code, signal) => {
+      if (code === 0) done();
+      else fail(new Error(`Verification command exited with ${code ?? signal ?? "unknown status"}`));
+    });
+  });
 }
 const pause = ms => new Promise(done => setTimeout(done, ms));
 async function ready(url, child) {

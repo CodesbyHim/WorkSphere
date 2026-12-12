@@ -13,6 +13,10 @@ const toTeam = ({ _count, ...team }: Prisma.TeamGetPayload<{ select: typeof team
   ({ ...team, rosterCount: _count.memberships });
 const personFields = { displayName: true, disabledAt: true } as const;
 
+function visibleTeamOrganization(userId: string, role?: "owner"): Prisma.OrganizationWhereInput {
+  return { archivedAt: null, memberships: { some: { userId, role, removedAt: null, user: { disabledAt: null } } } };
+}
+
 function contains(search: string) {
   return { contains: search.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
 }
@@ -41,8 +45,8 @@ export function createProjectService(db: PrismaClient) {
     await lockMemberAccounts(tx, org, current.id, targetId);
     return actor(tx, user, org, "teams.manage");
   }
-  async function team(tx: Db, organizationId: string, id: string) {
-    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null }, select: teamFields });
+  async function team(tx: Db, organizationId: string, id: string, organization?: Prisma.OrganizationWhereInput) {
+    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null, organization }, select: teamFields });
     if (!row) throw missing();
     return toTeam(row);
   }
@@ -83,14 +87,14 @@ export function createProjectService(db: PrismaClient) {
     async listTeams(user: string, org: string, { after, limit, search }: TeamPage) {
       await actor(db, user, org);
       const rows = await db.team.findMany({
-        where: { organizationId: org, archivedAt: null, id: { gt: after }, ...(search && { name: contains(search) }) },
+        where: { organizationId: org, archivedAt: null, organization: visibleTeamOrganization(user),
+          id: { gt: after }, ...(search && { name: contains(search) }) },
         orderBy: { id: "asc" }, take: limit + 1, select: teamFields,
       });
       return rows.map(toTeam);
     },
     async getTeam(user: string, org: string, id: string) {
-      await actor(db, user, org);
-      return team(db, org, id);
+      return team(db, org, id, visibleTeamOrganization(user));
     },
     async updateTeam(user: string, org: string, id: string, name: string, expectedName: string, req: string) {
       try {
@@ -144,6 +148,7 @@ export function createProjectService(db: PrismaClient) {
       const rows = await db.teamMembership.findMany({
         where: {
           organizationId: org, teamId, memberId: { gt: after },
+          team: { archivedAt: null, organization: visibleTeamOrganization(user) },
           member: { removedAt: null, ...(search && { user: { displayName: contains(search) } }) },
         },
         orderBy: { memberId: "asc" }, take: limit + 1,
@@ -158,6 +163,7 @@ export function createProjectService(db: PrismaClient) {
       return db.membership.findMany({
         where: {
           organizationId: org, removedAt: null, id: { gt: after },
+          organization: { ...visibleTeamOrganization(user, "owner"), teams: { some: { id: teamId, archivedAt: null } } },
           user: { disabledAt: null, ...(search && { displayName: contains(search) }) },
           teamMemberships: { none: { organizationId: org, teamId } },
         },

@@ -20,6 +20,7 @@ async function login(page: Page, username: string) {
 }
 
 test("a user without memberships creates an organization and recovers from a settings conflict", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await login(page, "platform-admin");
   await expect(page.getByText("You do not currently belong to an organization.")).toBeVisible();
   await page.getByRole("link", { name: "Create your first organization" }).click();
@@ -35,6 +36,7 @@ test("a user without memberships creates an organization and recovers from a set
   await expect(page.getByLabel("Current organization")).toHaveValue(new URL(page.url()).pathname.split("/").at(-1)!);
   await page.getByRole("link", { name: "Organization management" }).click();
   await expect(page.getByRole("heading", { name: "Organization settings" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await name.fill("Renamed Browser Workspace");
   const slug = page.getByLabel("Organization slug");
   await slug.fill("cobalt");
@@ -58,6 +60,7 @@ test("administration navigation respects a dirty draft and owners can filter, ch
     const membershipStream = viewer.waitForResponse(response => response.url().endsWith(`/organizations/${adminId}/events`) && response.ok());
     await viewer.reload();
     await membershipStream;
+    await page.bringToFront();
     await login(page, "cobalt-owner");
     const task = `${workspace}/organizations/${cobaltId}/projects/00000000-013b-4000-8000-000000000061/tasks/00000000-013b-4000-8000-000000000081`;
     await page.goto(task);
@@ -74,6 +77,8 @@ test("administration navigation respects a dirty draft and owners can filter, ch
     await expect(page.getByLabel("Current organization")).toHaveValue(adminId);
     await page.getByRole("link", { name: "Members", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Organization members" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole("main").getByText("Administration fixture", { exact: true })).toBeVisible();
     await page.getByRole("searchbox").fill("AUDITOR@EXAMPLE.TEST");
     await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("auditor");
@@ -109,16 +114,20 @@ test("administration navigation respects a dirty draft and owners can filter, ch
 });
 
 test("ownership transfer checks the current password and reconciles an open owner tab", async ({ page, context }) => {
-  await login(page, "cobalt-owner");
+  // This two-tab journey exercises one account across both tabs and uses its own real limiter budget.
+  await login(page, "transfer-owner");
   await page.goto(`${admin}/members`);
   const otherTab = await context.newPage();
-  const stream = otherTab.waitForResponse(response => response.url().endsWith(`/organizations/${adminId}/events`) && response.ok());
+  const stream = otherTab.waitForResponse(response => response.url().endsWith(`/organizations/${adminId}/events`), { timeout: 10_000 });
   await otherTab.goto(`${admin}/invitations`);
-  await stream;
+  await otherTab.bringToFront();
+  expect((await stream).status()).toBe(200);
+  await otherTab.setViewportSize({ width: 390, height: 844 });
   await otherTab.getByLabel("Recipient email").fill("ownership-loss-invitation@example.test");
   await otherTab.getByRole("button", { name: "Create invitation" }).click();
   await expect(otherTab.getByRole("row", { name: /ownership-loss-invitation@example.test/ })).toBeVisible();
   await expect(otherTab.getByRole("button", { name: "Copy invitation link" })).toBeVisible();
+  expect(await otherTab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("button", { name: "Transfer ownership to willow-owner" }).click();
   const confirmation = page.getByRole("dialog", { name: "Transfer ownership" });
   await expect(confirmation.getByText(/your role will change to manager/)).toBeVisible();
@@ -129,6 +138,7 @@ test("ownership transfer checks the current password and reconciles an open owne
   await password.fill(process.env.E2E_PASSWORD!);
   await confirmation.getByRole("button", { name: "Confirm ownership transfer" }).click();
   await expect(page.getByText("Ownership transferred to willow-owner. Your role is now manager.")).toBeVisible();
+  await otherTab.bringToFront();
   await expect(otherTab.getByRole("row", { name: /ownership-loss-invitation@example.test/ })).toHaveCount(0);
   await expect(otherTab.getByRole("button", { name: "Copy invitation link" })).toHaveCount(0);
   await expect(otherTab.getByRole("link", { name: "Invitations", exact: true })).toHaveCount(0);

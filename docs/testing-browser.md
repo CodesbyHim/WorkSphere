@@ -35,7 +35,9 @@ The organization administration browser journeys disable traces and screenshots.
 
 The isolated browser runner explicitly enables manual invitation account setup in its test API. Invitation journeys cover clipboard copy, removal of the fragment from history, signed-in and newly provisioned access, revocation and owner access loss. They disable screenshots and traces for those journeys. Use synthetic identities and credentials with the disposable runner.
 
-Team journeys cover directory navigation, create validation, rename, an eligible member from a later page, and confirmed roster removal. A read-only browser observes team changes through the live workspace, and a separate journey verifies that ownership transfer removes administration controls and organization removal clears the open team view. Run them with `node tests/e2e/run.mjs --e2e-file=teams.spec.ts`. These journeys disable screenshots and traces.
+Team journeys cover directory navigation, create validation, rename, an eligible member from a later page, and confirmed roster removal. A read-only browser observes team changes through the live workspace, and a separate journey verifies that ownership transfer removes administration controls and organization removal clears the open team view. The 390 px check uses an independently created long organization name. The administration journeys also exercise settings, membership and invitation controls at 390 px. Run the team journeys with `node tests/e2e/run.mjs --e2e-file=teams.spec.ts`. These journeys disable screenshots and traces.
+
+The project, milestone and task browser journey checks that project and task creation preserve the document and that GET requests avoid HTTP 429. Its diagnostics record method, status, a route label and the stream retry interval without recording the organization ID, headers containing credentials, query strings or bodies. The creation and two-tab transfer journeys use dedicated synthetic owners and the normal Redis limits. Run the complete suite when investigating establishment quotas because other journeys can reuse the same account within a quota window.
 
 ## Historical verification
 

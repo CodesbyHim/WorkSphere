@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/auth-client";
 import WorkspacePage from "./page";
 import { WorkspaceShell } from "./workspace-shell";
 import { workspaceKeys } from "./workspace-query";
+import { LiveEvents } from "./live-events";
 
 const { apiRequest, logout, verifyWorkspace, getSessionGeneration } = vi.hoisted(() => ({
   apiRequest: vi.fn(), logout: vi.fn(), verifyWorkspace: vi.fn(), getSessionGeneration: vi.fn(),
@@ -31,6 +32,35 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 afterEach(() => cleanup());
+
+it("keeps a rejected event stream in cooldown across focus changes", async () => {
+  vi.useFakeTimers();
+  const connections: RejectedStream[] = [];
+  class RejectedStream {
+    static CLOSED = 2;
+    readyState = RejectedStream.CLOSED;
+    onerror?: () => void;
+    addEventListener() {}
+    close() {}
+    constructor() { connections.push(this); }
+  }
+  vi.stubGlobal("EventSource", RejectedStream);
+  apiRequest.mockResolvedValue({});
+  try {
+    const view = render(<LiveEvents organizationId={acme.id} membershipId={acme.membership.id} onAccess={vi.fn()}>Workspace</LiveEvents>);
+    expect(connections).toHaveLength(1);
+    connections[0].onerror?.();
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(connections).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connections).toHaveLength(2);
+    view.unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(connections).toHaveLength(2);
+  } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+});
 
 it("shows owner navigation and project data returned for the active organization", async () => {
   apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?")

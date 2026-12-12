@@ -112,6 +112,27 @@ it("keeps the organization list shape compatible while scoping membership role d
   expect((await service.list(users.platformAdmin)).length).toBe(0);
 });
 
+it("binds discovery cursors to the caller and keeps paging after boundary access is lost", async () => {
+  const user = await addUser();
+  const pair = await Promise.all([createOrg(user.id), createOrg(user.id)]);
+  const [first, second] = pair.sort((left, right) => left.id.localeCompare(right.id));
+  const base = "/api/v1/organizations?limit=1";
+  actingUser = user.id;
+  try {
+    const page = await read(base).expect(200);
+    expect(page.body.data.map(({ id }: { id: string }) => id)).toEqual([first.id]);
+    const next = `${base}&cursor=${page.body.nextCursor}`;
+    await read(`${base}&cursor=${organizations.willow}`).expect(400);
+    await read(`/api/v1/organizations?limit=2&cursor=${page.body.nextCursor}`).expect(400);
+    await read(`${base}&limit=2`).expect(400);
+    actingUser = users.willowOwner;
+    await read(next).expect(400);
+    actingUser = user.id;
+    await prisma.organization.update({ where: { id: first.id }, data: { archivedAt: new Date() } });
+    expect((await read(next).expect(200)).body).toMatchObject({ data: [{ id: second.id }], nextCursor: null });
+  } finally { actingUser = users.owner; }
+});
+
 it("allows owner membership changes and denies managers and auditors", async () => {
   const candidate = await addUser(); const member = await addMember(organizations.cobalt, candidate.id);
   await service.changeRole(users.owner, organizations.cobalt, member.id, "auditor", review(member), "membership-integration");
@@ -233,6 +254,8 @@ it("lists effective states, protects tenant scope and retires expired offers onl
   const next = await read(`${base}?limit=1&cursor=${page.body.nextCursor}`).expect(200);
   expect(next.body.data[0].id).not.toBe(page.body.data[0].id);
   expect(next.body.nextCursor).toBeNull();
+  await read(`/api/v1/organizations/${other.id}/invitations?limit=1&cursor=${page.body.nextCursor}`).expect(400);
+  await read(`${base}?limit=1&cursor=${organizations.willow}`).expect(400);
 });
 
 it("projects invalid sponsor and legacy owner-role offers as revoked without rewriting them", async () => {
@@ -426,6 +449,7 @@ it("exercises endpoint authentication, CSRF, validation, isolation and owner aut
   await request(noAuth).get("/api/v1/organizations").expect(401);
   await request(app).post("/api/v1/organizations").set("Origin", origin).set("Cookie", "ws_access=fake").send({ name: "CSRF test" }).expect(403);
   await mutation("post", "/api/v1/organizations").send({ name: "" }).expect(400);
+  await mutation("post", "/api/v1/organizations").send({ name: "Invalid\0name" }).expect(400);
   const created = await mutation("post", "/api/v1/organizations").send({ name: `API ${randomUUID()}` }).expect(201);
   const orgId = created.body.organization.id as string;
   const listed = await request(app).get("/api/v1/organizations").set("Cookie", "ws_access=fake").expect(200);
@@ -472,6 +496,32 @@ it("creates the first organization and authorizes, validates and audits settings
   } finally { actingUser = users.owner; }
 });
 
+it("waits for account availability before changing settings or removing the remaining enabled owner", async () => {
+  const { org, actor, target } = await transferFixture("owner");
+  const disableBefore = async (userId: string, write: () => Promise<unknown>) => {
+    let result: Promise<unknown> | undefined;
+    await prisma.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      await tx.user.update({ where: { id: userId }, data: { disabledAt: new Date() } });
+      result = write().catch(error => error);
+      await expect.poll(async () => {
+        const [{ blocked }] = await tx.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pg_stat_activity.pid))
+        ) AS blocked`;
+        return blocked;
+      }).toBe(true);
+    });
+    return result;
+  };
+  expect(await disableBefore(target.userId, () => service.remove(actor.userId, org.id, actor.id, review(actor), "owner-disable-race")))
+    .toMatchObject({ status: 409 });
+  expect(await disableBefore(actor.userId, () => service.update(actor.userId, org.id, { name: "Denied change" }, "settings-disable-race")))
+    .toMatchObject({ status: 404 });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: actor.id } })).toMatchObject({ removedAt: null, role: "owner" });
+  expect(await prisma.organization.findUniqueOrThrow({ where: { id: org.id } })).toMatchObject({ name: org.name });
+  expect(await prisma.auditEvent.count({ where: { requestId: { in: ["owner-disable-race", "settings-disable-race"] } } })).toBe(0);
+});
+
 it("filters the owner directory before stable pagination and rejects invalid cursor scopes", async () => {
   const org = await createOrg();
   const other = await createOrg();
@@ -492,7 +542,7 @@ it("filters the owner directory before stable pagination and rejects invalid cur
   expect(Object.keys(rows[0].user).sort()).toEqual(["displayName", "normalizedEmail"]);
   expect(second.body.nextCursor).toBeNull();
   expect((await read(`${path}?search=%25`).expect(200)).body.data).toEqual([]);
-  for (const query of ["cursor=bad", "limit=101", "limit=1&limit=2", "role=admin", `search=${"x".repeat(121)}`,
+  for (const query of ["cursor=bad", "limit=101", "limit=1&limit=2", "role=admin", "search=invalid%00text", `search=${"x".repeat(121)}`,
     `limit=2&role=member&search=search&cursor=${cursor}`, `limit=1&role=auditor&search=search&cursor=${cursor}`,
     `limit=1&role=member&search=other&cursor=${cursor}`]) {
     await read(`${path}?${query}`).expect(400);

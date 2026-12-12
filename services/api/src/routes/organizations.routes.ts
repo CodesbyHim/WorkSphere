@@ -6,7 +6,7 @@ import type { ApiEnvironment } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 import { createOrganizationService, DomainError } from "../organizations/service.js";
-import { memberCursor, memberListQuery, memberReview } from "../organizations/membership-contract.js";
+import { memberCursor, memberListQuery, memberReview, organizationPageCursor, organizationPageQuery } from "../organizations/membership-contract.js";
 import { roles } from "../authorization/policy.js";
 import { invitationAcceptance, invitationCreation } from "../organizations/invitation-contract.js";
 import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
@@ -16,7 +16,8 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
   { redis, ensureRedisReady }: Pick<AuthDependencies, "redis" | "ensureRedisReady">,
   publish?: PublishAccessChange) {
   const router = Router(); const service = createOrganizationService(prisma); const auth = requireAuthentication(sessions);
-  const name = z.string().trim().min(1).max(120); const params = z.object({ organizationId: z.string().uuid() });
+  const name = z.string().trim().min(1).max(120).refine(value => !value.includes("\0"));
+  const params = z.object({ organizationId: z.string().uuid() });
   const body = <T>(schema: z.ZodType<T>, req: Request, res: Response): T | null => {
     const parsed = schema.safeParse(req.body); if (!parsed.success) { res.status(400).json({ error: { code: "INVALID_BODY", message: "Request body is invalid.", requestId: res.getHeader("X-Request-Id") } }); return null; } return parsed.data;
   };
@@ -27,8 +28,16 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
   const user = (res: Response): string => res.locals.auth.identity.id; const requestId = (res: Response) => String(res.getHeader("X-Request-Id"));
   const orgId = (req: Request) => { const p = params.safeParse(req.params); if (!p.success) throw new DomainError(404, "NOT_FOUND", "Resource not found."); return p.data.organizationId.toLowerCase(); };
   const uuidParam = (req: Request, key: string) => { const p = z.string().uuid().safeParse(req.params[key]); if (!p.success) throw new DomainError(404, "NOT_FOUND", "Resource not found."); return p.data; };
-  const page = (req: Request) => ({ cursor: typeof req.query.cursor === "string" && z.string().uuid().safeParse(req.query.cursor).success ? req.query.cursor : undefined,
-    limit: Math.min(100, Math.max(1, Number.isInteger(Number(req.query.limit)) ? Number(req.query.limit) : 50)) });
+  const page = (req: Request, scope: readonly string[]) => {
+    const parsed = organizationPageQuery.safeParse(req.query);
+    const invalid = () => new DomainError(400, "INVALID_QUERY", "Query parameters or page cursor are invalid.");
+    if (!parsed.success) throw invalid();
+    const { cursor, limit } = parsed.data;
+    const cursors = organizationPageCursor(config.AUTH_JWT_SECRET, [...scope, limit]);
+    const after = cursor ? cursors.decode(cursor) : undefined;
+    if (cursor && !after) throw invalid();
+    return { after, limit, encode: cursors.encode };
+  };
   const accessChanged = (organizationId: string) => publish?.({ version: 1, type: "access.changed", organizationId });
   const invitationLimit = async (res: Response, key: string, max: number) => {
     let allowed: boolean;
@@ -53,9 +62,9 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     }
     next();
   });
-  router.get("/", run(async (req, res) => { const p = page(req); const rows = await service.list(user(res), p.cursor, p.limit); return {
+  router.get("/", run(async (req, res) => { const p = page(req, ["organization-directory:v1", user(res)]); const rows = await service.list(user(res), p.after, p.limit); return {
     data: rows.slice(0, p.limit).map(({ memberships, ...organization }) => ({ ...organization, membership: memberships[0] ?? null })),
-    nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null,
+    nextCursor: rows.length > p.limit ? p.encode(rows[p.limit - 1].id) : null,
   }; }));
   router.post("/", run(async (req, res) => { const b = body(z.object({ name }).strict(), req, res); if (!b) return; return { organization: await service.create(user(res), b.name, requestId(res)) }; }, 201));
   router.get("/:organizationId", run(async (req, res) => ({ organization: await service.get(user(res), orgId(req)) })));
@@ -110,10 +119,10 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     return { membership };
   }));
   router.get("/:organizationId/invitations", run(async (req, res) => {
-    const p = page(req);
-    if (req.query.cursor !== undefined && !p.cursor) throw new DomainError(400, "INVALID_QUERY", "Invitation cursor is invalid.");
-    const rows = await service.invitations(user(res), orgId(req), p.cursor, p.limit);
-    return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1].id : null };
+    const organizationId = orgId(req);
+    const p = page(req, ["invitation-directory:v1", organizationId]);
+    const rows = await service.invitations(user(res), organizationId, p.after, p.limit);
+    return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? p.encode(rows[p.limit - 1].id) : null };
   }));
   router.post("/:organizationId/invitations", run(async (req, res) => {
     const input = body(invitationCreation, req, res);

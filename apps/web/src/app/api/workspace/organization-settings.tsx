@@ -33,7 +33,7 @@ function SettingsForm({ organization }: { organization: OrganizationDetail }) {
   const session = useWorkspaceQuerySession();
   const busy = useRef(false);
   const [saved, setSaved] = useState(false);
-  const { register, handleSubmit, reset, setError, formState: { errors, isDirty, isSubmitting } } =
+  const { register, handleSubmit, reset, setError, formState: { dirtyFields, errors, isDirty, isSubmitting } } =
     useForm<SettingsValues>({ resolver: zodResolver(settingsSchema(slug)), defaultValues: { name, slug } });
   const lastLoaded = useRef({ name, slug });
   useEffect(() => {
@@ -51,8 +51,8 @@ function SettingsForm({ organization }: { organization: OrganizationDetail }) {
     try {
       await handleSubmit(async values => {
         const changed = {
-          ...(values.name !== name ? { name: values.name } : {}),
-          ...(values.slug !== slug ? { slug: values.slug } : {}),
+          ...(dirtyFields.name && values.name !== name ? { name: values.name } : {}),
+          ...(dirtyFields.slug && values.slug !== slug ? { slug: values.slug } : {}),
         };
         if (!Object.keys(changed).length) { reset({ name, slug }); return; }
         try {

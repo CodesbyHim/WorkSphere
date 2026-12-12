@@ -123,6 +123,27 @@ it("paginates eligible people and roster with minimal fields, and preserves disa
   } finally { acting = owner; }
 });
 
+it("rechecks current ownership in the team candidate query after the initial role check", async () => {
+  const formerOwner = await addMember("owner");
+  const team = await projects.createTeam(owner, org, randomUUID(), "candidate-ownership-race");
+  const marker = randomUUID();
+  const candidate = await addMember();
+  await prisma.user.update({ where: { id: candidate.userId }, data: { displayName: marker } });
+  const filters = { limit: 10, search: marker };
+  expect(await projects.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).toMatchObject([{ id: candidate.id }]);
+  const concurrent = prisma.$extends({ query: { membership: {
+    async findMany({ args, query }) {
+      await organizations.changeRole(owner, org, formerOwner.id, "manager", {
+        role: "owner", joinedAt: formerOwner.joinedAt.toISOString(), enabled: true,
+      }, "candidate-ownership-race");
+      return query(args);
+    },
+  } } });
+  const read = createProjectService(concurrent as unknown as PrismaClient);
+  expect(await read.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).toEqual([]);
+  await expect(projects.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).rejects.toMatchObject({ status: 403 });
+});
+
 it("keeps roster writes and audits atomic and preserves grants, tasks and unrelated roster entries", async () => {
   const target = await addMember();
   const team = await projects.createTeam(owner, org, randomUUID(), "team-atomicity");

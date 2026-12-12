@@ -31,6 +31,8 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
     if (!organizationId) return;
     let stopped = false, stream: EventSource | null = null, retry: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    let reconnectAt = 0;
+    const lifetime = new AbortController();
     const pending = new Map<string, Hint>();
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const emit = (hint: Hint) => {
@@ -42,7 +44,10 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
     };
     const reconcile = () => { if (!stopped && document.visibilityState !== "hidden") emit({ type: "reconcile", organizationId }); };
     const connect = () => {
-      if (stopped || typeof EventSource === "undefined" || document.visibilityState === "hidden" || !navigator.onLine) return;
+      clearTimeout(retry);
+      if (stopped || stream || typeof EventSource === "undefined" || document.visibilityState === "hidden" || !navigator.onLine) return;
+      const remaining = reconnectAt - Date.now();
+      if (remaining > 0) { retry = setTimeout(connect, remaining); return; }
       const current = new EventSource(`/api/v1/organizations/${organizationId}/events`);
       stream = current;
       current.onopen = () => { if (stopped || stream !== current) return; attempt = 0; reconcile(); };
@@ -57,16 +62,22 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
       });
       current.onerror = () => {
         if (stopped || stream !== current) return;
+        // Native EventSource hides HTTP status and Retry-After. A terminal failure
+        // may be a rejected handshake, so wait at least the longest server limit.
+        const terminal = current.readyState === EventSource.CLOSED;
         current.close(); stream = null;
-        reconcile();
-        void apiRequest("auth/me").catch(() => undefined);
+        if (attempt === 0) {
+          reconcile();
+          void apiRequest("auth/me", "GET", undefined, { signal: lifetime.signal }).catch(() => undefined);
+        }
         const delay = Math.min(30_000, 1000 * 2 ** Math.min(attempt++, 5));
-        retry = setTimeout(connect, delay / 2 + Math.random() * delay / 2);
+        reconnectAt = Date.now() + (terminal ? 60_000 : 0) + delay / 2 + Math.random() * delay / 2;
+        connect();
       };
     };
-    const recover = () => { if (document.visibilityState === "hidden") { stream?.close(); stream = null; clearTimeout(retry); return; } reconcile(); if (!stream) { clearTimeout(retry); connect(); } };
     const offline = () => { stream?.close(); stream = null; clearTimeout(retry); };
-    const ended = () => { stopped = true; offline(); pending.clear(); };
+    const recover = () => { if (document.visibilityState === "hidden") { offline(); return; } reconcile(); connect(); };
+    const ended = () => { stopped = true; offline(); lifetime.abort(); pending.clear(); };
     connect();
     const interval = setInterval(reconcile, 60_000);
     document.addEventListener("visibilitychange", recover);
@@ -74,7 +85,7 @@ export function LiveEvents({ organizationId, membershipId, onAccess, children }:
     window.addEventListener("online", recover);
     window.addEventListener("offline", offline);
     window.addEventListener("worksphere-session-ended", ended);
-    return () => { stopped = true; offline(); clearInterval(interval); clearTimeout(flushTimer); pending.clear();
+    return () => { ended(); clearInterval(interval); clearTimeout(flushTimer);
       document.removeEventListener("visibilitychange", recover); window.removeEventListener("online", recover);
       window.removeEventListener("focus", recover);
       window.removeEventListener("offline", offline); window.removeEventListener("worksphere-session-ended", ended); };

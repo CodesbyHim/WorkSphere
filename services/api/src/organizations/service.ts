@@ -132,7 +132,9 @@ export function createOrganizationService(db: Db) {
       const slug = slugify(name);
       if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization name is invalid.");
       try { return await db.$transaction(async tx => {
-        if (!await tx.user.findFirst({ where: { id: userId, disabledAt: null }, select: { id: true } })) throw missing();
+        const enabled = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users
+          WHERE id = ${userId}::uuid AND disabled_at IS NULL FOR SHARE`;
+        if (!enabled.length) throw missing();
         const org = await tx.organization.create({ data: { name: name.trim(), slug } });
         const member = await tx.membership.create({ data: { organizationId: org.id, userId, role: "owner" } });
         await audit(tx, org.id, member.id, userId, reqId, "organization.created", "organization", org.id, { name: org.name, slug });
@@ -140,8 +142,9 @@ export function createOrganizationService(db: Db) {
       }); } catch (e) { if ((e as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use."); throw e; }
     },
     async list(userId: string, cursor?: string, limit = 50) {
-      return db.organization.findMany({ where: { archivedAt: null, memberships: { some: { userId, removedAt: null, user: { disabledAt: null } } } },
-        orderBy: { id: "asc" }, take: limit + 1, ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      return db.organization.findMany({ where: { archivedAt: null, id: cursor ? { gt: cursor } : undefined,
+        memberships: { some: { userId, removedAt: null, user: { disabledAt: null } } } },
+        orderBy: { id: "asc" }, take: limit + 1,
         select: { id: true, name: true, slug: true, createdAt: true,
           memberships: { where: { userId, removedAt: null }, take: 1, select: { id: true, role: true } } } });
     },
@@ -156,7 +159,11 @@ export function createOrganizationService(db: Db) {
       return { id: org.id, name: org.name, slug: org.slug, createdAt: org.createdAt, membership };
     },
     async update(userId: string, id: string, changes: { name?: string; slug?: string }, reqId: string) {
-      return db.$transaction(async tx => { await lock(tx, id); const a = await actor(tx, userId, id);
+      return db.$transaction(async tx => {
+        await lock(tx, id);
+        const initial = await actor(tx, userId, id);
+        await lockMemberAccounts(tx, id, initial.id);
+        const a = await actor(tx, userId, id);
         const data = { ...(changes.name ? { name: changes.name.trim() } : {}), ...(changes.slug ? { slug: slugify(changes.slug) } : {}) };
         if (data.slug === "") throw new DomainError(400, "INVALID_BODY", "Organization slug is invalid.");
         const org = await tx.organization.update({ where: { id }, data, select: organizationFields });
@@ -203,7 +210,7 @@ export function createOrganizationService(db: Db) {
       return db.$transaction(async tx => {
         await lock(tx, id);
         const initial = await actor(tx, userId, id);
-        await lockMemberAccounts(tx, id, initial.id, memberId);
+        await lockMemberAccounts(tx, id, initial.id, memberId, initial.id === memberId);
         const a = await actor(tx, userId, id);
         const target = await reviewedTarget(tx, id, memberId, expected);
         if (target.role === "owner" && a.id === target.id && !await tx.membership.findFirst({

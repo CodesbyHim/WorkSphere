@@ -10,18 +10,26 @@ export const memberReview = z.strictObject({
 });
 export type MemberReview = z.infer<typeof memberReview>;
 
-export const memberListQuery = z.strictObject({
+const pageFields = {
   cursor: z.string().regex(/^[a-f0-9-]{36}\.[A-Za-z0-9_-]{43}$/).optional(),
-  search: z.string().max(120).trim().transform(value => value.toLowerCase()).default(""),
-  role: z.enum(roles).optional(),
   limit: z.string().regex(/^(?:[1-9][0-9]?|100)$/).transform(Number).optional().transform(value => value ?? 50),
+};
+export const organizationPageQuery = z.strictObject(pageFields);
+export const memberListQuery = z.strictObject({
+  ...pageFields,
+  search: z.string().max(120).refine(value => !value.includes("\0")).trim().transform(value => value.toLowerCase()).default(""),
+  role: z.enum(roles).optional(),
 });
 type MemberListQuery = z.infer<typeof memberListQuery>;
 
 export function memberCursor(secret: string, organizationId: string, { search, role, limit }: MemberListQuery) {
+  return organizationPageCursor(secret, ["membership-directory:v1", organizationId, search, role ?? "", limit]);
+}
+
+export function organizationPageCursor(secret: string, scope: readonly (string | number)[]) {
   function sign(id: string) {
     return createHmac("sha256", Buffer.from(secret, "base64url"))
-      .update(JSON.stringify(["membership-directory:v1", organizationId, search, role ?? "", limit, id]))
+      .update(JSON.stringify([...scope, id]))
       .digest("base64url");
   }
   return {

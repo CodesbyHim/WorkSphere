@@ -14,11 +14,13 @@ export interface OrganizationContext {
   readonly role: OrganizationRole;
 }
 
-export async function lockMemberAccounts(tx: Prisma.TransactionClient, organizationId: string, actorId: string, targetId = actorId) {
+export async function lockMemberAccounts(tx: Prisma.TransactionClient, organizationId: string, actorId: string, targetId = actorId,
+  includeOwners = false) {
   // Keep account availability stable until commit. Call after locking the organization.
   await tx.$queryRaw`SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id
     WHERE m.organization_id = ${organizationId}::uuid AND m.removed_at IS NULL
-      AND m.id IN (${actorId}::uuid, ${targetId}::uuid) ORDER BY u.id FOR SHARE OF u`;
+      AND (m.id IN (${actorId}::uuid, ${targetId}::uuid) OR (${includeOwners} AND m.role = 'owner'))
+    ORDER BY u.id FOR SHARE OF u`;
 }
 
 export function createOrganizationAuthorization(prisma: PrismaClient) {

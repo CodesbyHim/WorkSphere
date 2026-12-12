@@ -42,6 +42,7 @@ export function MemberConfirmation({ action, organization, close, completed, fal
   const cancel = useRef<HTMLButtonElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
+  const removed = useRef(false);
   const [busy, setBusy] = useState(false);
   const [requiresReview, setRequiresReview] = useState(false);
   const [role, setRole] = useState<WorkspaceRole>(member.role);
@@ -55,7 +56,7 @@ export function MemberConfirmation({ action, organization, close, completed, fal
     cancel.current?.focus();
     return () => {
       modal?.close();
-      if (trigger.isConnected) trigger.focus();
+      if (!removed.current && trigger.isConnected) trigger.focus();
       else fallbackFocus.current?.focus();
     };
   }, [trigger, fallbackFocus]);
@@ -89,6 +90,7 @@ export function MemberConfirmation({ action, organization, close, completed, fal
         });
       }
       if (session.generation !== getSessionGeneration()) return;
+      if (kind === "remove") removed.current = true;
       const message = kind === "transfer" ? `Ownership transferred to ${member.user.displayName}. Your role is now manager.`
         : kind === "remove" ? `${member.user.displayName} was removed from the organization.`
           : `${member.user.displayName}’s role changed to ${role}.`;

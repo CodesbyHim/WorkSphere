@@ -23,7 +23,10 @@ function addWorkflowDiagnostics(page: Page) {
   page.on("response", response => {
     const path = new URL(response.url()).pathname;
     if (response.status() >= 400) {
-      events.push({ type: "http-response", detail: `${response.request().method()} ${response.status()}` });
+      const endpoint = /^\/api\/v1\/organizations\/[^/]+\/events$/.test(path) ? "organization events" : "other endpoint";
+      const retryAfter = response.headers()["retry-after"];
+      const retry = retryAfter === "30" || retryAfter === "60" ? ` (Retry-After ${retryAfter}s)` : "";
+      events.push({ type: "http-response", detail: `${response.request().method()} ${response.status()} ${endpoint}${retry}` });
     }
     if (response.request().method() === "POST") {
       const operation = path.endsWith("/projects") ? "project" : path.endsWith("/milestones") ? "milestone" : path.endsWith("/tasks") ? "task" : undefined;
@@ -231,7 +234,8 @@ test("tenant isolation and organization switching", async ({ page }) => {
 test("owner creates project, milestone and task; desktop/mobile and keyboard", async ({ page }, testInfo) => {
   const events = addWorkflowDiagnostics(page);
   try {
-    await login(page, "cobalt-owner");
+    await login(page, "workflow-owner");
+    await page.evaluate(() => { Reflect.set(window, "workflowNavigationMarker", true); });
     await page.getByRole("link", { name: "Projects", exact: true }).click();
     await page.getByRole("link", { name: "New project", exact: true }).click();
     await page.getByLabel("Project key", { exact: true }).fill("BROWSER");
@@ -254,6 +258,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
     expect((await taskCreated).status()).toBe(201);
     await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
     await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => Reflect.get(window, "workflowNavigationMarker"))).toBe(true);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -264,7 +269,10 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.getByRole("button", { name: "Cancel editing" }).click();
     }
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
+    await expect(page.getByRole("link", { name: /Browser project/ })).toBeVisible();
     console.log(`Workflow diagnostics: ${JSON.stringify(events)}`);
+    expect(events.filter(event => event.type === "http-response" && event.detail.startsWith("GET 429"))).toEqual([]);
   } catch (error) {
     await attachWorkflowDiagnostics(page, testInfo, events);
     throw error;

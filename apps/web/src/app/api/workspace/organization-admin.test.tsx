@@ -52,6 +52,23 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("sends only the field edited locally after an organization settings refresh", async () => {
+  const fallback = apiRequest.getMockImplementation()!;
+  const remote = { ...organization, slug: "concurrent-slug" };
+  renderWorkspace(<OrganizationSettings organizationId={organization.id} />);
+  const name = await screen.findByRole("textbox", { name: "Organization name" });
+  fireEvent.change(name, { target: { value: "Owner's draft" } });
+  apiRequest.mockImplementation(async (path: string, method?: string) => {
+    if (path === "organizations/org-1") return { organization: method === "PATCH" ? { ...remote, name: "Owner's draft" } : remote };
+    return fallback(path);
+  });
+  await act(async () => client.invalidateQueries({ queryKey: workspaceKeys.detail(session, organization.id) }));
+  expect(await screen.findByText("concurrent-slug")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await screen.findByText("Organization settings saved.");
+  expect(apiRequest).toHaveBeenCalledWith("organizations/org-1", "PATCH", { name: "Owner's draft" });
+});
+
 it("offers first-organization creation, refreshes discovery, selects and navigates to the confirmed tenant", async () => {
   let created = false;
   apiRequest.mockImplementation(async (path: string, method: string) => {

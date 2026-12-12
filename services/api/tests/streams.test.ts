@@ -63,7 +63,10 @@ it("closes a stream on revoked session or membership and blocks revoked project 
   const h = harness(), a = h.response(); h.streams.open(h.req as never, a as never, org);
   h.revokeGrant();
   h.emit({ version: 1, type: "tasks.changed", organizationId: org, projectId: project, taskId: task });
-  await pause(); expect(a.ended).toBe(true); expect(a.writes).toHaveLength(1);
+  await pause(); expect(a.ended).toBe(false); expect(a.writes).toHaveLength(1);
+  h.emit({ version: 1, type: "teams.changed", organizationId: org });
+  await pause(); expect(a.writes[1]).toContain('"teams.changed"');
+  a.emit("close");
   const b = h.response(); h.streams.open(h.req as never, b as never, org);
   h.revokeSession();
   h.emit({ version: 1, type: "notifications.changed", organizationId: org, projectId: project,
@@ -98,7 +101,7 @@ it("rechecks a queued access change after an in-flight task hint", async () => {
     await pause();
     expect(response.writes.slice(1)).toHaveLength(2);
     expect(response.writes[2]).toContain(JSON.stringify(changed));
-    expect(response.ended).toBe(true);
+    expect(response.ended).toBe(false);
   } finally { h.streams.close(); }
 });
 

@@ -86,12 +86,13 @@ test("a workspace owner creates and renames a team, manages a later-page candida
 });
 
 test("ownership transfer closes roster administration and organization removal clears the open team view", async ({ page, context, browser }) => {
-  await login(page, "cobalt-owner");
+  await login(page, "transfer-owner");
   await page.goto(`${org}/members`);
   const tab = await context.newPage();
-  const stream = tab.waitForResponse(response => response.url().endsWith(`${server}/events`) && response.ok());
+  const stream = tab.waitForResponse(response => response.url().endsWith(`${server}/events`), { timeout: 10_000 });
   await tab.goto(`${org}/teams/${id(43)}`);
-  await stream;
+  await tab.bringToFront();
+  expect((await stream).status()).toBe(200);
   await tab.getByRole("button", { name: "Add team member" }).click();
   const picker = tab.getByRole("region", { name: "Add team member" });
   await expect(picker.getByRole("button", { name: "Add willow-owner" })).toBeVisible();
@@ -99,6 +100,7 @@ test("ownership transfer closes roster administration and organization removal c
   const dialog = page.getByRole("dialog", { name: "Transfer ownership" });
   await dialog.getByLabel("Current password").fill(process.env.E2E_PASSWORD!);
   await dialog.getByRole("button", { name: "Confirm ownership transfer" }).click();
+  await tab.bringToFront();
   await expect(tab.getByLabel("Current organization").locator("option:checked")).toHaveText("Team workspace · manager");
   await expect(picker).toHaveCount(0);
   await expect(tab.getByRole("button", { name: "Rename team" })).toHaveCount(0);
@@ -109,8 +111,9 @@ test("ownership transfer closes roster administration and organization removal c
     const newOwner = await successor.newPage();
     await login(newOwner, "willow-owner");
     await newOwner.goto(`${org}/members`);
-    await newOwner.getByRole("button", { name: "Remove cobalt-owner" }).click();
+    await newOwner.getByRole("button", { name: "Remove Transfer owner" }).click();
     await newOwner.getByRole("button", { name: "Confirm removal" }).click();
+    await tab.bringToFront();
     await expect(tab.getByText("This organization is no longer available.")).toBeVisible();
     await expect(tab.getByRole("heading", { name: "Permissions roster" })).toHaveCount(0);
   } finally { await successor.close(); }

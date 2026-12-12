@@ -18,8 +18,16 @@ try {
   const administration = await db.organization.create({ data: {
     id: id(3), name: "Administration fixture", slug: "administration-fixture",
   } });
+  const transferOwner = await db.user.create({ data: {
+    normalizedEmail: "transfer-owner@example.test", displayName: "Transfer owner", passwordHash,
+  } });
+  const workflowOwner = await db.user.create({ data: {
+    normalizedEmail: "workflow-owner@example.test", displayName: "Workflow owner", passwordHash,
+  } });
   await db.membership.createMany({ data: [
+    { organizationId: id(1), userId: workflowOwner.id, role: "owner" },
     { organizationId: administration.id, userId: id(11), role: "owner" },
+    { organizationId: administration.id, userId: transferOwner.id, role: "owner" },
     { organizationId: administration.id, userId: id(13), role: "member" },
     { organizationId: administration.id, userId: id(14), role: "auditor" },
     { organizationId: administration.id, userId: id(12), role: "member" },
@@ -30,6 +38,7 @@ try {
   await db.membership.createMany({ data: [
     { id: id(121), organizationId: teamWorkspace.id, userId: id(11), role: "owner" },
     { id: id(122), organizationId: teamWorkspace.id, userId: id(12), role: "member" },
+    { id: id(123), organizationId: teamWorkspace.id, userId: transferOwner.id, role: "owner" },
   ] });
   const teamCandidates = Array.from({ length: 26 }, (_, i) => ({
     userId: id(200 + i), membershipId: id(300 + i), displayName: i === 25 ? "Later candidate" : `Candidate ${i + 1}`,
