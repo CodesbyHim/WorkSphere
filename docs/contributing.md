@@ -24,12 +24,12 @@ Prefer small changes with clear names and stable service boundaries. Put unrelat
 
 ## Run the CI checks locally
 
-The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. The stable job names are **Frontend**, **Express**, and **Python**. Express integration tests require an isolated PostgreSQL 17 service. In PowerShell, use Node.js 24.15.0 and npm 11.12.1. From the repository root, run `npm.cmd ci`, then the relevant scripts below.
+The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and pushes to `main`. The jobs are **Frontend**, **Express**, **Python**, and **Chromium core workflow**. Express integration uses isolated PostgreSQL and password-protected Redis. The browser runner provides its own disposable stores and starts FastAPI with the pinned Python dependencies. In PowerShell, use Node.js 24.15.0 and npm 11.12.1. From the repository root, run `npm.cmd ci`, then the relevant scripts below.
 
 | Job | Local commands |
 | --- | --- |
-| Frontend | `npm.cmd run lint:web`, `npm.cmd run typecheck:web`, `npm.cmd run build:web` |
-| Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, [isolated migrate and test:db](architecture/identity-database.md#author-deploy-and-test-a-migration), `npm.cmd run build:api` |
+| Frontend | `npm.cmd run lint:web`, `npm.cmd run typecheck:web`, `npm.cmd run test:web`, `npm.cmd run build:web` |
+| Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, `node tests/e2e/run.mjs --integration`, `npm.cmd run build:api` |
 
 For **Python**, first [set up the Python 3.11 environment](../README.md#run-analytics-locally) through the dependency installation step. Then run the following from `services/analytics`.
 
@@ -39,6 +39,8 @@ For **Python**, first [set up the Python 3.11 environment](../README.md#run-anal
 & .\.venv\Scripts\python.exe -m ruff format --check .
 & .\.venv\Scripts\python.exe -m pytest -W error
 ```
+
+For **Chromium core workflow**, follow the [browser prerequisites and commands](testing-browser.md#run-the-browser-suite). Verify the trace sanitizer separately with `python tests/e2e/sanitize_traces_test.py` from the root.
 
 ## Resolve merge conflicts
 

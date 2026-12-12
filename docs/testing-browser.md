@@ -1,12 +1,45 @@
 # Browser verification
 
-The browser runner starts a fresh PostgreSQL and Redis stack, seeds synthetic fixtures, launches the API and dedicated workers, and serves the production Next.js build. Processes and containers are removed at the end of each run. The current suite contains the workflow, notification, reminder, and analytics journeys; Task 033D evidence and totals are recorded below.
+## Run the browser suite
 
-## Final workflow browser regression
+The Playwright suite exercises the production Next.js build against real Express, FastAPI, PostgreSQL, Redis, and dedicated workers. Use Node 24.15.0, npm 11.12.1, Python 3.11 with the [analytics dependencies](../README.md#run-analytics-locally) installed, and Docker Engine. The runner starts FastAPI for the browser suite. Leave loopback ports 3400 (web), 4400 (API), 8000 (FastAPI), 55434 (PostgreSQL) and 55381 (Redis) free. Set `PYTHON` to the interpreter that has the analytics dependencies.
+
+```powershell
+npm.cmd ci
+npm.cmd run db:generate --workspace=@worksphere/api
+$env:PYTHON = (Resolve-Path .\services\analytics\.venv\Scripts\python.exe).Path
+npm.cmd run build:web
+npm.cmd run test:e2e
+node tests/e2e/run.mjs --e2e-file=analytics.spec.ts
+node tests/e2e/run.mjs --integration
+node tests/e2e/run.mjs --integration --analytics-only
+node tests/e2e/run.mjs --scheduler-smoke
+& $env:PYTHON tests/e2e/sanitize_traces_test.py
+```
+
+The commands after `npm.cmd run test:e2e` provide focused browser, store, and diagnostic checks. The separate integration and scheduler commands use disposable stores and do not require a Next.js build.
+
+On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft Edge (Chromium); set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. Linux CI uses Playwright's Chromium: install only that engine with `npx --no-install playwright install --with-deps chromium`. Channel configuration follows [Playwright's browser options](https://playwright.dev/docs/browsers).
+
+The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords, signing keys and the analytics internal bearer credential are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
+
+The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are fixed. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or change the runner and corresponding fixture guard/config together. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
+
+Before creating resources, the runner refuses occupied test ports, and readiness checks fail if an owned application process exits. This prevents an existing listener from being treated as the test API or web server.
+
+Playwright retains raw traces, screenshots and error context under ignored `test-results/`; the runner's `finally` block stops owned processes and removes its disposable containers without deleting those files. On Chromium job failure, CI runs the sanitizer and uploads only generated files under `test-results/sanitized-traces/`, for three days, and only if sanitization succeeds. The sanitizer keeps a small set of trace metadata (record type, HTTP method/status, loopback origin and timings), drops free text, request/response content, unknown fields and archive members, and fails on malformed records. Screenshots, error-context Markdown, workflow diagnostic JSON, raw traces and authentication storage state are not uploaded. The sanitizer's synthetic-data regression tests run in the Chromium job. The job keeps its existing read-only permissions and pinned actions.
+
+For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running the affected journey; the normal failure-only trace behavior remains the default. Local traces may contain synthetic authentication material and must not be shared or attached to issues. To create a shareable trace manually, run `python tests/e2e/sanitize_traces.py test-results` and review the generated archives in `test-results/sanitized-traces/` before sharing.
+
+## Historical verification
+
+### Workflow and authorization regression — 2026-12-11
 
 The complete Playwright suite passed 11 real-stack journeys on fresh disposable PostgreSQL and Redis. It covers independent task editors, stale-draft conflict reconciliation, authentication and refresh/logout, role boundaries, cross-tenant isolation, organization switching, workflow notifications and redelivery, project-grant and organization-membership revocation, missed SSE recovery, scheduled reminders, and analytics refresh with persisted known metrics. The organization-membership journey uses a dedicated synthetic member and verifies that an open browser session removes the task content and edit action after the owner revokes membership.
 
-## Task 033D analytics evidence — 2026-12-11
+The two-editor journey verifies version conflicts and activity/outbox integrity. A separate inbox journey verifies notification redelivery. Combined verification on the same contested task remains open. Natural token expiry, simultaneous multi-tab refresh, additional browser engines and assistive-technology coverage remain open. Drafts are in memory, and the manager editor currently requires an assignee membership ID.
+
+### Analytics and reminders regression — 2026-12-11
 
 The complete browser regression passed **10/10** Playwright tests on fresh PostgreSQL and Redis. The new analytics journey uses a real authorized refresh request, durable PostgreSQL job, BullMQ dispatcher and worker, authenticated FastAPI metrics route, and production frontend. Its FastAPI test wrapper injects exactly one synthetic HTTP 503, then forwards the retry to the actual calculation route; it does not substitute a mocked metric response. The runner creates the internal bearer credential in process memory, starts the FastAPI wrapper, analytics dispatcher and worker, and tears them down with the rest of the disposable stack. The scheduler itself is independently covered in real-store tests; this browser journey exercises the authorized refresh entry point.
 
@@ -14,9 +47,9 @@ The deterministic project contains four current tasks: two `TODO` and two `DONE`
 
 The test fixtures clear only disposable Redis login-rate-limit keys before each browser journey. This keeps independent synthetic journeys from exhausting the production login limit while preserving the API's actual rate limiting; no application configuration is relaxed.
 
-Final Task 033D regression: Prisma schema validation and client generation passed; API unit tests **100/100**; serial PostgreSQL/Redis integration **236/236 across 20 files**; API typecheck, lint and production build passed; FastAPI **28/28**, Ruff check and format check passed; frontend **70/70**, typecheck, lint and production build passed; browser TypeScript check passed; the complete browser suite passed **10/10**. Normal Compose configuration validated without an analytics credential and omitted analytics services; the analytics profile validated with a generated secret. A disposable Linux Compose run started the analytics scheduler, dispatcher and worker, then stopped all three within the configured 15-second grace period; each emitted its `*_STOPPED` marker with no shutdown-deadline or cleanup-failure marker. Its project-scoped containers and volumes and temporary empty env file were removed. The full command list is recorded in the [Task 033D verification summary](#task-033d-verification-summary).
+Recorded analytics regression: Prisma schema validation and client generation passed; API unit tests **100/100**; serial PostgreSQL/Redis integration **236/236 across 20 files**; API typecheck, lint and production build passed; FastAPI **28/28**, Ruff check and format check passed; frontend **70/70**, typecheck, lint and production build passed; browser TypeScript check passed; the complete browser suite passed **10/10**. Normal Compose configuration validated without an analytics credential and omitted analytics services; the analytics profile validated with a generated secret. A disposable Linux Compose run started the analytics scheduler, dispatcher and worker, then stopped all three within the configured 15-second grace period; each emitted its `*_STOPPED` marker with no shutdown-deadline or cleanup-failure marker. Its project-scoped containers and volumes and temporary empty env file were removed. The full command list is recorded in the [Analytics verification commands](#analytics-verification-commands).
 
-## Task 033D verification summary
+#### Analytics verification commands
 
 | Area | Command or procedure | Result |
 | --- | --- | --- |
@@ -31,38 +64,11 @@ Final Task 033D regression: Prisma schema validation and client generation passe
 | Runtime stop | Disposable analytics-profile Compose stack with synthetic internal credential | Scheduler, dispatcher and worker emitted clean stop markers within 15 seconds; containers and volumes removed |
 | Worktree | `git diff --check` | Passed |
 
-Task 033C adds a reminder journey using the real scheduler implementation with a controlled clock. A synthetic assigned task produces one durable due-today occurrence, event and target. The running dispatcher and notification worker deliver it to an already open recipient inbox through SSE without a page reload. The browser checks label, unread count, task navigation, read and dismissal; database assertions confirm event completion, one notification, preserved timestamps, and no activity or task-version change. A second scheduler tick creates nothing. Both reminder kinds are covered across the PostgreSQL integration suite. The separate `node tests/e2e/run.mjs --scheduler-smoke` mode starts the opt-in scheduler on disposable stores and verifies bounded process exit; the real PostgreSQL integration suite verifies prompt scheduler-loop abort.
+The reminder journey uses the real scheduler implementation with a controlled clock. A synthetic assigned task produces one durable due-today occurrence, event and target. The running dispatcher and notification worker deliver it to an already open recipient inbox through SSE without a page reload. The browser checks label, unread count, task navigation, read and dismissal; database assertions confirm event completion, one notification, preserved timestamps, and no activity or task-version change. A second scheduler tick creates nothing. Both reminder kinds are covered across the PostgreSQL integration suite. The separate `node tests/e2e/run.mjs --scheduler-smoke` mode starts the opt-in scheduler on disposable stores and verifies bounded process exit; the real PostgreSQL integration suite verifies prompt scheduler-loop abort.
 
-The additional journeys revoke a synthetic recipient's project grant through the owner API and observe the open task, editor controls and inbox clear without reloading; the backend denies later task access while retaining the notification row. Another journey disconnects the viewer during a committed task edit, reconnects and observes the authorized task refetch; it then blocks the stream and advances the browser clock 60 seconds to verify periodic refetch independently of a replacement hint. The two-editor journey observes a live newer-version notice while preserving the dirty draft and version-one baseline, receives HTTP 409 on stale save, then explicitly reconciles to version three. A separate clean task view refreshes to version two and shows the corresponding activity. Organization membership revocation, hosted CI and long-running reliability remain outside this browser run.
+The additional journeys revoke a synthetic recipient's project grant through the owner API and observe the open task, editor controls and inbox clear without reloading; the backend denies later task access while retaining the notification row. Another journey disconnects the viewer during a committed task edit, reconnects and observes the authorized task refetch; it then blocks the stream and advances the browser clock 60 seconds to verify periodic refetch independently of a replacement hint. The two-editor journey observes a live newer-version notice while preserving the dirty draft and version-one baseline, receives HTTP 409 on stale save, then explicitly reconciles to version three. A separate clean task view refreshes to version two and shows the corresponding activity. Organization membership revocation was added in the later workflow regression. This checkpoint did not cover hosted CI or long-running reliability.
 
-Task 024 adds a separate Playwright 1.65.2 suite. It uses actual production Next.js, Express, PostgreSQL and Redis, without mocked HTTP or authentication. Run from the repository root with Node 24.15.0, npm 11.12.1, Docker Engine, and free loopback ports 3400 (web), 4400 (API), 55434 (PostgreSQL) and 55381 (Redis).
-
-```powershell
-npm.cmd ci
-npm.cmd run db:generate --workspace=@worksphere/api
-npm.cmd run build:web
-npm.cmd run test:e2e
-# Focused real analytics browser journey:
-node tests/e2e/run.mjs --e2e-file=analytics.spec.ts
-# Separate real database/Redis regression suite:
-node tests/e2e/run.mjs --integration
-# Analytics scheduler/worker integration tests only:
-node tests/e2e/run.mjs --integration --analytics-only
-```
-
-On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft Edge (Chromium); set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. Linux CI uses Playwright's Chromium: install only that engine with `npx --no-install playwright install --with-deps chromium`. Channel configuration follows [Playwright's browser options](https://playwright.dev/docs/browsers).
-
-The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords, signing keys and the analytics internal bearer credential are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
-
-The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are fixed. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or change the runner and corresponding fixture guard/config together. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
-
-Before creating resources, the runner refuses occupied test ports, and readiness checks fail if an owned application process exits. This prevents an existing listener from being treated as the test API or web server.
-
-Playwright retains raw traces, screenshots and error context under ignored `test-results/`; the runner's `finally` block stops owned processes and removes its disposable containers without deleting those files. On Chromium job failure, CI runs the sanitizer and uploads only generated files under `test-results/sanitized-traces/`, for three days, and only if sanitization succeeds. The sanitizer keeps a small set of trace metadata (record type, HTTP method/status, loopback origin and timings), drops free text, request/response content, unknown fields and archive members, and fails on malformed records. Screenshots, error-context Markdown, workflow diagnostic JSON, raw traces and authentication storage state are not uploaded. The sanitizer's synthetic-data regression tests run in the Chromium job. The job keeps its existing read-only permissions and pinned actions.
-
-For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running the affected journey; the normal failure-only trace behavior remains the default. Local traces may contain synthetic authentication material and must not be shared or attached to issues. To create a shareable trace manually, run `python tests/e2e/sanitize_traces.py test-results` and share only the generated `trace-sanitized.zip`.
-
-## Executed evidence — 2026-12-09
+### Initial workspace regression — 2026-12-09
 
 Final local browser run: **5/5 passed**, installed headless Edge, production Next.js build. Each run used fresh stores, and cleanup succeeded.
 
@@ -76,7 +82,7 @@ Final local browser run: **5/5 passed**, installed headless Edge, production Nex
 
 During implementation, the initial browser runs failed on test assumptions (populated textarea label matching, status-only editor fields, homepage headings) and exposed real navigation defects. Workspace project cards lacked links, sidebar anchors could not reach organization/project routes, and task list/create/back paths were relative. These paths are now absolute protected workspace links, covered by the browser journeys. An initial Redis port fell inside Windows' reserved range and was replaced by 55381. A failed container start exposed a cleanup gap; creation is now tracked before startup. Early API activity tests lacked the access cookie; the authenticated test requests were corrected. These failures were not recorded as passes.
 
-Final other checks: frontend **56 tests**, API **67 unit tests**, PostgreSQL/Redis **108 integration tests**; frontend lint, typecheck, production build; API lint/typecheck; E2E TypeScript check and runner syntax; npm audit (zero vulnerabilities); actionlint 1.7.7 and `git diff --check` passed. See the task report for any later changes to these results.
+Final other checks: frontend **56 tests**, API **67 unit tests**, PostgreSQL/Redis **108 integration tests**; frontend lint, typecheck, production build; API lint/typecheck; E2E TypeScript check and runner syntax; npm audit (zero vulnerabilities); actionlint 1.7.7 and `git diff --check` passed. These totals describe the original workspace verification.
 
 Executed commands (root directory, PowerShell):
 
@@ -93,20 +99,8 @@ npm.cmd run test:e2e
 node node_modules/typescript/bin/tsc --project tests/e2e/tsconfig.json
 node --check tests/e2e/run.mjs
 npm.cmd audit --audit-level=low
-docker run --rm --mount 'type=bind,source=E:\Tayana TA\WorkSphere,target=/repo,readonly' -w /repo rhysd/actionlint:1.7.7 -color .github/workflows/ci.yml
+docker run --rm --mount "type=bind,source=$($PWD.Path),target=/repo,readonly" -w /repo rhysd/actionlint:1.7.7 -color .github/workflows/ci.yml
 git diff --check
 ```
 
-The dependency audit initially failed under sandbox network restrictions; its approved rerun passed. Docker access also required approved execution outside the filesystem sandbox. No runtime/browser installation blocker remains locally.
-
-## Change inventory
-
-- New: `apps/web/src/app/api/workspace/task-activity.tsx` and `task-activity.test.tsx`; `playwright.config.ts`; `tests/e2e/run.mjs`, `seed.ts`, `tsconfig.json`, `workflow.spec.ts`; this runbook.
-- Modified UI: workspace `task-page.tsx`, `task-page.test.tsx`, `page.tsx`, `workspace-shell.tsx`, `workspace-ui.tsx`, `workspace-ui.test.tsx`.
-- Modified API: `services/api/src/routes/work.routes.ts`, `src/work/service.ts`, `tests/task-mutations.integration.ts`.
-- Modified tooling/docs: root `package.json`, `package-lock.json`, `.github/workflows/ci.yml`, `README.md`, `docs/architecture/frontend-authentication.md`.
-- Appended private records: `.planning/progress.md` and `.planning/assessment-tracker.md` (remain ignored).
-
-Changes remain unstaged/uncommitted on `feat/frontend-core-workflow`. The unrelated untracked `.vscode/` is preserved. No GitHub issue/PR writes, commits, pushes or deployment were performed. Suggested commit: `feat(web): add task activity history and browser concurrency verification`.
-
-Unverified: hosted CI, naturally timed access-token expiry, cross-tab simultaneous refresh under multiple windows, additional browser engines/viewports, full keyboard/screen-reader audit, notification delivery, worker deduplication/retries, SSE and later-phase functionality. Memory-only drafts, manager assignee-ID usability and outstanding development credential rotation remain existing limitations. This evidence does not complete the full concurrency assessment's notification requirements.
+The dependency audit passed on a rerun after the initial network restriction. This checkpoint preceded the worker and live notification journeys.

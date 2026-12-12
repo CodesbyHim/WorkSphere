@@ -1,19 +1,21 @@
 # WorkSphere
 
-WorkSphere is a multi-tenant project management and workflow automation platform in development. A tenant is one organization. WorkSphere is designed to help organizations coordinate work and track delivery within their own workspace.
+WorkSphere is a multi-tenant project management and workflow automation platform. Each organization has its own workspace, members, projects, and work history.
 
-The Next.js frontend provides sign-in and a protected workspace with organization, project, task, workflow, notification, and project analytics views. Express checks PostgreSQL, Redis, and the FastAPI readiness endpoint. Scheduled analytics and refresh processing are opt-in.
+## Current capabilities
 
-The first PostgreSQL migration implements the identity and organization tables. See the [database schema, migration, seed and test guide](docs/architecture/identity-database.md).
+- Sign in to a protected workspace, switch organizations, and work in explicitly granted projects. Create projects and milestones, edit tasks with version checks and draft recovery, and view task history.
+- Configure assignee workflow rules, receive in-app notifications and scheduled reminders, and view project health, workload, cycle time, and delivery when the corresponding worker profiles are running.
+- Use the Express API to manage organization membership, invitations, teams, rosters, and project grants. The API supports milestone updates, one-level subtasks, and more task filters than the current workspace exposes.
+- Process a supplied JSONL export with the standalone Python CLI and produce CSV or JSON reports.
 
-## Planned capabilities
+## Current limitations
 
-- Manage organizations, teams, invitations, and role-based access.
-- Plan projects and milestones, assign tasks and subtasks, and collaborate through comments and attachments.
-- Automate notifications and reminders with workflow rules, follow live updates, and review activity and audit history.
-- Analyze project health, workload, cycle time, and delivery through dashboards and reports.
+- Administration screens, manager assignee selection, milestone editing, subtask navigation, and paging in primary workspace lists are incomplete. The task editor keeps unsaved drafts in the current page.
+- Task discussion, private attachments, audit log viewing, provider integrations, and operator-controlled failed-job recovery are pending. Audit events already record important operations.
+- Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
 
-Next.js renders the interface. Express owns business rules and permissions, backed by PostgreSQL. Redis and BullMQ support a separate worker for asynchronous jobs. FastAPI processes organization-scoped inputs for analytics. The CI workflow defines checks for all three application services.
+Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across [five forward migrations](docs/architecture/identity-database.md). Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
 
 ## Repository layout
 
@@ -22,19 +24,24 @@ Next.js renders the interface. Express owns business rules and permissions, back
 | `apps/web` | Next.js frontend with the App Router, TypeScript, Tailwind CSS, and ESLint |
 | `services/api` | Express business API, durable job processing, TypeScript and HTTP tests |
 | `services/analytics` | Authenticated FastAPI metrics service and reusable Python metrics package |
-| `compose.yaml` | Local PostgreSQL and Redis services, network, and persistent volumes |
+| `compose.yaml` | Local web/API and data services, persistent volumes, and opt-in processing profiles |
 | `tests/e2e` | Disposable PostgreSQL/Redis integration and production-browser verification |
 | `infra` | Placeholder for deployment and infrastructure configuration |
 | `docs` | Product requirements, architecture, and engineering documentation |
 
 ## Run the complete stack in Docker
 
-Start Docker Desktop in Linux container mode. Use the same ignored root `.env` and development credentials as the [data service setup](#run-postgresql-and-redis-locally). Stop any native WorkSphere servers using ports 3000, 4000, or 8000 before starting the stack.
+Start Docker Desktop in Linux container mode. Configure the ignored root `.env` using the [data service setup](#run-postgresql-and-redis-locally). Set `AUTH_JWT_SECRET` to a random base64url value as described in `.env.example` and set `AUTH_TRUSTED_ORIGIN` to the exact browser origin. Stop native servers on the host ports reserved for Compose. Run from the repository root in PowerShell.
 
 ```powershell
 docker compose config --quiet
-docker compose build web api analytics
-docker compose up -d --wait
+docker compose up -d --wait postgres redis
+```
+
+Apply the [committed database migrations](#prepare-the-database) before starting the applications. Compose does not run the migrator during application startup.
+
+```powershell
+docker compose up -d --build --wait web api
 docker compose ps
 ```
 
@@ -46,13 +53,24 @@ docker compose ps
 | PostgreSQL | `127.0.0.1:5432` | `postgres:5432` on `infrastructure` |
 | Redis | `127.0.0.1:6379` | `redis:6379` on `infrastructure` |
 
-`WEB_PORT`, `API_PORT`, and `ANALYTICS_PORT` override published application ports. Internal ports stay fixed. Compose sets service-name URLs at runtime and passes the data-store credentials only to the services that use them. The native host and URL settings in `.env` apply to the Windows workflow. Service listeners inside containers bind to `0.0.0.0` so peer containers can reach them. All published ports bind to Windows loopback.
+`WEB_PORT` and `API_PORT` override published application ports. `ANALYTICS_PORT` configures native FastAPI, which has no Compose host mapping. Compose uses service names and fixed internal ports. Published ports bind to loopback.
 
-Startup waits for PostgreSQL and Redis before starting Express, and for Express readiness before starting Next.js. FastAPI is an opt-in analytics-profile service, not a prerequisite for core API startup. The web health check verifies the page can render, including during an API outage. If a service stays unhealthy, check `docker compose ps`, run `docker compose logs --tail 50 web api analytics`, and check the Express readiness response for dependency status. Use `docker compose config --quiet` because resolved configuration can include credentials.
+Startup waits for PostgreSQL and Redis before starting Express, and for Express readiness before starting Next.js. Core readiness tolerates an unavailable FastAPI service. If startup fails, check `docker compose ps`, `docker compose logs --tail 50 web api`, and the Express readiness response. Use `docker compose config --quiet` to validate without printing resolved credentials.
 
-Run `docker compose stop web api analytics` to switch back to native development while keeping PostgreSQL and Redis running. Run `docker compose stop` to stop all currently running services or `docker compose down` to remove containers and networks while retaining named volumes. **Adding `--volumes` to `down` deletes the stored data.**
+Stop the core application with `docker compose stop web api` while keeping PostgreSQL and Redis running. If you enabled optional services, stop them with the same profiles and service names used to start them. To remove the stack and retain the named volumes, run `docker compose --profile outbox --profile reminders --profile analytics down` for an all-profile stack. **Adding `--volumes` to `down` deletes stored data.**
 
-This local stack uses production-style application images. Background notification, reminder, and analytics processing are opt-in Compose profiles; ordinary API startup does not enable them. Public TLS, staging and production configuration, and deployment and recovery automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+This local stack uses production-style images. Enable `outbox` for the dispatcher and notification worker. Enable `reminders` alongside `outbox` for scheduled reminder delivery. Enable `analytics` separately for FastAPI and project-snapshot processing. Public TLS, staging, production configuration, and release automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+
+### Prepare the database
+
+For a fresh local database, run `npm.cmd ci` from the repository root. Set `MIGRATION_DATABASE_URL` in the shell to the direct PostgreSQL connection for the intended database and DDL login. Clear any authoring-only `SHADOW_DATABASE_URL` from that shell. The npm migration scripts read the process environment. Confirm the database identity, login, host, port, and ledger before deploying to a retained volume. Rehearse upgrades on an isolated copy first.
+
+```powershell
+npm.cmd run db:deploy -w @worksphere/api
+npm.cmd run db:status -w @worksphere/api
+```
+
+Run the status check after deploy and investigate a failure before starting the API or workers. To run the migrator in Docker, use the API Dockerfile's `migrate` target and inject the direct URL on the database network as described in the [migration runbook](docs/architecture/identity-database.md#author-deploy-and-test-a-migration).
 
 ## Run the outbox dispatcher and notification worker
 
@@ -68,7 +86,7 @@ npm.cmd run start:notification-worker -w @worksphere/api
 
 The start scripts use the root `.env` for unset variables. For a Compose project already configured with disposable stores and migrated PostgreSQL, run `docker compose --profile outbox up --build dispatcher notification-worker`. Stop with Ctrl+C. For automated verification with fresh PostgreSQL and Redis containers, run `node tests/e2e/run.mjs --integration`.
 
-The reminder scheduler is a separate opt-in process. It selects assigned, incomplete tasks at 09:00 UTC on their due date and again at 09:00 UTC the next day if still overdue. It catches up for 24 hours; the worker rechecks the task, assignee and access before delivery and suppresses stale reminders. Durable occurrence keys and outbox reconciliation prevent duplicates and recover after Redis loss. Normal API and Compose startup do not start the scheduler. Start it only with the dispatcher and notification worker against a migrated, intended database:
+The reminder scheduler is a separate opt-in process. It selects assigned, incomplete tasks at 09:00 UTC on their due date and again at 09:00 UTC the next day if still overdue. It catches up for 24 hours; the worker rechecks the task, assignee, access, and delivery window before delivery and suppresses stale reminders. Durable occurrence keys and outbox reconciliation prevent duplicates and recover after Redis loss. Normal API and Compose startup do not start the scheduler. Start it only with the dispatcher and notification worker against a migrated, intended database:
 
 ```powershell
 npm.cmd run start:reminder-scheduler -w @worksphere/api
@@ -76,7 +94,7 @@ npm.cmd run start:reminder-scheduler -w @worksphere/api
 docker compose --profile reminders --profile outbox up --build reminder-scheduler dispatcher notification-worker
 ```
 
-The scheduler scans at most 50 organizations per tick, creates at most 50 occurrences per organization and 500 total, and advances through organizations across ticks. Its five-minute poll and 24-hour catch-up window are configurable. Verify startup and bounded stop on disposable stores with `node tests/e2e/run.mjs --scheduler-smoke`.
+The scheduler scans at most 50 organizations per tick, creates at most 50 occurrences per organization and 500 total, and advances through organizations across ticks. The scheduler's five-minute poll and default 24-hour catch-up window are configurable. Worker delivery uses a 24-hour eligibility bound. Verify startup and bounded stop on disposable stores with `node tests/e2e/run.mjs --scheduler-smoke`.
 
 | Variable | Default | Accepted range |
 | --- | ---: | ---: |
@@ -95,7 +113,7 @@ The scheduler scans at most 50 organizations per tick, creates at most 50 occurr
 | `SSE_HEARTBEAT_MS` | 25,000 ms | 5,000–60,000 |
 | `SSE_REVALIDATE_MS` | 60,000 ms | 10,000–120,000 |
 
-Monitor terminal failures with a scoped read of `outbox_events` where `state = 'failed'`. Use the event ID, organization ID, attempts, terminal timestamp and error code for diagnosis. With separate database roles, give the dispatcher and worker outbox lifecycle update access. The worker also needs scoped reads for event and recipient checks, row-lock privileges on organizations, users and targets, notification insert access, and target outcome update access. Keep payloads out of operational logs. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
+Inspect terminal failures with an authorized, read-only query of `outbox_events` where `state = 'failed'`. Use the event ID, organization ID, attempts, terminal timestamp and error code for diagnosis. With separate database roles, give the dispatcher and worker outbox lifecycle update access. The worker also needs scoped reads for event and recipient checks, row-lock privileges on organizations, users and targets, notification insert access, and target outcome update access. Keep payloads out of operational logs. [Outbox and worker contract](docs/architecture/workflows-and-realtime.md#outbox-and-worker-contract)
 
 ## Run PostgreSQL and Redis locally
 
@@ -123,7 +141,7 @@ A **port mapping** forwards connections from a Windows port to the service's por
 
 Use the local PostgreSQL login and database from `.env`. Redis uses the default user and `REDIS_PASSWORD`. The ignored `.env` stores plaintext, and anyone with Docker administrative access can inspect container environments. Keep file access local and use `docker compose config --quiet` for validation because the full configuration can display passwords. These credentials are for development. PostgreSQL's initial login has administrative privileges.
 
-Redis's health check runs `redis-cli` inside the container, where `REDISCLI_AUTH` supplies its password automatically. A PONG from that command does not indicate passwordless access. Task 020A verified that an unauthenticated request receives `NOAUTH`, while the running container and native `.env` credentials receive PONG. The API now connects Redis for the first auth request without requiring `/ready` first. If Redis is unavailable, login and refresh return safe HTTP 503 errors; a later request can reconnect after recovery.
+Redis's health check runs `redis-cli` inside the container, where `REDISCLI_AUTH` supplies its password automatically. A PONG from that command does not indicate passwordless access. Earlier local connectivity checks verified that an unauthenticated request receives `NOAUTH`, while the running container and native `.env` credentials receive PONG. The API now connects Redis for the first auth request without a prior readiness probe. During Redis outages login and refresh return HTTP 503, and a later request can reconnect after recovery.
 
 To stop the services and keep their containers, run `docker compose stop postgres redis`. To remove the project containers and network while keeping their named volumes, run `docker compose down`. Use the startup command above to bring them back. **Adding `--volumes` to `down` deletes the stored database and Redis data.** A named volume outlives a container. Keep separate backups for recovery from volume or disk loss. See the [storage and queue settings](docs/architecture/overview.md#local-data-services) for how each service uses its volume.
 
@@ -138,7 +156,7 @@ npm.cmd run dev:web
 
 Open the exact origin configured as `AUTH_TRUSTED_ORIGIN` (the template uses [http://127.0.0.1:3000](http://127.0.0.1:3000)). The root route opens the protected workspace; unauthenticated visitors reach `/login`. Press `Ctrl+C` to stop the server. Use the same hostname consistently: `localhost` and `127.0.0.1` do not share host-only cookies.
 
-Next.js development resources allow only the additional `127.0.0.1` host needed by this native setup. Restart `next dev` after changing `next.config.mjs`. Task 020B verified an HMR WebSocket handshake from the trusted origin returned HTTP 101; wildcard origins remain disallowed.
+Next.js development resources allow only the additional `127.0.0.1` host needed by this native setup. Restart `next dev` after changing `next.config.mjs`. A local smoke check verified HTTP 101 for the trusted HMR WebSocket origin. Wildcard origins remain disallowed.
 
 Run these commands from the repository root:
 
@@ -159,9 +177,10 @@ After installing the JavaScript and Python dependencies described in this guide,
 | Order | Command | What to check |
 | --- | --- | --- |
 | 1 | `docker compose up -d --wait postgres redis` | Both stores show `healthy` in `docker compose ps`. |
-| 2 | `& .\services\analytics\.venv\Scripts\python.exe -m app.main` | FastAPI answers on port 8000. It can also start later. |
+| 2 | [Prepare the database](#prepare-the-database) | The intended database has all committed migrations. |
 | 3 | `npm.cmd run dev:api` | `(Invoke-WebRequest http://127.0.0.1:4000/ready).Content` shows dependency availability. |
 | 4 | `npm.cmd run dev:web` | Open the configured frontend origin on port 3000 and verify the sign-in page. |
+| Optional | Start [FastAPI](#run-analytics-locally) and the [analytics processes](#run-project-analytics-processing) if needed | Native FastAPI answers on port 8000. The core workspace can start before analytics. |
 
 Use the root `.env` described in the [local data service setup](#run-postgresql-and-redis-locally). Express loads it at startup and reuses the Compose database name, login, passwords, and published ports. `POSTGRES_HOST` and `REDIS_HOST` both default to `127.0.0.1`. FastAPI reads the root file when launched from the root and selects its own settings. Compose uses the root file for interpolation. For these tools, existing shell variables take precedence. Configure `AUTH_TRUSTED_ORIGIN` to exactly match the browser origin, including the scheme and port, without a trailing slash. Browser API calls use the same-origin Next.js proxy so the backend's SameSite=Lax cookies are sent to the frontend origin.
 
@@ -187,11 +206,11 @@ try {
 }
 ```
 
-Sign in at the configured frontend origin with `demo.owner@example.test` and the entered password. No demo password is stored in the repository or printed by the command. Task 020A verified the command twice against a separate temporary PostgreSQL container; it was not run against the existing development database.
+Sign in at the configured frontend origin with `demo.owner@example.test` and the entered password. No demo password is stored in the repository or printed by the command. A historical repeat-run check used a separate disposable PostgreSQL container.
 
 ### Troubleshoot readiness
 
-- If Express exits on startup, check the **field names** in its diagnostic and the root template. Both store passwords must be present. Check for stale shell overrides before editing the file.
+- If Express exits on startup, check the **field names** in its diagnostic and the root template. Both store passwords, the JWT signing secret, and the exact trusted browser origin must be configured. Check for stale shell overrides before editing the file.
 - If `/health` answers but `/ready` returns 503, read the `dependencies` object in the JSON response. Check the named store with `docker compose ps`. Verify host port and login settings and start a stopped store with `docker compose start --wait postgres` or `docker compose start --wait redis`. Refresh readiness after recovery.
 - If only analytics is unavailable, check `http://127.0.0.1:8000/ready` directly and compare its origin with `ANALYTICS_BASE_URL`. Core API work can continue while analytics is down.
 - If sign-in or the workspace says authentication is unavailable, check Express readiness and `CORE_API_BASE_URL`, then retry. If mutations are rejected, confirm `AUTH_TRUSTED_ORIGIN` matches the exact browser origin and use one hostname consistently.
@@ -205,7 +224,7 @@ npm.cmd ci
 npm.cmd run dev:api
 ```
 
-The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to drain requests and close its dependency connections. Configure the store passwords before starting Express. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535.
+The API listens on `http://127.0.0.1:4000` by default. Press `Ctrl+C` to drain requests and close its dependency connections. Start the stores, configure authentication and data-store settings, and [prepare the intended database](#prepare-the-database) before starting Express. `API_HOST` takes an IPv4 or IPv6 address and `API_PORT` takes an integer from 1 through 65535.
 
 | Endpoint | Response |
 | --- | --- |
@@ -245,13 +264,19 @@ The service reads `.env` from the current directory, so start it from the reposi
 | `GET /api/v1` | HTTP 200 with the analytics service name and API version |
 | `POST /api/v1/project-metrics` | HTTP 200 with versioned project metrics; requires the deployment-held bearer secret |
 
+### Run project analytics processing
+
 When analytics processing is enabled, set `ANALYTICS_INTERNAL_SECRET` to the same random value in the dedicated worker and FastAPI environments. The analytics worker requires a secret of at least 32 characters and fails closed when it is absent; the normal API and default Compose profile do not require it. It must never be sent by a browser or copied into frontend code. The protected metrics endpoint rejects missing, invalid, malformed, or mismatched requests.
 
-Analytics scheduling and processing are opt-in. Normal application startup does not enable background analytics and does not require the internal analytics credential. To enable the full isolated processing profile, set a randomly generated `ANALYTICS_INTERNAL_SECRET` of at least 32 characters in the process/deployment secret store, then start:
+Analytics scheduling and processing are opt-in. Normal application startup does not enable background analytics and does not require the internal analytics credential. To enable the full isolated processing profile, set a randomly generated `ANALYTICS_INTERNAL_SECRET` of at least 32 characters in the process/deployment secret store, prepare the intended database, then run:
 
 ```powershell
-docker compose --profile analytics up -d analytics analytics-scheduler analytics-dispatcher analytics-worker
+docker compose --profile analytics up -d --build --wait analytics analytics-scheduler analytics-dispatcher analytics-worker
 ```
+
+Stop these services with `docker compose --profile analytics stop analytics analytics-scheduler analytics-dispatcher analytics-worker` using the same profile configuration.
+
+For native processing, build the API with `npm.cmd run build:api`. Run `npm.cmd run start:analytics-scheduler`, `npm.cmd run start:analytics-dispatcher`, and `npm.cmd run start:analytics-worker` in separate terminals. Point the worker's `ANALYTICS_BASE_URL` at the native FastAPI service and provide the same internal secret to FastAPI and the worker. Use the same intended, migrated PostgreSQL and Redis settings for all Express processing services.
 
 The scheduler creates one snapshot per active project for the current UTC date, on the first eligible five-minute tick; older missed dates are skipped. A tick visits at most 50 organizations and creates at most 100 jobs. Owners and managers with current project access may request a refresh; the scheduled and manual paths share the same project/date identity, so repeated requests return the existing job rather than enqueueing duplicates. A failed daily job remains terminal and visible until a later daily key; refresh is not an operator retry control.
 
@@ -328,7 +353,7 @@ Commit only placeholder environment templates. The root `.dockerignore` applies 
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). Hosted results for Task 024 remain unverified.
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). The checked-in workflow covers quality checks. Image publication and deployment automation are pending.
 
 ## Project documentation
 

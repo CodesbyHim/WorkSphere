@@ -2,16 +2,14 @@
 
 ## Status and scope
 
-This document defines the approved Assessment 05 processing contract for Phase 5.
+This document defines the standalone task-activity processing contract.
 It covers a reusable processor for versioned task/activity exports, productivity
 metrics, current overdue-work metrics, deterministic reports, a command-line
 interface, and benchmark evidence.
 
-The existing FastAPI project snapshot contract remains unchanged. In particular,
-this work does not change `POST /api/v1/project-metrics`, its version-one request
-or response, its limits, or the calculations implemented by
-`worksphere_metrics.project_metrics`. The Assessment 05 processor is a separate
-capability within the dependency-free `worksphere_metrics` package.
+FastAPI's `POST /api/v1/project-metrics` uses the version-one project snapshot
+contract and `worksphere_metrics.project_metrics`. The same package provides
+the separate, dependency-free export processor.
 
 The exact formulas are WorkSphere project definitions. The standalone processor
 consumes supplied exports. Integration with a PostgreSQL export endpoint and the
@@ -47,8 +45,8 @@ names, email addresses, and credentials are not exported.
 Activity rows use the database fields `id`, `organization_id`, `project_id`,
 `task_id`, `actor_member_id`, `actor_kind`, `kind`, `occurred_at`,
 `accepted_version`, and `delta`. The activity writer is
-[`event`](../../services/api/src/work/service.ts:40), and task mutations are
-implemented in [`updateTask`](../../services/api/src/work/service.ts:82).
+[`event`](../../services/api/src/work/service.ts#L40), and task mutations are
+implemented in [`updateTask`](../../services/api/src/work/service.ts#L77).
 
 Only the following allowlisted activity fields are exported:
 
@@ -76,7 +74,7 @@ For `task.created`, `delta` may contain only:
 ```
 
 `parentId`, `milestoneId`, and `priority` are written by the API but are not
-needed by Assessment 05 and are therefore excluded from the export.
+needed by the processor and are excluded from the export.
 
 For `task.updated`, `delta` may contain only these fields, each represented by
 the existing API `{ "old": ..., "new": ... }` shape:
@@ -684,13 +682,7 @@ Acceptance requires:
 - No production database, schema, migration, or external Python dependency is
   introduced.
 
-## Remaining Phase 5 tasks
-
-- **040 — Phase acceptance and merge**
-
-This document is the tracked technical contract and assessment evidence.
-
-## Task 038 synthetic fixtures and benchmark
+## Synthetic fixtures and benchmark
 
 ### Deterministic synthetic datasets
 
@@ -796,7 +788,7 @@ Normally benchmark inputs use an automatically deleted temporary directory.
 
 ### Actual local benchmark evidence
 
-The Task 038 reduced matrix was recorded on 2026-12-12 with Python
+The initial reduced matrix was recorded on 2026-12-12 with Python
 3.11.9 on Windows 10 (`win32`), Intel64 Family 6 Model 151 Stepping 2,
 GenuineIntel, seed `202703`, and three repetitions. The 10,000/50,000 activity
 volumes fixed task cardinality at 1,000. Group B used 100, 500, and 1,000 tasks
@@ -804,9 +796,9 @@ with a 10:1 activity-to-task ratio.
 
 The suggested 100,000-activity and 10,000-task scenarios were not completed
 within the local execution window. The table preserves the earlier measurements.
-Task 039 corrected the generator's event chronology and reopening frequency, so
-these timings describe the Task 038 generator and validator. The original raw
-logs, digests, and full invocation were unavailable for this review.
+The generator's event chronology and reopening frequency were corrected later, so
+these timings describe the earlier generator and validator. The original raw
+logs, digests, and full invocation are unavailable.
 
 | Group | Approach | Tasks | Activities | Median seconds | Median throughput | Traced peak | Temp disk | Equivalent |
 |---|---|---:|---:|---:|---:|---:|---:|:---:|
@@ -829,15 +821,12 @@ allocation grew from 788.7 KiB to 801.7 KiB for streaming from 10,000 to
 50,000 activities, while the materialized reference grew from 10.25 MiB to
 48.32 MiB. Temporary SQLite disk grew with activity count and was equal for
 both paths in every case. Both paths remained non-constant-memory, and the
-traced-memory figures are not process RSS.
+traced-memory figures are not process RSS. Current large-volume performance
+remains unverified.
 
-## Task 039 verification and Assessment 05 evidence
+## Historical local verification
 
-Assessment 05 in the local handbook (page 6) covers a reusable Python package
-that processes large task-activity exports incrementally, computes productivity
-and overdue work, and produces CSV and JSON. The handbook also calls for
-validation, safe errors, automated tests, setup and demonstration evidence, a
-small benchmark, and submission through GitHub.
+The local checks below covered incremental processing, productivity and overdue calculations, CSV and JSON output, input validation, safe errors and deterministic known-answer fixtures.
 
 | Requirement | Implementation and evidence | Status |
 | --- | --- | --- |
@@ -846,8 +835,8 @@ small benchmark, and submission through GitHub.
 | Sample export and independently calculated results | [Synthetic input](../../services/analytics/benchmarks/fixtures/synthetic_known.jsonl), [hand-calculated values](../../services/analytics/benchmarks/fixtures/synthetic_known_expected.json), [JSON report](../../services/analytics/benchmarks/fixtures/synthetic_known_report.json), and [CSV report](../../services/analytics/benchmarks/fixtures/synthetic_known_report.csv). The known-answer calculation above predates comparison with the CLI output. | Verified locally |
 | Deterministic reporting and runnable setup | [Report tests](../../services/analytics/tests/test_export_reports.py), [CLI tests](../../services/analytics/tests/test_export_cli.py), and [README](../../README.md#run-analytics-locally) | Implemented and verified locally |
 | Validation, safe errors, and failure paths | Reader and CLI suites cover malformed input, duplicate keys, scope, missing references, a real SQLite `SQLITE_FULL` condition induced by the page cap, output replacement failure, a closed stdout pipe, and sanitized errors | Verified locally, with two symbolic-link cases skipped for Windows host privileges |
-| Performance and correctness benchmark | [Benchmark code](../../services/analytics/benchmarks/benchmark_processing.py), [benchmark tests](../../services/analytics/tests/test_benchmarks.py), Task 038 recorded matrix, and Task 039 smoke below | Verified locally through the smoke sizes. The earlier matrix reached 50,000 activities and 1,000 tasks. |
-| GitHub submission and review demonstration | The [CI job](../../.github/workflows/ci.yml) discovers the suite through `testpaths = ["tests"]`. Local CLI output and test results provide demonstration evidence. | Hosted CI, commits, submission, and external acceptance pending |
+| Performance and correctness benchmark | [Benchmark code](../../services/analytics/benchmarks/benchmark_processing.py), [benchmark tests](../../services/analytics/tests/test_benchmarks.py), the historical reduced matrix, and the later smoke below | Verified locally through the smoke sizes. The earlier matrix reached 50,000 activities and 1,000 tasks. |
+| Continuous integration | The [Python job](../../.github/workflows/ci.yml) discovers the export coverage through `testpaths = ["tests"]`. PR #10 merged the processor and its tests. | Current workflow configuration verified in source |
 | Application integration | A PostgreSQL export endpoint and the web reporting interface sit outside the standalone processor. | Deferred |
 
 ### Local checks
@@ -867,7 +856,7 @@ For each format, file output and stdout matched byte for byte. JSON preserved
 `0.200000` as a number, and CSV preserved the same decimal precision and
 represented the null project scope and assignee as empty cells.
 
-### Task 039 benchmark smoke
+### Post-correction benchmark smoke
 
 ```powershell
 & .\.venv\Scripts\python.exe -m benchmarks.benchmark_processing `
