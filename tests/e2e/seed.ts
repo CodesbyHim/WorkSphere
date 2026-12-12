@@ -9,7 +9,7 @@ import { createWorkService } from "../../services/api/src/work/service.js";
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
 async function main() {
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
-if (url.port !== "55434" || !process.env.E2E_PASSWORD) throw new Error("Expected isolated browser fixture target");
+if (url.port !== process.env.POSTGRES_PORT || !process.env.E2E_PASSWORD) throw new Error("Expected isolated browser fixture target");
 await seedFixtures(url.href);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }) });
 try {
