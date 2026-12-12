@@ -72,6 +72,24 @@ The versioned routes are mounted under `/api/v1/organizations/:organizationId` a
 | `POST /projects`, `GET /projects`, `GET /projects/:projectId`, `PATCH /projects/:projectId` | Create/list/read/update/archive projects. Only owners create. Creator receives an explicit initial project grant. All project reads and updates require an active organization membership and active explicit grant. Owners and managers with grants can update titles; only owners with grants can archive. |
 | `POST /projects/:projectId/grants`, `GET /projects/:projectId/grants`, `DELETE /projects/:projectId/grants/:membershipId` | Explicitly grant, list and revoke project access. Only owners can manage grants; targets must be active tenant memberships. Regranting an ended grant reuses its durable row and resets its grant time. |
 
+### Project access and assignment
+
+Under `/api/v1/organizations/:organizationId/projects/:projectId`, the following directories return `{data,nextCursor}` by ascending membership UUID. Search matches a literal, case-insensitive display-name substring across all eligible rows. Send `search` (up to 120 characters), `limit` (1–100, default 50) and the previous page's opaque `cursor`. Signed cursors bind the endpoint, active filter, organization, project, trimmed search and limit. Malformed or mismatched cursors return 400 `INVALID_QUERY`. No directory returns email.
+
+| Read | Access and fields |
+| --- | --- |
+| `GET /grants` | Owner only. Includes ended grants and supports archived project history. Add `active=true` for current grants to active memberships. Each row has `memberId`, `grantedAt`, `endedAt`, and `member: {role,user: {displayName,enabled}}`. |
+| `GET /grant-candidates` | Owner only. Enabled active organization members without a current project grant, including auditors. Returns `memberId`, `displayName` and `role`. |
+| `GET /assignees` | Owner or manager with explicit project access. Same candidate fields for enabled active owners, managers and members with current grants. Both candidate routes require a live project. |
+
+Grant administration is an organization capability. An active owner who knows a live project ID can restore access through the API even when no owner has a project grant. The workspace only discovers granted projects. Revoking the last owner grant can therefore remove the project from every owner's view. A recovery directory or a last-grant restriction would require a separate policy decision.
+
+`POST /grants` accepts `{membershipId}` and returns 201 with `{grant: {projectId,memberId,active,grantedAt}}`. Duplicate active access returns 409. Foreign, removed or disabled targets return 404. **Client change** — replace old UUID grant cursors and send `{expectedGrantedAt}` on DELETE using the exact UTC timestamp with milliseconds from the reviewed grant. Missing or malformed preconditions return 400. A missing or replaced active grant returns 409. Refresh and review before retrying. Success returns 204. Regrant advances the timestamp on the same row. Audit records retain prior actions.
+
+Grant and assignment writes take the organization lock before ordered account share locks. They recheck authority and eligibility under lock. Revocation ends only the selected grant and unassigns open, unarchived tasks in that project. Each cleanup increments the task version and commits activity and outbox together with the grant change and audit. Completed assignments and unrelated memberships remain intact. Task detail, creation and edit responses include `assignee.member.user.displayName` when assigned. This current display name identifies an existing assignment even when ineligible for a new one. It is not a historical name snapshot.
+
+### Team directories and updates
+
 Team directory, roster and eligible-member pages return `{data,nextCursor}` in ascending UUID order. The optional `search` performs a case-insensitive literal substring match on the team name or member display name. Search is limited to 120 characters and trimmed. The default `limit` is 50 and the supported range is 1–100. Use the opaque cursor with the same endpoint, organization, team where applicable, search and page size. Malformed and incompatible cursors return 400 `INVALID_QUERY`. Pagination continues from the last UUID even if the boundary row no longer matches.
 
 Team data queries enforce active membership in their selection predicates. The eligible-member query also checks owner authority when selecting candidates, so a role change after the initial access check prevents candidate rows from being returned.

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/auth-client";
+import { AssigneePicker } from "./project-people";
 import type { Milestone, Task } from "./workspace-ui";
 
 const fields = {
@@ -15,7 +16,7 @@ const fields = {
 } as const;
 type Field = keyof typeof fields;
 const fieldNames = Object.keys(fields) as Field[];
-export type TaskValues = Record<Field, string>;
+export type TaskValues = Record<Field, string> & { assigneeName: string };
 export type EditMode = "all" | "status";
 
 const statuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"];
@@ -30,6 +31,7 @@ export function taskValues(task: Task): TaskValues {
     status: task.status,
     priority: task.priority,
     dueOn: task.dueOn?.slice(0, 10) ?? "",
+    assigneeName: task.assignee?.member.user.displayName ?? "",
     assigneeId: task.assigneeId ?? "",
     milestoneId: task.milestoneId ?? "",
   };
@@ -49,23 +51,13 @@ export function taskChanges(task: Task, values: TaskValues) {
 
 type Option = { id: string; label: string };
 type OptionPage = { data: Option[]; nextCursor: string | null };
-type Grant = { memberId: string; endedAt: string | null; member: { role: string; user: { displayName: string } } };
-
-async function readOptions(path: string, field: "milestoneId" | "assigneeId"): Promise<OptionPage> {
-  if (field === "milestoneId") {
-    const { data, nextCursor } = await apiRequest<{ data: Milestone[]; nextCursor: string | null }>(path);
-    return { data: data.map(({ id, title }) => ({ id, label: title })), nextCursor };
-  }
-  const { data, nextCursor } = await apiRequest<{ data: Grant[]; nextCursor: string | null }>(path);
-  return {
-    data: data.filter(({ endedAt, member }) => !endedAt && member.role !== "auditor")
-      .map(({ memberId, member }) => ({ id: memberId, label: member.user.displayName })),
-    nextCursor,
-  };
+async function readOptions(path: string): Promise<OptionPage> {
+  const { data, nextCursor } = await apiRequest<{ data: Milestone[]; nextCursor: string | null }>(path);
+  return { data: data.map(({ id, title }) => ({ id, label: title })), nextCursor };
 }
 
 function TaskOptionField({ base, field, value, original, onChange }: {
-  base: string; field: "milestoneId" | "assigneeId"; value: string; original: string | null; onChange: (value: string) => void;
+  base: string; field: "milestoneId"; value: string; original: string | null; onChange: (value: string) => void;
 }) {
   const [options, setOptions] = useState<Option[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -81,8 +73,7 @@ function TaskOptionField({ base, field, value, original, onChange }: {
     let current = true;
     const query = new URLSearchParams({ limit: "100" });
     if (cursor) query.set("cursor", cursor);
-    const resource = field === "milestoneId" ? "milestones" : "grants";
-    readOptions(`${base}/${resource}?${query}`, field).then(({ data, nextCursor }) => {
+    readOptions(`${base}/milestones?${query}`).then(({ data, nextCursor }) => {
       if (!current) return;
       setOptions((previous) => cursor ? [...previous, ...data.filter(({ id }) => !previous.some((option) => option.id === id))] : data);
       setNext(nextCursor);
@@ -93,7 +84,7 @@ function TaskOptionField({ base, field, value, original, onChange }: {
 
   return <div>
     <label>{label}<select className={input} value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{field === "assigneeId" ? "Unassigned" : "No milestone"}</option>
+      <option value="">No milestone</option>
       {missingValues.map((id) => <option key={id} value={id}>{id}</option>)}
       {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
     </select></label>
@@ -104,12 +95,12 @@ function TaskOptionField({ base, field, value, original, onChange }: {
       setFailed(false);
       if (failed) setRetry((count) => count + 1);
       else if (next) setCursor(next);
-    }}>{failed ? `Retry ${label.toLowerCase()} choices` : `Load more ${field === "assigneeId" ? "assignees" : "milestones"}`}</button>}
+    }}>{failed ? `Retry ${label.toLowerCase()} choices` : "Load more milestones"}</button>}
   </div>;
 }
 
-export function TaskEditFields({ values, baseline, onChange, base, mode, owner }: {
-  values: TaskValues; baseline: Task; onChange: (values: TaskValues) => void; base: string; mode: EditMode; owner: boolean;
+export function TaskEditFields({ values, baseline, onChange, base, mode }: {
+  values: TaskValues; baseline: Task; onChange: (values: TaskValues) => void; base: string; mode: EditMode;
 }) {
   const set = (field: Field, value: string) => onChange({ ...values, [field]: value });
   const select = (field: "status" | "priority", options: string[]) => <label className="block">{fields[field]}
@@ -132,17 +123,14 @@ export function TaskEditFields({ values, baseline, onChange, base, mode, owner }
       <TaskOptionField base={base} field="milestoneId" value={values.milestoneId} original={baseline.milestoneId}
         onChange={(value) => set("milestoneId", value)} />
     </div>
-    {owner ? <TaskOptionField base={base} field="assigneeId" value={values.assigneeId} original={baseline.assigneeId}
-      onChange={(value) => set("assigneeId", value)} /> : <div>
-      <label className="block">Assignee membership ID<input className={input} value={values.assigneeId}
-        spellCheck={false} aria-describedby="assignee-help" onChange={(event) => set("assigneeId", event.target.value)} /></label>
-        <span id="assignee-help" className="text-sm text-stone-600">Enter an eligible project member’s organization membership ID, or leave it blank to unassign.</span>
-    </div>}
+    <AssigneePicker base={base} value={values.assigneeId} name={values.assigneeName}
+      onChange={(assigneeId, assigneeName) => onChange({ ...values, assigneeId, assigneeName })} />
   </>;
 }
 
-function display(value: string) {
-  return value || "Empty";
+function display(values: TaskValues, field: Field) {
+  if (field === "assigneeId") return values.assigneeId ? values.assigneeName || "Existing assignment" : "Unassigned";
+  return values[field] || "Empty";
 }
 
 export function ConflictReview({ baseline, local, latest, mode, onReconcile, onDiscard, busy }: {
@@ -166,7 +154,7 @@ export function ConflictReview({ baseline, local, latest, mode, onReconcile, onD
       <summary className="cursor-pointer font-medium">Review local draft</summary>
       <dl className="mt-2 grid gap-3 sm:grid-cols-2">
         {fieldNames.map((field) => <div key={field}><dt className="font-medium">{fields[field]}</dt>
-          <dd className="whitespace-pre-wrap break-all">{display(local[field])}</dd></div>)}
+          <dd className="whitespace-pre-wrap break-all">{display(local, field)}</dd></div>)}
       </dl>
     </details>
     {latest && saved && <>
@@ -176,9 +164,9 @@ export function ConflictReview({ baseline, local, latest, mode, onReconcile, onD
         <h3 className="font-semibold">{fields[field]}</h3>
         <p className="text-sm text-stone-600">{localChanged && remoteChanged ? "Changed by both editors" : localChanged ? "Changed in your draft" : "Changed in the latest saved task"}</p>
         <dl className="my-2 grid gap-3 sm:grid-cols-3">
-          <div><dt>Original</dt><dd className="whitespace-pre-wrap break-all">{display(original[field])}</dd></div>
-          <div><dt>Your draft</dt><dd className="whitespace-pre-wrap break-all">{display(local[field])}</dd></div>
-          <div><dt>Latest saved</dt><dd className="whitespace-pre-wrap break-all">{display(saved[field])}</dd></div>
+          <div><dt>Original</dt><dd className="whitespace-pre-wrap break-all">{display(original, field)}</dd></div>
+          <div><dt>Your draft</dt><dd className="whitespace-pre-wrap break-all">{display(local, field)}</dd></div>
+          <div><dt>Latest saved</dt><dd className="whitespace-pre-wrap break-all">{display(saved, field)}</dd></div>
         </dl>
         {localChanged && canKeep && (differs || !remoteChanged) && <label className="block">Value for {fields[field]}
           <select className={input} value={choice ?? ""} onChange={(event) => {
@@ -196,7 +184,10 @@ export function ConflictReview({ baseline, local, latest, mode, onReconcile, onD
         onClick={() => {
           const reconciled = { ...saved };
           for (const { field, choice } of rows) {
-            if (choice === "local") reconciled[field] = local[field];
+            if (choice === "local") {
+              reconciled[field] = local[field];
+              if (field === "assigneeId") reconciled.assigneeName = local.assigneeName;
+            }
           }
           onReconcile(latest, reconciled);
         }}>Apply choices to draft</button>}

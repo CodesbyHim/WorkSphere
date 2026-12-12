@@ -24,6 +24,11 @@ export const workspaceKeys = {
   organization: organizationKey,
   detail: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "detail"] as const,
   administration: adminKey,
+  projectPeople: (session: QuerySession, organizationId: string, projectId: string,
+    directory: "grants" | "grant-candidates" | "assignees") => [
+    ...(directory === "assignees" ? organizationKey : adminKey)(session, organizationId),
+    "project", projectId, directory,
+  ] as const,
   teams: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "teams"] as const,
   teamCandidates: (session: QuerySession, organizationId: string) =>
     [...adminKey(session, organizationId), "team-candidates"] as const,

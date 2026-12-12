@@ -45,7 +45,9 @@ The project, milestone and task browser journey checks that project and task cre
 
 The complete Playwright suite passed 11 real-stack journeys on fresh disposable PostgreSQL and Redis. It covers independent task editors, stale-draft conflict reconciliation, authentication and refresh/logout, role boundaries, cross-tenant isolation, organization switching, workflow notifications and redelivery, project-grant and organization-membership revocation, missed SSE recovery, scheduled reminders, and analytics refresh with persisted known metrics. The organization-membership journey uses a dedicated synthetic member and verifies that an open browser session removes the task content and edit action after the owner revokes membership.
 
-The two-editor journey verifies version conflicts and activity/outbox integrity. A separate inbox journey verifies notification redelivery. Combined verification on the same contested task remains open. Natural token expiry, simultaneous multi-tab refresh, additional browser engines and assistive-technology coverage remain open. Drafts are in memory, and the manager editor currently requires an assignee membership ID.
+The two-editor journey verifies version conflicts and activity/outbox integrity. A separate inbox journey verifies notification redelivery. Combined verification on the same contested task remains open. Natural token expiry, simultaneous multi-tab refresh, additional browser engines and assistive-technology coverage remain open. Drafts are in memory.
+
+The project access journey in `workflow.spec.ts` uses three independent sessions. At 390 px the owner searches and grants access, checks horizontal fit, cancels a revocation with Escape and confirms it on a second review. A granted manager receives 403 from the grant directory, discovers a newly granted member in an already open task form and creates an assigned task. Revocation clears the member’s open task, removes the manager’s candidate option and shows the new unassigned version and activity. The separate long-organization-name overflow check remains in the teams suite.
 
 ### Analytics and reminders regression — 2026-12-11
 

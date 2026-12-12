@@ -7,7 +7,7 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 import { createProjectService } from "../projects/service.js";
 import { ProjectError } from "../projects/errors.js";
-import { teamCursor, teamListQuery, teamName } from "../projects/team-contract.js";
+import { directoryCursor, directoryListQuery, teamName } from "../projects/team-contract.js";
 import type { Invalidation } from "../realtime/transport.js";
 
 export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
@@ -25,18 +25,20 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
   const rosterPath = teamPath + "/memberships";
   const teamsChanged = (organizationId: string) => publish?.({ version: 1, type: "teams.changed", organizationId });
   const invalidQuery = () => new ProjectError(400, "INVALID_QUERY", "Query parameters or page cursor are invalid.");
-  function teamPage(req: Request, scope: Parameters<typeof teamCursor>[1]) {
-    const query = teamListQuery.safeParse(req.query);
+  function directoryPage(req: Request, scope: Parameters<typeof directoryCursor>[1]) {
+    const query = scope === "active-grants"
+      ? directoryListQuery.extend({ active: z.literal("true") }).safeParse(req.query)
+      : directoryListQuery.safeParse(req.query);
     if (!query.success) throw invalidQuery();
     const organizationId = org(req);
-    const teamId = scope === "directory" ? null : id(req, "teamId");
-    const cursor = teamCursor(config.AUTH_JWT_SECRET, scope, organizationId, teamId, query.data);
+    const resourceId = scope === "directory" ? null : id(req, req.params.teamId ? "teamId" : "projectId");
+    const cursor = directoryCursor(config.AUTH_JWT_SECRET, scope, organizationId, resourceId, query.data);
     const after = query.data.cursor ? cursor.decode(query.data.cursor) : undefined;
     if (query.data.cursor && !after) throw invalidQuery();
     const { limit, search } = query.data;
     return { after, limit, search, cursor };
   }
-  function paginated<T>(rows: T[], { limit, cursor }: ReturnType<typeof teamPage>, getId: (row: T) => string) {
+  function paginated<T>(rows: T[], { limit, cursor }: ReturnType<typeof directoryPage>, getId: (row: T) => string) {
     const boundary = rows.length > limit ? rows[limit - 1] : undefined;
     return { data: rows.slice(0, limit), nextCursor: boundary ? cursor.encode(getId(boundary)) : null };
   }
@@ -50,7 +52,7 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
     return { team };
   }, 201));
   router.get(teamsPath, run(async (req, res) => {
-    const pagination = teamPage(req, "directory");
+    const pagination = directoryPage(req, "directory");
     return paginated(await service.listTeams(user(res), org(req), pagination), pagination, row => row.id);
   }));
   router.get(teamPath, run(async (req, res) =>
@@ -73,12 +75,12 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
     return { membership };
   }, 201));
   router.get(rosterPath, run(async (req, res) => {
-    const pagination = teamPage(req, "roster");
+    const pagination = directoryPage(req, "roster");
     const rows = await service.roster(user(res), org(req), id(req, "teamId"), pagination);
     return paginated(rows, pagination, row => row.memberId);
   }));
   router.get(teamPath + "/eligible-members", run(async (req, res) => {
-    const pagination = teamPage(req, "eligible");
+    const pagination = directoryPage(req, "eligible");
     const rows = await service.eligibleTeamMembers(user(res), org(req), id(req, "teamId"), pagination);
     return paginated(rows, pagination, row => row.id);
   }));
@@ -97,8 +99,38 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
   router.get("/organizations/:organizationId/projects",run(async(req,res)=>{const p=page(req),rows=await service.listProjects(user(res),org(req),p.cursor,p.limit);return{data:rows.slice(0,p.limit),nextCursor:rows.length>p.limit?rows[p.limit-1]?.id:null};}));
   router.get("/organizations/:organizationId/projects/:projectId",run(async(req,res)=>({project:await service.getProject(user(res),org(req),id(req,"projectId"))})));
   router.patch("/organizations/:organizationId/projects/:projectId",run(async(req,res)=>{const b=z.object({title:z.string().trim().min(1).max(200).optional(),archive:z.literal(true).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(req.body);if(!b.success)return invalid(res);return{project:await service.updateProject(user(res),org(req),id(req,"projectId"),{title:b.data.title,archived:b.data.archive},reqId(res))};}));
-  router.post("/organizations/:organizationId/projects/:projectId/grants",run(async(req,res)=>{const b=z.object({membershipId:uuid}).strict().safeParse(req.body);if(!b.success)return invalid(res);return{grant:await service.grant(user(res),org(req),id(req,"projectId"),b.data.membershipId,reqId(res))};},201));
-  router.get("/organizations/:organizationId/projects/:projectId/grants",run(async(req,res)=>{const p=page(req),rows=await service.grants(user(res),org(req),id(req,"projectId"),p.cursor,p.limit);return{data:rows.slice(0,p.limit),nextCursor:rows.length>p.limit?rows[p.limit-1]?.memberId:null};}));
-  router.delete("/organizations/:organizationId/projects/:projectId/grants/:membershipId",run(async(req,res)=>{const organizationId=org(req);await service.revoke(user(res),organizationId,id(req,"projectId"),id(req,"membershipId"),reqId(res));publish?.({version:1,type:"access.changed",organizationId});res.status(204).end();return undefined;}));
+  const projectPath = "/organizations/:organizationId/projects/:projectId";
+  const grantsPath = projectPath + "/grants";
+  const accessChanged = (organizationId: string) => publish?.({ version: 1, type: "access.changed", organizationId });
+  router.post(grantsPath, run(async (req, res) => {
+    const body = z.strictObject({ membershipId: uuid }).safeParse(req.body);
+    if (!body.success) return invalid(res);
+    const organizationId = org(req);
+    const grant = await service.grant(user(res), organizationId, id(req, "projectId"), body.data.membershipId.toLowerCase(), reqId(res));
+    accessChanged(organizationId);
+    return { grant };
+  }, 201));
+  router.get(grantsPath, run(async (req, res) => {
+    const active = req.query.active === "true";
+    const pagination = directoryPage(req, active ? "active-grants" : "grants");
+    const rows = await service.grants(user(res), org(req), id(req, "projectId"), pagination, active);
+    return paginated(rows, pagination, row => row.memberId);
+  }));
+  for (const scope of ["grant-candidates", "assignees"] as const) {
+    router.get(projectPath + "/" + scope, run(async (req, res) => {
+      const pagination = directoryPage(req, scope);
+      const rows = await service.candidates(user(res), org(req), id(req, "projectId"), scope, pagination);
+      return paginated(rows, pagination, row => row.memberId);
+    }));
+  }
+  router.delete(grantsPath + "/:membershipId", run(async (req, res) => {
+    const body = z.strictObject({ expectedGrantedAt: z.iso.datetime({ precision: 3 }) }).safeParse(req.body);
+    if (!body.success) return invalid(res);
+    const organizationId = org(req);
+    await service.revoke(user(res), organizationId, id(req, "projectId"), id(req, "membershipId"), reqId(res),
+      new Date(body.data.expectedGrantedAt));
+    accessChanged(organizationId);
+    res.status(204).end();
+  }));
   return router;
 }

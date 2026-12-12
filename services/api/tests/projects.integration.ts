@@ -290,7 +290,7 @@ it("enforces endpoint authentication, CSRF, body validation and safe resource sc
   const grant=await mutate("post",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants`).send({membershipId:target.id}).expect(201);
   expect(grant.body.grant.active).toBe(true);
   await request(app).get(`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants`).set("Cookie","ws_access=fake").expect(200);
-  await mutate("delete",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants/${target.id}`).send({}).expect(204);
+  await mutate("delete",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants/${target.id}`).send({expectedGrantedAt:grant.body.grant.grantedAt}).expect(204);
   acting=manager;await mutate("post",`/api/v1/organizations/${org}/teams`).send({name:`Denied ${randomUUID()}`}).expect(403);
   await mutate("post",`/api/v1/organizations/${org}/projects`).send({projectKey:`DENIED-${randomUUID().slice(0,8)}`,title:"Denied"}).expect(403);
   acting=owner;
@@ -429,4 +429,104 @@ it("rolls task creation back when its outbox write fails",async()=>{
   expect(await prisma.task.count({where:{organizationId:org,projectId:project.id}})).toBe(before.tasks);
   expect(await prisma.activity.count({where:{organizationId:org,projectId:project.id}})).toBe(before.activity);
   expect(await prisma.outboxEvent.count({where:outboxScope})).toBe(before.outbox);
+});
+
+it("separates owner grant searches from project writer discovery and binds page cursors", async () => {
+  acting = owner;
+  const p = await projects.createProject(owner, org, "DIR-" + randomUUID().slice(0, 8), "Directory", "create");
+  const base = `/api/v1/organizations/${org}/projects/${p.id}`;
+  const people = await Promise.all(["manager", "member", "auditor", "member", "member"].map(addMember));
+  const [writer, reader, viewer, disabled, removed] = people;
+  const search = randomUUID();
+  await prisma.user.updateMany({ where: { id: { in: people.map(m => m.userId) } }, data: { displayName: search } });
+  await prisma.user.update({ where: { id: disabled.userId }, data: { disabledAt: new Date() } });
+  await prisma.membership.update({ where: { id: removed.id }, data: { removedAt: new Date() } });
+  const candidates = `${base}/grant-candidates?search=${search}&limit=1`;
+  const first = await get(candidates).expect(200);
+  const second = await get(candidates + "&cursor=" + first.body.nextCursor).expect(200);
+  expect(second.body.data[0].memberId > first.body.data[0].memberId).toBe(true);
+  for (const m of [disabled, removed, await prisma.membership.findFirstOrThrow({ where: { organizationId: foreign } })]) {
+    await mutate("post", base + "/grants").send({ membershipId: m.id }).expect(404);
+  }
+  for (const m of [writer, reader, viewer]) await projects.grant(owner, org, p.id, m.id, "grant");
+  expect((await get(candidates).expect(200)).body.data).toEqual([]);
+  const path = `${base}/assignees?search=${search}&limit=1`;
+  const start = await get(path).expect(200);
+  const cursor = start.body.nextCursor;
+  expect(cursor).toBeTruthy();
+  for (const url of [candidates, path.replace(p.id, randomUUID()), path.replace(org, foreign),
+    path.replace("limit=1", "limit=2"), path.replace(search, "other"), path.replace("assignees", "grants")]) {
+    await get(url + "&cursor=" + cursor).expect(400);
+  }
+  await get(path + "&cursor=bad").expect(400);
+  try {
+    acting = writer.userId;
+    const end = await get(path + "&cursor=" + cursor).expect(200);
+    expect([...start.body.data, ...end.body.data]).toEqual([writer, reader].sort((a,b) => a.id.localeCompare(b.id))
+      .map(m => ({ memberId: m.id, role: m.role, displayName: search })));
+    expect(end.body.nextCursor).toBeNull();
+    await get(base + "/grants").expect(403);
+    await get(candidates).expect(403);
+    await mutate("post", base + "/grants").send({ membershipId: reader.id }).expect(403);
+    await get(path.replace(org, foreign)).expect(404);
+    await get(path.replace(p.id, randomUUID())).expect(404);
+    for (const m of [reader, viewer]) { acting = m.userId; await get(path).expect(403); }
+    acting = platform;
+    await get(path).expect(404);
+    await get(candidates).expect(404);
+  } finally { acting = owner; }
+});
+
+it("serializes duplicate writes, rolls back cleanup on audit failure and rejects obsolete grant reviews", async () => {
+  acting = owner;
+  const p = await projects.createProject(owner, org, "REV-" + randomUUID().slice(0, 8), "Reviews", "create");
+  const m = await addMember();
+  const path = `/api/v1/organizations/${org}/projects/${p.id}`;
+  const grants = await Promise.all([1, 2].map(() => mutate("post", path + "/grants").send({ membershipId: m.id })));
+  expect(grants.map(r => r.status).sort()).toEqual([201, 409]);
+  const expectedGrantedAt = grants.find(r => r.status === 201)!.body.grant.grantedAt;
+  const task = (await mutate("post", path + "/tasks").send({ title: "Preserve", assigneeId: m.id }).expect(201)).body.task;
+  await expect(projects.revoke(owner, org, p.id, m.id, null as unknown as string, new Date(expectedGrantedAt))).rejects.toThrow();
+  expect(await prisma.task.findUnique({ where: { id: task.id } })).toMatchObject({ version: 1, assigneeId: m.id });
+  expect(await prisma.activity.count({ where: { taskId: task.id } })).toBe(1);
+  const url = path + "/grants/" + m.id;
+  await mutate("delete", url).send({}).expect(400);
+  const revoke = () => mutate("delete", url).send({ expectedGrantedAt });
+  expect((await Promise.all([revoke(), revoke()])).map(r => r.status).sort()).toEqual([204, 409]);
+  await projects.grant(owner, org, p.id, m.id, "restore");
+  await revoke().expect(409);
+  await projects.getProject(m.userId, org, p.id);
+  expect(await prisma.auditEvent.count({ where: { subjectKey: p.id, action: "project.access_revoked" } })).toBe(1);
+  expect(await prisma.task.findUnique({ where: { id: task.id } })).toMatchObject({ version: 2, assigneeId: null });
+});
+
+it("rechecks owner demotion and disabled targets when granting, assigning and reopening", async () => {
+  const p = await projects.createProject(owner, org, "LOCK-" + randomUUID().slice(0, 8), "Locks", "create");
+  const co = await addMember("owner");
+  const m = await addMember();
+  let pending: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id=${org}::uuid FOR UPDATE`;
+    pending = projects.grant(co.userId, org, p.id, m.id, "demoted").catch(error => error);
+    await tx.membership.update({ where: { id: co.id }, data: { role: "manager" } });
+  });
+  expect(await pending).toMatchObject({ status: 403 });
+  async function disableDuring(write: () => Promise<unknown>, status: number) {
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: m.userId }, data: { disabledAt: new Date() } });
+      pending = write().catch(error => error);
+      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.1)`;
+    });
+    expect(await pending).toMatchObject({ status });
+    await prisma.user.update({ where: { id: m.userId }, data: { disabledAt: null } });
+  }
+  await disableDuring(() => projects.grant(owner, org, p.id, m.id, "disabled"), 404);
+  await projects.grant(owner, org, p.id, m.id, "enabled");
+  const work = createWorkService(prisma);
+  const input = { title: "Locked", description: "", priority: "MEDIUM", status: "DONE", assigneeId: m.id,
+    milestoneId: null, dueOn: null, parentId: null } as const;
+  await disableDuring(() => work.createTask(owner, org, p.id, input), 400);
+  const task = await work.createTask(owner, org, p.id, input);
+  await disableDuring(() => work.updateTask(owner, org, p.id, task.id, 1, { status: "TODO" }), 400);
+  expect(await work.getTask(owner, org, p.id, task.id)).toMatchObject({ version: 1, status: "DONE", assigneeId: m.id });
 });

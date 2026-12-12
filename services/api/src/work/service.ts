@@ -1,10 +1,15 @@
 import type { Prisma, PrismaClient, TaskPriority, TaskStatus } from "../generated/prisma/client.js";
+import { lockMemberAccounts } from "../authorization/organization.js";
 import { authorizeProjectAccess } from "../authorization/project.js";
 import { ProjectError } from "../projects/errors.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 const missing = () => new ProjectError(404, "NOT_FOUND", "Resource not found.");
 const taskFields = { id:true, organizationId:true, projectId:true, title:true, description:true, status:true, priority:true, version:true, dueOn:true, completedAt:true, parentId:true, milestoneId:true, assigneeId:true, createdAt:true, updatedAt:true } as const;
+
+const taskDetail = { ...taskFields, assignee: { select: { member: { select: {
+  user: { select: { displayName: true } },
+} } } } } as const;
 
 export type TaskFilters = { status?:TaskStatus; priority?:TaskPriority; assigneeId?:string|null; milestoneId?:string|null; overdue?:boolean; parentId?:string|null };
 export type TaskChanges = { title?:string; description?:string; status?:TaskStatus; priority?:TaskPriority; dueOn?:Date|null; milestoneId?:string|null; assigneeId?:string|null };
@@ -21,7 +26,7 @@ export function createWorkService(db: PrismaClient, publish?: (event: { version:
   async function readAccess(tx:Db,user:string,org:string,project:string) { return authorizeProjectAccess(tx,user,org,project,"read"); }
   async function editAccess(tx:Db,user:string,org:string,project:string,id:string,changes:TaskChanges) {
     const {membership}=await readAccess(tx,user,org,project);
-    const task=await tx.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskFields});
+    const task=await tx.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskDetail});
     if(!task)throw missing();
     if(membership.role==="auditor" || (membership.role==="member" &&
       (task.assigneeId!==membership.id || Object.keys(changes).some(key=>key!=="status")))) {
@@ -61,7 +66,9 @@ export function createWorkService(db: PrismaClient, publish?: (event: { version:
     async listMilestones(user:string,org:string,project:string,cursor:string|undefined,limit:number) { const {project:p}=await readAccess(db,user,org,project);return db.milestone.findMany({where:{organizationId:org,projectId:p.id,archivedAt:null},orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}}); },
     async getMilestone(user:string,org:string,project:string,id:string) { const {project:p}=await readAccess(db,user,org,project);const row=await db.milestone.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}});if(!row)throw missing();return row; },
     async updateMilestone(user:string,org:string,project:string,id:string,changes:{title?:string;dueOn?:Date|null}) { return db.$transaction(async tx=>{await lockOrganization(tx,org);const {project:p}=await writeAccess(tx,user,org,project);const old=await tx.milestone.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:{id:true}});if(!old)throw missing();return tx.milestone.update({where:{id},data:{...changes},select:{id:true,organizationId:true,projectId:true,title:true,dueOn:true,archivedAt:true}});}); },
-    async createTask(user:string,org:string,project:string,input:{title:string;description:string;status:TaskStatus;priority:TaskPriority;dueOn:Date|null;milestoneId:string|null;assigneeId:string|null;parentId:string|null}) { await writeAccess(db,user,org,project);const created=await db.$transaction(async tx=>{await lockOrganization(tx,org);const {membership,project:p}=await writeAccess(tx,user,org,project);
+    async createTask(user:string,org:string,project:string,input:{title:string;description:string;status:TaskStatus;priority:TaskPriority;dueOn:Date|null;milestoneId:string|null;assigneeId:string|null;parentId:string|null}) { const initial=await writeAccess(db,user,org,project);const created=await db.$transaction(async tx=>{await lockOrganization(tx,org);
+      await lockMemberAccounts(tx,org,initial.membership.id,input.assigneeId ?? undefined);
+      const {membership,project:p}=await writeAccess(tx,user,org,project);
       if(input.milestoneId&&!await tx.milestone.findFirst({where:{organizationId:org,projectId:p.id,id:input.milestoneId,archivedAt:null},select:{id:true}}))throw missing();
       if(input.parentId){const parent=await tx.task.findFirst({where:{organizationId:org,projectId:p.id,id:input.parentId,archivedAt:null},select:{id:true,parentId:true}});if(!parent)throw missing();if(parent.parentId)throw new ProjectError(400,"INVALID_BODY","Subtasks cannot have subtasks.");}
       if(input.assigneeId)await requireEligibleAssignee(tx,org,p.id,input.assigneeId);
@@ -69,16 +76,20 @@ export function createWorkService(db: PrismaClient, publish?: (event: { version:
         ? (await tx.$queryRaw<{instant:Date}[]>`SELECT clock_timestamp() AS instant`)[0].instant
         : undefined;
       const row=await tx.task.create({data:{organizationId:org,projectId:p.id,title:input.title,description:input.description,status:input.status,priority:input.priority,dueOn:input.dueOn,milestoneId:input.milestoneId,assigneeId:input.assigneeId,parentId:input.parentId,
-        ...(completedAt?{createdAt:completedAt,updatedAt:completedAt,completedAt}: {})},select:taskFields});
+        ...(completedAt?{createdAt:completedAt,updatedAt:completedAt,completedAt}: {})},select:taskDetail});
       await event(tx,org,p.id,row.id,membership.id,"task.created",row.version,{taskId:row.id,parentId:row.parentId,milestoneId:row.milestoneId,assigneeId:row.assigneeId,status:row.status,priority:row.priority});return row;
     }); publish?.({version:1,type:"tasks.changed",organizationId:org,projectId:project,taskId:created.id});return created; },
     async listTasks(user:string,org:string,project:string,cursor:string|undefined,limit:number,filters:TaskFilters) { const {project:p}=await readAccess(db,user,org,project);const today=new Date();today.setUTCHours(0,0,0,0);const where:Prisma.TaskWhereInput={organizationId:org,projectId:p.id,archivedAt:null,...(filters.status?{status:filters.status}:{}),...(filters.priority?{priority:filters.priority}:{}),...(filters.assigneeId!==undefined?{assigneeId:filters.assigneeId}:{}),...(filters.milestoneId!==undefined?{milestoneId:filters.milestoneId}:{}),...(filters.parentId!==undefined?{parentId:filters.parentId}:{}),...(filters.overdue===true?{dueOn:{lt:today},completedAt:null}:filters.overdue===false?{OR:[{dueOn:null},{dueOn:{gte:today}},{completedAt:{not:null}}]}:{})};return db.task.findMany({where,orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:taskFields}); },
-    async getTask(user:string,org:string,project:string,id:string) { const {project:p}=await readAccess(db,user,org,project);const row=await db.task.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:taskFields});if(!row)throw missing();return row; },
+    async getTask(user:string,org:string,project:string,id:string) { const {project:p}=await readAccess(db,user,org,project);const row=await db.task.findFirst({where:{organizationId:org,projectId:p.id,id,archivedAt:null},select:taskDetail});if(!row)throw missing();return row; },
     async updateTask(user:string,org:string,project:string,id:string,expectedVersion:number,changes:TaskChanges) {
       await editAccess(db,user,org,project,id,changes);
       const updated=await db.$transaction(async tx=>{
       await lockOrganization(tx,org);
       const {membership,task:old}=await editAccess(tx,user,org,project,id,changes);
+      // Use the serialized row for reopen checks. A preflight read can already be obsolete.
+      const target = changes.assigneeId === undefined ? old.assigneeId : changes.assigneeId;
+      await lockMemberAccounts(tx, org, membership.id, target ?? undefined);
+      await readAccess(tx, user, org, project);
       if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw new ProjectError(400,"INVALID_BODY","Request body is invalid.");
       if(old.version!==expectedVersion)throw conflict();
       if(changes.milestoneId && changes.milestoneId!==old.milestoneId && !await tx.milestone.findFirst({where:{organizationId:org,projectId:project,id:changes.milestoneId,archivedAt:null},select:{id:true}}))throw missing();
@@ -93,7 +104,7 @@ export function createWorkService(db: PrismaClient, publish?: (event: { version:
       if(!Object.keys(delta).length)return old;
       const updated=await tx.task.updateMany({where:{organizationId:org,projectId:project,id,archivedAt:null,version:expectedVersion},data:{...data,version:{increment:1},updatedAt:new Date()}});
       if(updated.count!==1)throw conflict();
-      const row=await tx.task.findFirstOrThrow({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskFields});
+      const row=await tx.task.findFirstOrThrow({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskDetail});
       const source=await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
       if(old.status!==row.status && row.assigneeId){
         const matching=await tx.workflowRule.findFirst({where:{organizationId:org,projectId:project,fromStatus:old.status,toStatus:row.status,enabled:true,recipientPolicy:"assignee"},select:{id:true}});

@@ -116,7 +116,8 @@ test("revoking a project grant clears an open task and inbox without deleting hi
     const revokePath = `/api/v1/organizations/${id(1)}/projects/${id(61)}/grants/${member.rows[0].id}`;
     const revoked = await owner.evaluate(async path => {
       const csrf = document.cookie.split("; ").find(value => value.startsWith("ws_csrf="))?.slice(8) ?? "";
-      return (await fetch(path, { method: "DELETE", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}" })).status;
+      return (await fetch(path, { method: "DELETE", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ expectedGrantedAt: (await (await fetch(path.slice(0, path.lastIndexOf("/")))).json())
+          .data.find((row: { memberId: string }) => path.endsWith("/" + row.memberId)).grantedAt }) })).status;
     }, revokePath);
     expect(revoked).toBe(204);
     await expect(recipient.getByText("This task is no longer available to you.")).toBeVisible();
