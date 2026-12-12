@@ -28,6 +28,7 @@ const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POST
   REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), REDIS_PASSWORD: password,
   TEST_REDIS_PORT: String(redisPort), TEST_REDIS_PASSWORD: password, AUTH_JWT_SECRET: randomBytes(32).toString("base64url"),
   AUTH_TRUSTED_ORIGIN: "http://127.0.0.1:3400", API_HOST: "127.0.0.1", API_PORT: "4400",
+  AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true",
   CORE_API_BASE_URL: "http://127.0.0.1:4400", E2E_PASSWORD: randomBytes(24).toString("hex"),
   ANALYTICS_HOST: "127.0.0.1", ANALYTICS_PORT: "8000", ANALYTICS_BASE_URL: "http://127.0.0.1:8000",
   ANALYTICS_INTERNAL_SECRET: randomBytes(32).toString("base64url"),

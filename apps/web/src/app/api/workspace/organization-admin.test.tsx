@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/auth-client";
 import NewOrganizationPage from "./new-organization/page";
 import { OrganizationMembers } from "./organization-members";
+import { OrganizationInvitations } from "./organization-invitations";
 import { OrganizationSettings } from "./organization-settings";
 import WorkspacePage from "./page";
 import { WorkspaceShell } from "./workspace-shell";
@@ -163,4 +164,65 @@ it("keeps transfer credentials out of query and mutation caches and evicts admin
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
   expect(client.getQueriesData({ queryKey: workspaceKeys.administration(session, organization.id) })).toHaveLength(0);
+});
+
+it("keeps one-time links outside query state and evicts invitation pages when the owner loses access", async () => {
+  const fallback = apiRequest.getMockImplementation()!;
+  const token = "k".repeat(43);
+  const invitation = { id: "invite-1", normalizedEmail: "outreach@example.test", offeredRole: "auditor",
+    sponsor: { displayName: "Owner", membershipId: "m-1" }, state: "pending", createdAt: joinedAt, expiresAt: joinedAt };
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  let created = false;
+  apiRequest.mockImplementation((path, method, ...args) => {
+    if (method === "POST") {
+      created = true;
+      return Promise.resolve({ invitation, token, invitationOrigin: "https://workspace.example.test" });
+    }
+    if (path.includes("/invitations?")) return Promise.resolve(page(created ? [invitation] : []));
+    return fallback(path, method, ...args);
+  });
+  try {
+    renderWorkspace(<OrganizationInvitations organizationId={organization.id} />);
+    const submit = await screen.findByRole("button", { name: "Create invitation" });
+    fireEvent.click(submit);
+    await screen.findByText("Enter a valid email address.");
+    fireEvent.change(screen.getByLabelText("Recipient email"), { target: { value: "outreach@example.test" } });
+    fireEvent.change(screen.getByLabelText("Role", { exact: true }), { target: { value: "auditor" } });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    const copy = await screen.findByRole("button", { name: "Copy invitation link" });
+    await screen.findByRole("rowheader", { name: "outreach@example.test" });
+    expect(apiRequest.mock.calls.filter(([, method]) => method === "POST")).toHaveLength(1);
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data)).includes(token)).toBe(false);
+    fireEvent.click(copy);
+    await screen.findByText(/Invitation link copied/);
+    expect(writeText).toHaveBeenCalledWith(`https://workspace.example.test/invitations/accept#${token}`);
+    expect(screen.queryByRole("button", { name: "Copy invitation link" })).toBeNull();
+    expect(JSON.stringify(window.localStorage).includes(token)).toBe(false);
+    owner = false;
+    await act(async () => client.invalidateQueries({ queryKey: workspaceKeys.directory(session) }));
+    await screen.findByText("Organization administration is available to current owners.");
+    expect(screen.queryByRole("link", { name: "Invitations" })).toBeNull();
+    expect(client.getQueriesData({ queryKey: workspaceKeys.administration(session, organization.id) })).toHaveLength(0);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("reconciles an uncertain invitation write without repeating it or revealing an earlier token", async () => {
+  const fallback = apiRequest.getMockImplementation()!;
+  apiRequest.mockImplementation((path, method, ...args) => method === "POST"
+    ? Promise.reject(new ApiError(503, "API_UNAVAILABLE")) : fallback(path, method, ...args));
+  renderWorkspace(<OrganizationInvitations organizationId={organization.id} />);
+  await screen.findByText("No invitations on this page.");
+  fireEvent.change(screen.getByLabelText("Recipient email"), { target: { value: "recipient@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create invitation" }));
+  await screen.findByText(/Creation could not be confirmed/);
+  await waitFor(() => expect(apiRequest.mock.calls.filter(([path, method]) => path.includes("/invitations?") && method === "GET")).toHaveLength(2));
+  expect(apiRequest.mock.calls.filter(([, method]) => method === "POST")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Copy invitation link" })).toBeNull();
 });

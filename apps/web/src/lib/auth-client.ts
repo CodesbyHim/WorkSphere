@@ -188,6 +188,13 @@ export const auth = {
     });
   },
   me: async () => (await apiRequest<{ user: User }>("auth/me")).user,
+  invitationSession: async (signal?: AbortSignal) => (await (csrfToken()
+    ? apiRequest<{ user: User }>("auth/me", "GET", undefined, { signal })
+    : raw<{ user: User }>("auth/me", "GET", undefined, signal))).user,
+  invitationCapabilities: (signal: AbortSignal) =>
+    raw<{ manualProvisioning: boolean }>("auth/invitations/capabilities", "GET", undefined, signal),
+  provisionInvitation: (token: string, displayName: string, password: string, signal: AbortSignal) =>
+    raw<{ provisioned: true }>("auth/invitations/provision", "POST", { token, displayName, password }, signal),
   verifyWorkspace: async (userId: string, signal: AbortSignal) => {
     const csrf = csrfToken();
     const { user } = await apiRequest<{ user: User }>("auth/me", "GET", undefined, { signal });

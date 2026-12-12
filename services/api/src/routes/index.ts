@@ -16,7 +16,7 @@ export function createRoutes(checks: DependencyChecks, isReady: () => boolean, a
   const router = Router();
 
   router.use(createHealthRoutes(checks, isReady));
-  if (auth) router.use("/api/v1/auth", createAuthRoutes(auth));
+  if (auth) router.use("/api/v1/auth", createAuthRoutes(auth, realtime?.transport.publish));
   if (auth?.prisma) router.use("/api/v1/organizations", createOrganizationRoutes(auth.prisma, auth.sessions, auth.config, auth,
     realtime?.transport.publish));
   if (auth?.prisma) router.use("/api/v1", createProjectRoutes(auth.prisma, auth.sessions, auth.config,

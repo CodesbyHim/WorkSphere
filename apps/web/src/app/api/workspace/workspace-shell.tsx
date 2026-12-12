@@ -112,6 +112,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
     ...(role === "owner" && !switching ? [
       { href: `${organizationPath}/settings`, label: "Organization management" },
       { href: `${organizationPath}/members`, label: "Members" },
+      { href: `${organizationPath}/invitations`, label: "Invitations" },
     ] : []),
     { href: creationPath, label: "Create an organization" },
   ];

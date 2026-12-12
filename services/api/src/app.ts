@@ -16,6 +16,10 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
   app.disable("x-powered-by");
   app.use(requestId);
   app.use("/api/v1/auth", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  app.use(["/api/v1/auth/invitations", "/api/v1/organizations/invitations/accept"], (_req, res, next) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    next();
+  });
   if (auth) app.use("/api/v1", browserCors(auth.config.AUTH_TRUSTED_ORIGIN));
   app.use(express.json({ limit: "100kb" }));
   app.use(createRoutes(checks, isReady, auth, realtime));

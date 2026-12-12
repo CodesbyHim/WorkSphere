@@ -113,9 +113,12 @@ test("ownership transfer checks the current password and reconciles an open owne
   await page.goto(`${admin}/members`);
   const otherTab = await context.newPage();
   const stream = otherTab.waitForResponse(response => response.url().endsWith(`/organizations/${adminId}/events`) && response.ok());
-  await otherTab.goto(`${admin}/members`);
+  await otherTab.goto(`${admin}/invitations`);
   await stream;
-  await expect(otherTab.getByRole("row", { name: /willow-owner@example.test/ })).toBeVisible();
+  await otherTab.getByLabel("Recipient email").fill("ownership-loss-invitation@example.test");
+  await otherTab.getByRole("button", { name: "Create invitation" }).click();
+  await expect(otherTab.getByRole("row", { name: /ownership-loss-invitation@example.test/ })).toBeVisible();
+  await expect(otherTab.getByRole("button", { name: "Copy invitation link" })).toBeVisible();
   await page.getByRole("button", { name: "Transfer ownership to willow-owner" }).click();
   const confirmation = page.getByRole("dialog", { name: "Transfer ownership" });
   await expect(confirmation.getByText(/your role will change to manager/)).toBeVisible();
@@ -126,7 +129,9 @@ test("ownership transfer checks the current password and reconciles an open owne
   await password.fill(process.env.E2E_PASSWORD!);
   await confirmation.getByRole("button", { name: "Confirm ownership transfer" }).click();
   await expect(page.getByText("Ownership transferred to willow-owner. Your role is now manager.")).toBeVisible();
-  await expect(otherTab.getByRole("row", { name: /willow-owner@example.test/ })).toHaveCount(0);
+  await expect(otherTab.getByRole("row", { name: /ownership-loss-invitation@example.test/ })).toHaveCount(0);
+  await expect(otherTab.getByRole("button", { name: "Copy invitation link" })).toHaveCount(0);
+  await expect(otherTab.getByRole("link", { name: "Invitations", exact: true })).toHaveCount(0);
   await expect(otherTab.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
   await expect(otherTab.getByLabel("Current organization").locator("option:checked")).toHaveText("Administration fixture · manager");
 });

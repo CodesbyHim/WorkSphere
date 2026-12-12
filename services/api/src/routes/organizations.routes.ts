@@ -8,12 +8,13 @@ import { requireAuthentication } from "../middleware/authorization.js";
 import { createOrganizationService, DomainError } from "../organizations/service.js";
 import { memberCursor, memberListQuery, memberReview } from "../organizations/membership-contract.js";
 import { roles } from "../authorization/policy.js";
+import { invitationAcceptance, invitationCreation } from "../organizations/invitation-contract.js";
 import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
-import type { AuthDependencies } from "./auth.routes.js";
+import type { AuthDependencies, PublishAccessChange } from "./auth.routes.js";
 
 export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
   { redis, ensureRedisReady }: Pick<AuthDependencies, "redis" | "ensureRedisReady">,
-  publish?: (event: { version: 1; type: "access.changed"; organizationId: string }) => void) {
+  publish?: PublishAccessChange) {
   const router = Router(); const service = createOrganizationService(prisma); const auth = requireAuthentication(sessions);
   const name = z.string().trim().min(1).max(120); const params = z.object({ organizationId: z.string().uuid() });
   const body = <T>(schema: z.ZodType<T>, req: Request, res: Response): T | null => {
@@ -29,6 +30,15 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
   const page = (req: Request) => ({ cursor: typeof req.query.cursor === "string" && z.string().uuid().safeParse(req.query.cursor).success ? req.query.cursor : undefined,
     limit: Math.min(100, Math.max(1, Number.isInteger(Number(req.query.limit)) ? Number(req.query.limit) : 50)) });
   const accessChanged = (organizationId: string) => publish?.({ version: 1, type: "access.changed", organizationId });
+  const invitationLimit = async (res: Response, key: string, max: number) => {
+    let allowed: boolean;
+    try { allowed = await allowAuthAttempt(redis, ensureRedisReady, `invitation:${key}`, max); }
+    catch { throw new DomainError(503, "AUTH_UNAVAILABLE", "Invitation service is temporarily unavailable."); }
+    if (!allowed) {
+      res.set("Retry-After", "60");
+      throw new DomainError(429, "RATE_LIMITED", "Too many attempts.");
+    }
+  };
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.use(auth);
   router.use((req, res, next) => {
@@ -99,9 +109,33 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     accessChanged(organizationId);
     return { membership };
   }));
-  router.get("/:organizationId/invitations", run(async (req, res) => { const p = page(req); const rows = await service.invitations(user(res), orgId(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; }));
-  router.post("/:organizationId/invitations", run(async (req, res) => { const b = body(z.object({ email: z.string().max(320), role: z.string() }).strict(), req, res); if (!b) return; return service.invite(user(res), orgId(req), b.email, b.role, requestId(res)); }, 201));
+  router.get("/:organizationId/invitations", run(async (req, res) => {
+    const p = page(req);
+    if (req.query.cursor !== undefined && !p.cursor) throw new DomainError(400, "INVALID_QUERY", "Invitation cursor is invalid.");
+    const rows = await service.invitations(user(res), orgId(req), p.cursor, p.limit);
+    return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1].id : null };
+  }));
+  router.post("/:organizationId/invitations", run(async (req, res) => {
+    const input = body(invitationCreation, req, res);
+    if (!input) return;
+    const organizationId = orgId(req);
+    const actorId = user(res);
+    const result = await service.invite(actorId, organizationId, input.email, input.role, requestId(res), async () => {
+      await invitationLimit(res, `issue:account:${digestAttemptKey(actorId)}`, 20);
+      await invitationLimit(res, `issue:tenant:${digestAttemptKey(organizationId)}`, 30);
+    });
+    return { ...result, invitationOrigin: new URL(config.AUTH_TRUSTED_ORIGIN).origin };
+  }, 201));
   router.delete("/:organizationId/invitations/:invitationId", run(async (req, res) => ({ invitation: await service.revoke(user(res), orgId(req), uuidParam(req, "invitationId"), requestId(res)) })));
-  router.post("/invitations/accept", run(async (req, res) => { const b = body(z.object({ token: z.string().min(32).max(128) }).strict(), req, res); if (!b) return; return { membership: await service.accept(user(res), b.token, requestId(res)) }; }));
+  router.post("/invitations/accept", run(async (req, res) => {
+    const actorId = user(res);
+    await invitationLimit(res, `accept:account:${digestAttemptKey(actorId)}`, 20);
+    const input = body(invitationAcceptance, req, res);
+    if (!input) return;
+    await invitationLimit(res, `accept:token:${digestAttemptKey(input.token)}`, 10);
+    const membership = await service.accept(actorId, input.token, requestId(res));
+    accessChanged(membership.organizationId);
+    return { membership };
+  }));
   return router;
 }

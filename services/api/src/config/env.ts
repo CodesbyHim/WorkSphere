@@ -35,6 +35,7 @@ const environment = z.object({
     try { return Buffer.from(value, "base64url").length >= 32; } catch { return false; }
   }),
   AUTH_TRUSTED_ORIGIN: httpOrigin,
+  AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: z.enum(["true", "false"]).default("false"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 });
 
@@ -48,5 +49,9 @@ export const redisEnvironment = environment.pick({
 });
 
 export function parseEnvironment(input: Record<string, string | number | undefined>) {
-  return environment.safeParse(input);
+  return environment.refine(config => config.AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING === "false" ||
+    input.NODE_ENV === "development" || input.NODE_ENV === "test", {
+    path: ["AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING"],
+    message: "Manual invitation provisioning requires an explicit development or test environment.",
+  }).safeParse(input);
 }

@@ -33,6 +33,8 @@ For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running th
 
 The organization administration browser journeys disable traces and screenshots. They cover first-organization creation, settings conflicts, draft-safe navigation, member filtering and removal, password confirmation, and owner navigation reconciliation across tabs.
 
+The isolated browser runner explicitly enables manual invitation account setup in its test API. Invitation journeys cover clipboard copy, removal of the fragment from history, signed-in and newly provisioned access, revocation and owner access loss. They disable screenshots and traces for those journeys. Use synthetic identities and credentials with the disposable runner.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

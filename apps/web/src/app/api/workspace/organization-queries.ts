@@ -13,6 +13,15 @@ export type OrganizationMember = MemberReview & {
 export type OrganizationDetail = Organization & {
   membership: { id: string; role: WorkspaceRole; joinedAt: string };
 };
+export type OrganizationInvitation = {
+  id: string;
+  normalizedEmail: string;
+  offeredRole: WorkspaceRole;
+  state: "pending" | "accepted" | "revoked" | "expired";
+  sponsor: { membershipId: string; displayName: string };
+  createdAt: string;
+  expiresAt: string;
+};
 export function reviewedMember({ role, joinedAt, enabled }: MemberReview): MemberReview {
   return { role, joinedAt, enabled };
 }
@@ -37,6 +46,17 @@ export function organizationMembers(session: QuerySession, organizationId: strin
       if (filters.role) params.set("role", filters.role);
       if (filters.cursor) params.set("cursor", filters.cursor);
       return apiRequest<Page<OrganizationMember>>(`organizations/${organizationId}/memberships?${params}`, "GET", undefined, { signal });
+    },
+  });
+}
+
+export function organizationInvitations(session: QuerySession, organizationId: string, cursor: string | null) {
+  return queryOptions({
+    queryKey: workspaceKeys.invitations(session, organizationId, cursor),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: "25" });
+      if (cursor) params.set("cursor", cursor);
+      return apiRequest<Page<OrganizationInvitation>>(`organizations/${organizationId}/invitations?${params}`, "GET", undefined, { signal });
     },
   });
 }

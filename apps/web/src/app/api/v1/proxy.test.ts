@@ -51,6 +51,25 @@ it("accepts the trusted loopback Host when Next normalizes its request URL", asy
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
+it("rejects oversized invitation bodies before forwarding credentials", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  for (const contentLength of [undefined, "4097"]) {
+    const invitation = { params: Promise.resolve({ path: ["auth", "invitations", "provision"] }) };
+    const headers = new Headers({ host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json" });
+    if (contentLength) headers.set("content-length", contentLength);
+    const request = new NextRequest("http://localhost:3000/api/v1/auth/invitations/provision", {
+      method: "POST", headers, body: " ".repeat(4097),
+    });
+    const response = await POST(request, invitation);
+    expect(response.status).toBe(413);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it("forwards an SSE body, headers and client cancellation without an ordinary timeout", async () => {
   const controller = new AbortController();
   const upstream = new ReadableStream<Uint8Array>({ start(stream) {

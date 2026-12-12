@@ -168,7 +168,8 @@ describe("API environment", () => {
       data: {
         API_HOST: "127.0.0.1", API_PORT: 4000, POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: 5432,
         POSTGRES_DB: "worksphere_dev", POSTGRES_USER: "worksphere_dev", REDIS_HOST: "127.0.0.1",
-        REDIS_PORT: 6379, ANALYTICS_BASE_URL: "http://127.0.0.1:8000", NODE_ENV: "development", ...credentials,
+        REDIS_PORT: 6379, ANALYTICS_BASE_URL: "http://127.0.0.1:8000", NODE_ENV: "development",
+        AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "false", ...credentials,
         SSE_MAX_CONNECTIONS: 100, SSE_MAX_CONNECTIONS_PER_USER: 5,
         SSE_HEARTBEAT_MS: 25_000, SSE_REVALIDATE_MS: 60_000,
       },
