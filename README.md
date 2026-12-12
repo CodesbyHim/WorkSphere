@@ -293,6 +293,37 @@ try {
 }
 ```
 
+The standalone task/activity processor validates an authorized JSONL export and
+generates JSON or CSV reports. It expects a supplied export file or stream.
+Integration with a PostgreSQL export endpoint and the web reporting interface
+is deferred. From `services/analytics`, run:
+
+```powershell
+& .\.venv\Scripts\python.exe -m worksphere_metrics.cli process --input export.jsonl --output report.json --format json
+& .\.venv\Scripts\python.exe -m worksphere_metrics.cli process --input export.jsonl --output report.csv --format csv
+```
+
+Use `-` for stdin or stdout. File reports are atomically replaced after
+processing; stdout may be partial if writing fails. See the [advanced Python
+processing contract](docs/architecture/advanced-python-processing.md) for the
+input limits, report schemas, and exit codes.
+
+The synthetic fixture and benchmark tools run locally alongside the processor:
+
+```powershell
+Push-Location services/analytics
+& .\.venv\Scripts\python.exe -m benchmarks.generate_synthetic `
+  --output ..\..\tmp\synthetic_smoke.jsonl `
+  --seed 202703 --tasks 1000 --activities 10000 --projects 20 --assignees 100
+& .\.venv\Scripts\python.exe -m worksphere_metrics.cli process `
+  --input benchmarks\fixtures\synthetic_known.jsonl `
+  --output ..\..\tmp\synthetic_known_report.json --format json
+& .\.venv\Scripts\python.exe -m benchmarks.benchmark_processing `
+  --seed 202703 --repetitions 3 --activity-volumes 60 --task-volumes 20 `
+  --activity-task-ratio 6 --projects 3 --assignees 5
+Pop-Location
+```
+
 Commit only placeholder environment templates. The root `.dockerignore` applies when the build context is the repository root. A build context is the directory Docker can read during a build. If a service uses its own directory as the context, add equivalent exclusions there and check whether a Dockerfile-specific ignore file takes precedence.
 
 ## Continuous integration

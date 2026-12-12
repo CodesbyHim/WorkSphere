@@ -1,0 +1,30 @@
+{
+  "productivity": {
+    "completedTaskCount": 2,
+    "completionEventCount": 3,
+    "reopenedTaskCount": 1,
+    "activeTaskCount": 3,
+    "throughputPerDay": "0.200000"
+  },
+  "overdue": {
+    "overdueTaskCount": 1,
+    "overdueTaskDays": 2,
+    "tasks": [
+      {
+        "taskId": "00000000-0000-4000-8000-000000000101",
+        "projectId": "00000000-0000-4000-8000-000000000201",
+        "assigneeId": null,
+        "dueOn": "2027-01-10",
+        "daysOverdue": 2
+      }
+    ]
+  },
+  "input": {
+    "taskSnapshotCount": 6,
+    "activityRecordCount": 7,
+    "archivedTaskSnapshotCount": 1,
+    "archivedTaskActivityRecordCount": 1,
+    "duplicateCount": 0,
+    "warningCount": 0
+  }
+}
