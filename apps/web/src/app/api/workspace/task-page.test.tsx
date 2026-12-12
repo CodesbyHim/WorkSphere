@@ -1,9 +1,14 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WorkspaceQueryProvider } from "./workspace-query";
 import { TaskPage } from "./task-page";
 import { WorkspaceShell } from "./workspace-shell";
+vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname, useRouter: () => ({ push: vi.fn() }) }));
 import type { Task } from "./workspace-ui";
 
+const render = (element: React.ReactElement) => rtlRender(element, {
+  wrapper: ({ children }) => <WorkspaceQueryProvider userId="editor">{children}</WorkspaceQueryProvider>,
+});
 const fetchApi = vi.fn<typeof fetch>();
 const original: Task = {
   id: "task-1", title: "Original title", description: "Original notes", status: "TODO",
@@ -27,11 +32,9 @@ function simulate(server: Server) {
     if (url.includes("/milestones?")) return json({ data: [
       { id: "milestone-1", title: "Launch" }, { id: "milestone-2", title: "Follow-up" },
     ], nextCursor: null });
-    if (url.includes("/grants?")) return json({ data: [
-      { memberId: "member-1", endedAt: null, member: { role: "member", user: { displayName: "Assignee one" } } },
-      { memberId: "member-2", endedAt: null, member: { role: "manager", user: { displayName: "Assignee two" } } },
-      { memberId: "auditor-1", endedAt: null, member: { role: "auditor", user: { displayName: "Auditor" } } },
-      { memberId: "revoked-1", endedAt: "2026-12-01", member: { role: "member", user: { displayName: "Revoked" } } },
+    if (url.includes("/assignees?")) return json({ data: [
+      { memberId: "member-1", role: "member", displayName: "Assignee one" },
+      { memberId: "member-2", role: "manager", displayName: "Assignee two" },
     ], nextCursor: null });
     return server(url, request);
   });
@@ -362,7 +365,7 @@ it("lets a manager unassign a task without querying the owner-only grant directo
   render(<TaskPage {...route} membership={{ id: "manager", role: "manager" }} />);
   await screen.findByRole("button", { name: "Edit task" });
   edit();
-  const assignee = screen.getByLabelText(/^Assignee membership ID/) as HTMLInputElement;
+  const assignee = screen.getByLabelText("Assignee") as HTMLSelectElement;
   expect(assignee.value).toBe("member-1");
   fireEvent.change(assignee, { target: { value: "" } });
   click("Save changes");
@@ -463,14 +466,17 @@ it("warns before navigation or cancel and drops the draft on a confirmed tenant 
 });
 
 it("remounts the editor when the authenticated user changes and clears it on session end", async () => {
-  simulate((url) => url.includes("organizations?") || url.includes("projects?") ? json({ data: [] }) : taskResponse());
   const user = { id: "user-1", normalizedEmail: "one@example.test", displayName: "User one", platformAdmin: false };
+  let activeUser = user;
+  simulate((url) => url.endsWith("/auth/me") ? json({ user: activeUser })
+    : url.includes("organizations?") || url.includes("projects?") ? json({ data: [], nextCursor: null }) : taskResponse());
   const child = <TaskPage {...route} membership={owner} />;
   const view = render(<WorkspaceShell user={user}>{child}</WorkspaceShell>);
   await screen.findByRole("button", { name: "Edit task" });
   edit();
   change("Description", "Previous user draft");
-  view.rerender(<WorkspaceShell user={{ ...user, id: "user-2" }}>{child}</WorkspaceShell>);
+  activeUser = { ...user, id: "user-2" };
+  view.rerender(<WorkspaceShell user={activeUser}>{child}</WorkspaceShell>);
   expect(screen.queryByDisplayValue("Previous user draft")).toBeNull();
   await screen.findByRole("button", { name: "Edit task" });
   edit();
@@ -480,4 +486,39 @@ it("remounts the editor when the authenticated user changes and clears it on ses
   act(() => { window.dispatchEvent(new Event("worksphere-session-ended")); });
   expect(screen.queryByDisplayValue("Current user draft")).toBeNull();
   expect(screen.queryByText("Original title")).toBeNull();
+});
+
+it("keeps a historical name, pages through assignees and preserves edits after stale selection", async () => {
+  simulate((_url, request) => request?.method === "PATCH" ? reply(400, "INVALID_BODY")
+    : taskResponse({ ...original, assignee: { member: { user: { displayName: "Past member" } } } }));
+  const server = fetchApi.getMockImplementation()!;
+  let failed = false;
+  fetchApi.mockImplementation(async (input, request) => {
+    const path = String(input);
+    if (!path.includes("/assignees?")) return server(input, request);
+    if (!failed) { failed = true; return reply(500, "INTERNAL_ERROR"); }
+    if (path.includes("search=Absent")) return json({ data: [], nextCursor: null });
+    const later = path.includes("cursor=next");
+    return json({ data: [{ memberId: later ? "later" : "first", displayName: later ? "Later member" : "First member" }],
+      nextCursor: later ? null : "next" });
+  });
+  render(<TaskPage {...route} membership={{ id: "manager", role: "manager" }} />);
+  await screen.findByText("Past member");
+  edit();
+  await screen.findByRole("button", { name: "Retry assignees" });
+  click("Retry assignees");
+  await screen.findByText("First member");
+  expect((screen.getByRole("option", { name: /Past member/ }) as HTMLOptionElement).disabled).toBe(true);
+  click("Next assignees");
+  await screen.findByText("Later member");
+  change("Assignee", "later");
+  change("Description", "Keep these notes");
+  click("Save changes");
+  await screen.findByText(/task changes were rejected/);
+  change("Find assignees", "Absent");
+  click("Search assignees");
+  await screen.findByText("No matching assignees.");
+  change("Assignee", "");
+  expect(screen.getByDisplayValue("Keep these notes")).toBeTruthy();
+  expect(sent()).toEqual([{ expectedVersion: 1, assigneeId: "later", description: "Keep these notes" }]);
 });

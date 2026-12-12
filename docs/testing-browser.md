@@ -2,7 +2,7 @@
 
 ## Run the browser suite
 
-The Playwright suite exercises the production Next.js build against real Express, FastAPI, PostgreSQL, Redis, and dedicated workers. Use Node 24.15.0, npm 11.12.1, Python 3.11 with the [analytics dependencies](../README.md#run-analytics-locally) installed, and Docker Engine. The runner starts FastAPI for the browser suite. Leave loopback ports 3400 (web), 4400 (API), 8000 (FastAPI), 55434 (PostgreSQL) and 55381 (Redis) free. Set `PYTHON` to the interpreter that has the analytics dependencies.
+The Playwright suite exercises the production Next.js build against real Express, FastAPI, PostgreSQL, Redis, and dedicated workers. Use Node 24.15.0, npm 11.12.1, Python 3.11 with the [analytics dependencies](../README.md#run-analytics-locally) installed, and Docker Engine. The runner starts FastAPI for the browser suite. Leave loopback ports 3400 (web), 4400 (API), 8000 (FastAPI), 55434 (PostgreSQL) and 55381 (Redis) free, or set `E2E_POSTGRES_PORT` and/or `E2E_REDIS_PORT` to available ports. Defaults remain 55434 and 55381 for existing local setups and hosted CI. Values must be decimal ports from 1 through 65535, distinct from each other and the web/API/analytics ports. Set `PYTHON` to the interpreter that has the analytics dependencies.
 
 ```powershell
 npm.cmd ci
@@ -23,7 +23,7 @@ On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft
 
 The runner creates uniquely named, disposable PostgreSQL 17.12 and Redis 7.4.12 containers without host mounts or named volumes. All interfaces bind to loopback. It applies existing migrations to a new `worksphere_test` cluster, installs the restricted fixture writer, and seeds reserved UUIDs and `example.test` users. Passwords, signing keys and the analytics internal bearer credential are generated per run and passed in memory/environment; `.env` is neither read nor changed. Fixtures have deterministic business values and IDs; authentication secrets and one auxiliary member ID vary per run. A locked fixture account is made password-authenticatable only inside this disposable cluster. Separate owner and manager accounts drive the concurrency test.
 
-The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are fixed. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or change the runner and corresponding fixture guard/config together. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
+The runner removes only containers it created (including anonymous volumes) and stops its application processes in `finally`, on normal success or command failure. It does not use development Compose services or volumes, or reset any existing database. Runs must be sequential because test ports are dedicated to the runner. Hard termination of the runner or machine can require removing its specific `worksphere-e2e-*` containers manually; do not use broad Docker prune commands. If a port is unavailable, release that test port or use the optional overrides above. Windows reserves some high port ranges; `netsh interface ipv4 show excludedportrange protocol=tcp` identifies them.
 
 Before creating resources, the runner refuses occupied test ports, and readiness checks fail if an owned application process exits. This prevents an existing listener from being treated as the test API or web server.
 
@@ -31,13 +31,23 @@ Playwright retains raw traces, screenshots and error context under ignored `test
 
 For a local focused diagnostic trace, set `E2E_CAPTURE_TRACE=1` while running the affected journey; the normal failure-only trace behavior remains the default. Local traces may contain synthetic authentication material and must not be shared or attached to issues. To create a shareable trace manually, run `python tests/e2e/sanitize_traces.py test-results` and review the generated archives in `test-results/sanitized-traces/` before sharing.
 
+The organization administration browser journeys disable traces and screenshots. They cover first-organization creation, settings conflicts, draft-safe navigation, member filtering and removal, password confirmation, and owner navigation reconciliation across tabs.
+
+The isolated browser runner explicitly enables manual invitation account setup in its test API. Invitation journeys cover clipboard copy, removal of the fragment from history, signed-in and newly provisioned access, revocation and owner access loss. They disable screenshots and traces for those journeys. Use synthetic identities and credentials with the disposable runner.
+
+Team journeys cover directory navigation, create validation, rename, an eligible member from a later page, and confirmed roster removal. A read-only browser observes team changes through the live workspace, and a separate journey verifies that ownership transfer removes administration controls and organization removal clears the open team view. The 390 px check uses an independently created long organization name. The administration journeys also exercise settings, membership and invitation controls at 390 px. Run the team journeys with `node tests/e2e/run.mjs --e2e-file=teams.spec.ts`. These journeys disable screenshots and traces.
+
+The project, milestone and task browser journey checks that project and task creation preserve the document and that GET requests avoid HTTP 429. Its diagnostics record method, status, a route label and the stream retry interval without recording the organization ID, headers containing credentials, query strings or bodies. The creation and two-tab transfer journeys use dedicated synthetic owners and the normal Redis limits. Run the complete suite when investigating establishment quotas because other journeys can reuse the same account within a quota window.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11
 
 The complete Playwright suite passed 11 real-stack journeys on fresh disposable PostgreSQL and Redis. It covers independent task editors, stale-draft conflict reconciliation, authentication and refresh/logout, role boundaries, cross-tenant isolation, organization switching, workflow notifications and redelivery, project-grant and organization-membership revocation, missed SSE recovery, scheduled reminders, and analytics refresh with persisted known metrics. The organization-membership journey uses a dedicated synthetic member and verifies that an open browser session removes the task content and edit action after the owner revokes membership.
 
-The two-editor journey verifies version conflicts and activity/outbox integrity. A separate inbox journey verifies notification redelivery. Combined verification on the same contested task remains open. Natural token expiry, simultaneous multi-tab refresh, additional browser engines and assistive-technology coverage remain open. Drafts are in memory, and the manager editor currently requires an assignee membership ID.
+The two-editor journey verifies version conflicts and activity/outbox integrity. A separate inbox journey verifies notification redelivery. Combined verification on the same contested task remains open. Natural token expiry, simultaneous multi-tab refresh, additional browser engines and assistive-technology coverage remain open. Drafts are in memory.
+
+The project access journey in `workflow.spec.ts` uses three independent sessions. At 390 px the owner searches and grants access, checks horizontal fit, cancels a revocation with Escape and confirms it on a second review. A granted manager receives 403 from the grant directory, discovers a newly granted member in an already open task form and creates an assigned task. Revocation clears the member’s open task, removes the manager’s candidate option and shows the new unassigned version and activity. The separate long-organization-name overflow check remains in the teams suite.
 
 ### Analytics and reminders regression — 2026-12-11
 

@@ -192,10 +192,12 @@ it.each(["grant","membership"] as const)("serializes %s revocation and editing i
   for(const editFirst of [true,false]){
     const {task,path,project,assignee}=await setup("member");
     const base=`/api/v1/organizations/${org}`;
+    const grant = await db.projectMembership.findFirstOrThrow({where:{organizationId:org,projectId:project.id,memberId:assignee.id}});
     const revokePath=revocation==="grant"?`${base}/projects/${project.id}/grants/${assignee.id}`:`${base}/memberships/${assignee.id}`;
     const actor=appFor(assignee.userId), revoker=appFor(owner,other);
     const edit=()=>patch(actor,path,{expectedVersion:1,status:"IN_REVIEW"}).then(response=>response);
-    const revoke=()=>mutate(revoker,"delete",revokePath,{}).then(response=>response);
+    const revoke=()=>mutate(revoker,"delete",revokePath,revocation==="membership"
+      ? {expected:{role:assignee.role,joinedAt:assignee.joinedAt.toISOString(),enabled:true}} : {expectedGrantedAt:grant.grantedAt.toISOString()}).then(response=>response);
     const [edited,revoked]=editFirst?await contended(edit,revoke):[...(await contended(revoke,edit))].reverse();
     expect(edited.status).toBe(editFirst?200:404);
     expect(revoked.status).toBe(204);

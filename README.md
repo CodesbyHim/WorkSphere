@@ -6,12 +6,13 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 
 - Sign in to a protected workspace, switch organizations, and work in explicitly granted projects. Create projects and milestones, edit tasks with version checks and draft recovery, and view task history.
 - Configure assignee workflow rules, receive in-app notifications and scheduled reminders, and view project health, workload, cycle time, and delivery when the corresponding worker profiles are running.
-- Use the Express API to manage organization membership, invitations, teams, rosters, and project grants. The API supports milestone updates, one-level subtasks, and more task filters than the current workspace exposes.
+- Create an organization from the workspace. Owners can edit its settings, manage memberships, transfer ownership with password confirmation, issue and revoke invitations, and manage teams and rosters. Active members can browse teams. Signed-in recipients can accept invitations addressed to their account. Project access requires an explicit grant.
+- Owners can search, grant and revoke access from project pages. Granted owners and managers can search eligible assignees by name when creating or editing tasks. Use the Express API to update milestones. The API supports one-level subtasks and more task filters than the current workspace exposes.
 - Process a supplied JSONL export with the standalone Python CLI and produce CSV or JSON reports.
 
 ## Current limitations
 
-- Administration screens, manager assignee selection, milestone editing, subtask navigation, and paging in primary workspace lists are incomplete. The task editor keeps unsaved drafts in the current page.
+- Manual new-account setup is opt-in for development and test. Verified recipient delivery and production account setup are pending. Milestone editing, subtask navigation and paging in some project views remain incomplete. The task editor keeps unsaved drafts in the current page.
 - Task discussion, private attachments, audit log viewing, provider integrations, and operator-controlled failed-job recovery are pending. Audit events already record important operations.
 - Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
 

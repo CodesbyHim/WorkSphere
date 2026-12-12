@@ -6,6 +6,7 @@ export const invalidation = z.discriminatedUnion("type", [
   z.object({ version: z.literal(1), type: z.literal("tasks.changed"), organizationId: uuid, projectId: uuid, taskId: uuid }).strict(),
   z.object({ version: z.literal(1), type: z.literal("notifications.changed"), organizationId: uuid,
     recipientId: uuid, projectId: uuid, taskId: uuid }).strict(),
+  z.object({ version: z.literal(1), type: z.literal("teams.changed"), organizationId: uuid }).strict(),
   z.object({ version: z.literal(1), type: z.literal("access.changed"), organizationId: uuid }).strict(),
 ]);
 export type Invalidation = z.infer<typeof invalidation>;

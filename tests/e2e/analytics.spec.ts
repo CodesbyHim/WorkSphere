@@ -90,7 +90,8 @@ test("real analytics refresh retries, persists known metrics, and revalidates te
         method: "DELETE",
         credentials: "include",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": decodeURIComponent(token) },
-        body: "{}",
+        body: JSON.stringify({ expectedGrantedAt: (await (await fetch(path.slice(0, path.lastIndexOf("/")))).json())
+          .data.find((row: { memberId: string }) => path.endsWith("/" + row.memberId)).grantedAt }),
       });
       return response.status;
     }, `/api/v1/organizations/${id(1)}/projects/${project.id}/grants/${id(23)}`);

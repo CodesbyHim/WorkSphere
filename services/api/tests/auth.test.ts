@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { parseEnvironment } from "../src/config/env.js";
 import { AuthenticationError } from "../src/identity/credentials.js";
-import { createTokenService } from "../src/identity/tokens.js";
+import { createTokenService, opaqueToken } from "../src/identity/tokens.js";
 import type { AuthDependencies } from "../src/routes/auth.routes.js";
 
 const secret = Buffer.alloc(32, 7).toString("base64url");
@@ -27,6 +27,46 @@ function fixture() {
   return { app, sessions, redis, ensureRedisReady };
 }
 const origin = "http://localhost:3000";
+
+it("defaults manual setup off and rejects enabling it without an explicit development or test environment", async () => {
+  const values = { POSTGRES_PASSWORD: "fixture", REDIS_PASSWORD: "fixture", AUTH_JWT_SECRET: secret, AUTH_TRUSTED_ORIGIN: origin };
+  for (const NODE_ENV of [undefined, "production"]) {
+    expect(parseEnvironment({ ...values, NODE_ENV, AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true" }).success).toBe(false);
+  }
+  for (const NODE_ENV of ["development", "test"]) {
+    expect(parseEnvironment({ ...values, NODE_ENV, AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true" }).success).toBe(true);
+  }
+  for (const config of [configResult.data, {
+    ...configResult.data, NODE_ENV: "production", AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true",
+  }]) {
+    const app = createApp(healthy, () => true, { config, prisma: {}, sessions: {} } as unknown as AuthDependencies);
+    await request(app).get("/api/v1/auth/invitations/capabilities").expect(200, { manualProvisioning: false });
+    await request(app).post("/api/v1/auth/invitations/provision").set("Origin", origin).send({}).expect(404);
+  }
+  const { app } = fixture();
+  await request(app).post("/api/v1/auth/register").set("Origin", origin).send({}).expect(404);
+});
+
+it("rejects request overrides, wrong origins and unavailable Redis before looking up an invitation", async () => {
+  const config = { ...configResult.data, NODE_ENV: "test", AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true" };
+  const findUnique = vi.fn();
+  const evalLimit = vi.fn().mockResolvedValue(1);
+  const app = createApp(healthy, () => true, { sessions: {}, config, prisma: { invitation: { findUnique } },
+    redis: { eval: evalLimit }, ensureRedisReady: async () => undefined } as unknown as AuthDependencies);
+  const path = "/api/v1/auth/invitations/provision";
+  const payload = { token: opaqueToken(), displayName: "Synthetic", password: "synthetic-provisioning-password" };
+  const submit = (body: object, requestOrigin = origin) => request(app).post(path).set("Origin", requestOrigin).send(body);
+  await submit(payload, "http://untrusted.example").expect(403);
+  for (const override of [{ email: "other@example.test" }, { role: "owner" }, { organizationId: randomUUID() },
+    { password: "short" }, { password: "x".repeat(257) }, { displayName: " " }, { token: "malformed" }]) {
+    const response = await submit({ ...payload, ...override }).expect(400).expect("Referrer-Policy", "no-referrer");
+    expect(response.text.includes(payload.password) || response.text.includes(payload.token)).toBe(false);
+  }
+  evalLimit.mockRejectedValueOnce(new Error("local Redis diagnostic"));
+  const response = await submit(payload).expect(503).expect("Cache-Control", "no-store");
+  expect(response.body.error.code).toBe("AUTH_UNAVAILABLE");
+  expect(findUnique).not.toHaveBeenCalled();
+});
 
 it("issues only safe identity JSON and scoped HttpOnly cookies on login", async () => {
   const { app } = fixture();

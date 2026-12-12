@@ -10,18 +10,32 @@ const root = resolve(import.meta.dirname, "../..");
 const password = randomBytes(24).toString("hex");
 const suffix = randomBytes(6).toString("hex");
 const containers = [], children = [];
-const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: "55434",
+function resolvePort(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined) return fallback;
+  if (!/^\d+$/.test(value)) throw new Error(`${name} must be an integer from 1 to 65535`);
+  const port = Number(value);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error(`${name} must be an integer from 1 to 65535`);
+  return port;
+}
+const postgresPort = resolvePort("E2E_POSTGRES_PORT", 55434);
+const redisPort = resolvePort("E2E_REDIS_PORT", 55381);
+if (postgresPort === redisPort || [3400, 4400, 8000].includes(postgresPort) || [3400, 4400, 8000].includes(redisPort)) {
+  throw new Error("E2E database and Redis ports must be distinct from each other and the web, API, and analytics ports (3400, 4400, 8000)");
+}
+const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: String(postgresPort),
   POSTGRES_DB: "worksphere_test", POSTGRES_USER: "worksphere_fixture_writer", POSTGRES_PASSWORD: password,
-  REDIS_HOST: "127.0.0.1", REDIS_PORT: "55381", REDIS_PASSWORD: password,
-  TEST_REDIS_PORT: "55381", TEST_REDIS_PASSWORD: password, AUTH_JWT_SECRET: randomBytes(32).toString("base64url"),
+  REDIS_HOST: "127.0.0.1", REDIS_PORT: String(redisPort), REDIS_PASSWORD: password,
+  TEST_REDIS_PORT: String(redisPort), TEST_REDIS_PASSWORD: password, AUTH_JWT_SECRET: randomBytes(32).toString("base64url"),
   AUTH_TRUSTED_ORIGIN: "http://127.0.0.1:3400", API_HOST: "127.0.0.1", API_PORT: "4400",
+  AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true",
   CORE_API_BASE_URL: "http://127.0.0.1:4400", E2E_PASSWORD: randomBytes(24).toString("hex"),
   ANALYTICS_HOST: "127.0.0.1", ANALYTICS_PORT: "8000", ANALYTICS_BASE_URL: "http://127.0.0.1:8000",
   ANALYTICS_INTERNAL_SECRET: randomBytes(32).toString("base64url"),
   ANALYTICS_RETRY_BASE_MS: "100", ANALYTICS_RETRY_MAX_MS: "1000",
   ANALYTICS_DISPATCHER_POLL_MS: "100", ANALYTICS_HTTP_TIMEOUT_MS: "5000" };
-env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:55434/worksphere_test`;
-env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:55434/worksphere_test`;
+env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
+env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
 function docker(args, input) {
   const result = spawnSync("docker", args, { env, input, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`Docker operation failed: ${args[0]}: ${(result.stderr || result.error?.message || "unknown error").replaceAll(password, "[redacted]")}`);
@@ -32,7 +46,13 @@ function node(args, cwd = root, background = false) {
   if (background) { children.push(child); child.on("exit", (code, signal) => {
     if (code !== 0 && signal !== "SIGTERM") console.error(`Owned test process exited: ${args.at(-1)} (${code ?? signal})`);
   }); return child; }
-  return new Promise((done, fail) => { child.on("error", fail); child.on("exit", code => code === 0 ? done() : fail(new Error("Verification command failed"))); });
+  return new Promise((done, fail) => {
+    child.on("error", fail);
+    child.on("exit", (code, signal) => {
+      if (code === 0) done();
+      else fail(new Error(`Verification command exited with ${code ?? signal ?? "unknown status"}`));
+    });
+  });
 }
 const pause = ms => new Promise(done => setTimeout(done, ms));
 async function ready(url, child) {
@@ -45,7 +65,7 @@ async function ready(url, child) {
 }
 try {
   // Refuse an existing listener, rather than accidentally testing another stack.
-  for (const port of [3400, 4400, 55434, 55381, 8000]) {
+  for (const port of [3400, 4400, postgresPort, redisPort, 8000]) {
     await new Promise((done, fail) => {
       const probe = createServer();
       probe.once("error", () => fail(new Error(`Dedicated test port unavailable: ${port}`)));
@@ -54,9 +74,9 @@ try {
   }
   // Fresh names and no mounts: never reuse a cluster or volume, even after a failed run.
   const pg = `worksphere-e2e-pg-${suffix}`, redis = `worksphere-e2e-redis-${suffix}`;
-  docker(["create", "--name", pg, "-p", "127.0.0.1:55434:5432", "-e", `POSTGRES_PASSWORD=${password}`, "-e", "POSTGRES_DB=worksphere_test", "postgres:17.12-alpine"]); containers.push(pg);
+  docker(["create", "--name", pg, "-p", `127.0.0.1:${postgresPort}:5432`, "-e", `POSTGRES_PASSWORD=${password}`, "-e", "POSTGRES_DB=worksphere_test", "postgres:17.12-alpine"]); containers.push(pg);
   docker(["start", pg]);
-  docker(["create", "--name", redis, "-p", "127.0.0.1:55381:6379", "redis:7.4.12-alpine", "redis-server", "--requirepass", password]); containers.push(redis);
+  docker(["create", "--name", redis, "-p", `127.0.0.1:${redisPort}:6379`, "redis:7.4.12-alpine", "redis-server", "--requirepass", password]); containers.push(redis);
   docker(["start", redis]);
   let databaseReady = false;
   for (let i = 0; i < 60; i++) {

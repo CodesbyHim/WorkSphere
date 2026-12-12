@@ -23,7 +23,10 @@ function addWorkflowDiagnostics(page: Page) {
   page.on("response", response => {
     const path = new URL(response.url()).pathname;
     if (response.status() >= 400) {
-      events.push({ type: "http-response", detail: `${response.request().method()} ${response.status()}` });
+      const endpoint = /^\/api\/v1\/organizations\/[^/]+\/events$/.test(path) ? "organization events" : "other endpoint";
+      const retryAfter = response.headers()["retry-after"];
+      const retry = retryAfter === "30" || retryAfter === "60" ? ` (Retry-After ${retryAfter}s)` : "";
+      events.push({ type: "http-response", detail: `${response.request().method()} ${response.status()} ${endpoint}${retry}` });
     }
     if (response.request().method() === "POST") {
       const operation = path.endsWith("/projects") ? "project" : path.endsWith("/milestones") ? "milestone" : path.endsWith("/tasks") ? "task" : undefined;
@@ -122,7 +125,7 @@ test("two distinct editors preserve drafts, explicitly reconcile and commit exac
     // Check the complete memory draft, not only the conflicting title.
     await review.getByText("Review local draft", { exact: true }).click();
     const draft = review.locator("details");
-    for (const value of ["Preserved B title", "Combined B description", "TODO", "MEDIUM", "Empty", id(21), id(71)]) {
+    for (const value of ["Preserved B title", "Combined B description", "TODO", "MEDIUM", "Empty", "cobalt-owner", id(71)]) {
       await expect(draft.getByText(value, { exact: true }).first()).toBeVisible();
     }
     const titleComparison = review.locator("div.rounded-lg").filter({ has: b.getByRole("heading", { name: "Title", exact: true }) });
@@ -231,8 +234,9 @@ test("tenant isolation and organization switching", async ({ page }) => {
 test("owner creates project, milestone and task; desktop/mobile and keyboard", async ({ page }, testInfo) => {
   const events = addWorkflowDiagnostics(page);
   try {
-    await login(page, "cobalt-owner");
-    await page.getByRole("link", { name: "Organization management", exact: true }).click();
+    await login(page, "workflow-owner");
+    await page.evaluate(() => { Reflect.set(window, "workflowNavigationMarker", true); });
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
     await page.getByRole("link", { name: "New project", exact: true }).click();
     await page.getByLabel("Project key", { exact: true }).fill("BROWSER");
     await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser project");
@@ -254,6 +258,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
     expect((await taskCreated).status()).toBe(201);
     await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
     await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => Reflect.get(window, "workflowNavigationMarker"))).toBe(true);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -264,9 +269,78 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.getByRole("button", { name: "Cancel editing" }).click();
     }
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
+    await expect(page.getByRole("link", { name: /Browser project/ })).toBeVisible();
     console.log(`Workflow diagnostics: ${JSON.stringify(events)}`);
+    expect(events.filter(event => event.type === "http-response" && event.detail.startsWith("GET 429"))).toEqual([]);
   } catch (error) {
     await attachWorkflowDiagnostics(page, testInfo, events);
     throw error;
+  }
+});
+
+test("owner manages grants while a manager assigns a task and a revoked member loses the open view", async ({ browser }) => {
+  const owner = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const manager = await browser.newPage();
+  const member = await browser.newPage();
+  try {
+    await login(owner, "cobalt-owner");
+    await owner.goto(`/api/workspace/organizations/${id(1)}/projects/new`);
+    await owner.getByLabel("Project key").fill("ACCESS-E2E");
+    await owner.getByLabel("Title", { exact: true }).fill("Access journey");
+    await owner.getByRole("button", { name: "Create project" }).click();
+    await owner.getByRole("button", { name: "Manage project access" }).click();
+    const url = owner.url();
+    const panel = owner.getByRole("region", { name: "Grant access" });
+    const grant = async (name: string, role: string) => {
+      await panel.getByLabel("Find organization members").fill(name);
+      await panel.getByRole("button", { name: "Search" }).click();
+      await panel.getByLabel("Eligible member").selectOption({ label: name + " · " + role });
+      await panel.getByRole("button", { name: "Grant project access" }).click();
+      await expect(owner.getByRole("button", { name: "Revoke access for " + name })).toBeVisible();
+    };
+    await grant("shared", "manager");
+    await login(manager, "shared");
+    await manager.goto(url);
+    await expect(manager.getByRole("heading", { name: "Access journey" })).toBeVisible();
+    await expect(manager.getByRole("button", { name: "Manage project access" })).toHaveCount(0);
+    expect(await manager.evaluate(async () => {
+      const path = location.pathname.replace("/api/workspace/", "/api/v1/") + "/grants";
+      return (await fetch(path)).status;
+    })).toBe(403);
+    await manager.getByRole("link", { name: "New task" }).click();
+    const picker = manager.getByRole("combobox", { name: "Assignee", exact: true });
+    await expect(picker.locator("option", { hasText: "shared" })).toHaveCount(1);
+    await expect(picker.locator("option", { hasText: "Assigned member" })).toHaveCount(0);
+    await grant("Assigned member", "member");
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await picker.selectOption({ label: "Assigned member" });
+    await manager.getByLabel("Title", { exact: true }).fill("Delegated work");
+    await manager.getByRole("button", { name: "Create task" }).click();
+    await expect(manager.getByText("Assigned member", { exact: true })).toBeVisible();
+    await login(member, "assigned");
+    await member.goto(manager.url());
+    await expect(member.getByRole("heading", { name: "Delegated work" })).toBeVisible();
+    await manager.getByRole("button", { name: "Edit task" }).click();
+    await expect(picker).toHaveValue(/.+/);
+    const revoke = owner.getByRole("button", { name: "Revoke access for Assigned member" });
+    await revoke.click();
+    const dialog = owner.getByRole("dialog", { name: /Assigned member/ });
+    await expect(dialog).toBeVisible();
+    await owner.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await revoke.click();
+    await dialog.getByRole("button", { name: "Confirm revocation" }).click();
+    await expect(revoke).toHaveCount(0);
+    await expect(member.getByText("This task is no longer available to you.")).toBeVisible();
+    await expect(member.getByText("Delegated work")).toHaveCount(0);
+    await expect(picker).toHaveValue("");
+    await expect(picker.locator("option", { hasText: "Assigned member" })).toHaveCount(0);
+    await expect(manager.getByText("task.assignment_revoked · Version 2")).toBeVisible();
+    await member.goto(`${project}/tasks/${id(84)}`);
+    await expect(member.getByRole("heading", { name: "Assigned task", exact: true })).toBeVisible();
+    await expect(member.getByRole("button", { name: "Edit task" })).toBeVisible();
+  } finally {
+    await Promise.all([owner.close(), manager.close(), member.close()]);
   }
 });

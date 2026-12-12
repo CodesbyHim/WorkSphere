@@ -39,6 +39,175 @@ it("restricts team creation and enrollment to owners and active same-tenant memb
   await expect(projects.grant(owner,org,project.id,"00000000-013b-4000-8000-000000000026","inactive-grant")).rejects.toMatchObject({status:404});
 });
 
+const teamsPath = (organizationId = org) => `/api/v1/organizations/${organizationId}/teams`;
+const get = (path: string) => request(app).get(path).set("Cookie", "ws_access=fake");
+
+it("filters teams by literal name, validates page scope, and rejects stale and duplicate renames", async () => {
+  acting = owner;
+  const prefix = `Team ${randomUUID()}`;
+  const directory = teamsPath();
+  const first = await projects.createTeam(owner, org, `${prefix} % north`, "directory");
+  const second = await projects.createTeam(owner, org, `${prefix} % south`, "directory");
+  await projects.createTeam(owner, org, `${prefix} wildcard`, "directory");
+  const window = `${directory}?limit=1&search=${encodeURIComponent(`${prefix.toUpperCase()} %`)}`;
+  const one = await get(window).expect(200);
+  expect(one.body.data).toEqual([expect.objectContaining({ id: [first.id, second.id].sort()[0], rosterCount: 0 })]);
+  const cursor = one.body.nextCursor;
+  const two = await get(`${window}&cursor=${cursor}`).expect(200);
+  expect(two.body.data).toEqual([expect.objectContaining({ id: [first.id, second.id].sort()[1] })]);
+  expect(two.body.nextCursor).toBeNull();
+  for (const path of [
+    `${directory}?cursor=${first.id}`,
+    `${directory}?limit=0`,
+    `${directory}?search=a&search=b`,
+    `${directory}?limit=1&search=other&cursor=${cursor}`,
+    `${directory}/${first.id}/memberships?limit=1&cursor=${cursor}`,
+    window.replace(directory, teamsPath(foreign)) + `&cursor=${cursor}`,
+  ]) expect((await get(path).expect(400)).body.error.code).toBe("INVALID_QUERY");
+  const foreignTeam = await prisma.team.findFirstOrThrow({ where: { organizationId: foreign } });
+  await get(`${directory}/${foreignTeam.id}`).expect(404);
+  await mutate("post", directory).send({ name: first.name.toUpperCase() }).expect(409);
+  const target = `${directory}/${first.id}`;
+  await mutate("patch", target).send({ name: "No precondition" }).expect(400);
+  const duplicate = await mutate("patch", target).send({ name: second.name, expectedName: first.name }).expect(409);
+  expect(duplicate.body.error.code).toBe("TEAM_NAME_TAKEN");
+  const edits = await Promise.all(["East", "West"].map(direction =>
+    mutate("patch", target).send({ name: `${prefix} ${direction}`, expectedName: first.name })));
+  expect(edits.map(edit => edit.status).sort()).toEqual([200, 409]);
+  expect(edits.find(edit => edit.status === 409)?.body.error.code).toBe("TEAM_CHANGED");
+  expect(await prisma.auditEvent.findMany({ where: { subjectKey: first.id, action: "team.updated" }, select: { detail: true } }))
+    .toEqual([{ detail: { previousName: first.name, name: edits.find(edit => edit.status === 200)?.body.team.name } }]);
+});
+
+it("paginates eligible people and roster with minimal fields, and preserves disabled roster entries", async () => {
+  acting = owner;
+  const prefix = randomUUID();
+  const team = await projects.createTeam(owner, org, prefix, "candidate-team");
+  const [auditable, available, disabled, removed] = await Promise.all([addMember("auditor"), addMember(), addMember(), addMember()]);
+  await prisma.user.updateMany({ where: { id: { in: [auditable.userId, available.userId, disabled.userId, removed.userId] } },
+    data: { displayName: `Fixture ${prefix}` } });
+  await projects.enroll(owner, org, team.id, disabled.id, "previously-enabled");
+  await prisma.user.update({ where: { id: disabled.userId }, data: { disabledAt: new Date() } });
+  await prisma.membership.update({ where: { id: removed.id }, data: { removedAt: new Date() } });
+  const base = `${teamsPath()}/${team.id}`;
+  const candidateQuery = `${base}/eligible-members?limit=1&search=${prefix}`;
+  const first = await get(candidateQuery).expect(200);
+  expect(first.body.data).toHaveLength(1);
+  expect(first.body.data[0].user).toEqual({ displayName: `Fixture ${prefix}` });
+  const second = await get(`${candidateQuery}&cursor=${first.body.nextCursor}`).expect(200);
+  expect(second.body.nextCursor).toBeNull();
+  expect([first.body.data[0].id, second.body.data[0].id]).toEqual([auditable.id, available.id].sort());
+  await mutate("post", `${base}/memberships`).send({ membershipId: second.body.data[0].id }).expect(201);
+  const remaining = await get(candidateQuery).expect(200);
+  expect(remaining.body.data.map((item: { id: string }) => item.id)).toEqual([first.body.data[0].id]);
+  for (const membershipId of [disabled.id, removed.id, (await prisma.membership.findFirstOrThrow({ where: { organizationId: foreign } })).id]) {
+    await mutate("post", `${base}/memberships`).send({ membershipId }).expect(404);
+  }
+  await mutate("delete", `${base}/memberships/${disabled.id}`).send({ expectedJoinedAt: new Date(0).toISOString() }).expect(409);
+  acting = auditor;
+  try {
+    const rosterUrl = `${base}/memberships?limit=1&search=${prefix}`;
+    const rosterFirst = await get(rosterUrl).expect(200);
+    const rosterSecond = await get(`${rosterUrl}&cursor=${rosterFirst.body.nextCursor}`).expect(200);
+    expect(rosterSecond.body.nextCursor).toBeNull();
+    const rows = [...rosterFirst.body.data, ...rosterSecond.body.data];
+    expect(rows).toHaveLength(2);
+    expect(rows.find(row => row.memberId === disabled.id).member).toEqual({
+      id: disabled.id, enabled: false, role: "member", user: { displayName: `Fixture ${prefix}` },
+    });
+    expect((await get(base).expect(200)).body.team.rosterCount).toBe(2);
+    await get(candidateQuery).expect(403);
+    await mutate("patch", base).send({ name: "Denied", expectedName: team.name }).expect(403);
+    await mutate("post", `${base}/memberships`).send({ membershipId: first.body.data[0].id }).expect(403);
+    await mutate("delete", `${base}/memberships/${disabled.id}`).send({}).expect(403);
+  } finally { acting = owner; }
+});
+
+it("rechecks current ownership in the team candidate query after the initial role check", async () => {
+  const formerOwner = await addMember("owner");
+  const team = await projects.createTeam(owner, org, randomUUID(), "candidate-ownership-race");
+  const marker = randomUUID();
+  const candidate = await addMember();
+  await prisma.user.update({ where: { id: candidate.userId }, data: { displayName: marker } });
+  const filters = { limit: 10, search: marker };
+  expect(await projects.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).toMatchObject([{ id: candidate.id }]);
+  const concurrent = prisma.$extends({ query: { membership: {
+    async findMany({ args, query }) {
+      await organizations.changeRole(owner, org, formerOwner.id, "manager", {
+        role: "owner", joinedAt: formerOwner.joinedAt.toISOString(), enabled: true,
+      }, "candidate-ownership-race");
+      return query(args);
+    },
+  } } });
+  const read = createProjectService(concurrent as unknown as PrismaClient);
+  expect(await read.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).toEqual([]);
+  await expect(projects.eligibleTeamMembers(formerOwner.userId, org, team.id, filters)).rejects.toMatchObject({ status: 403 });
+});
+
+it("keeps roster writes and audits atomic and preserves grants, tasks and unrelated roster entries", async () => {
+  const target = await addMember();
+  const team = await projects.createTeam(owner, org, randomUUID(), "team-atomicity");
+  const other = await projects.createTeam(owner, org, randomUUID(), "other-team");
+  const project = await projects.createProject(owner, org, `TEAM-${randomUUID().slice(0, 8)}`, "Explicit access", "team-project");
+  const entries = () => prisma.teamMembership.findMany({ where: { organizationId: org, memberId: target.id }, select: { teamId: true } });
+  const badRequest = null as unknown as string;
+  await expect(projects.enroll(owner, org, team.id, target.id, badRequest)).rejects.toThrow();
+  expect(await entries()).toEqual([]);
+  const requestIds = [randomUUID(), randomUUID()];
+  const duplicates = await Promise.allSettled(requestIds.map(id => projects.enroll(owner, org, team.id, target.id, id)));
+  expect(duplicates.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(duplicates.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "TEAM_MEMBER_EXISTS" } });
+  expect(await prisma.auditEvent.count({ where: { requestId: { in: requestIds }, action: "team.member_enrolled" } })).toBe(1);
+  await expect(projects.getProject(target.userId, org, project.id)).rejects.toMatchObject({ status: 404 });
+  await projects.enroll(owner, org, other.id, target.id, "other-enroll");
+  await projects.grant(owner, org, project.id, target.id, "explicit-grant");
+  const task = await prisma.task.create({ data: { organizationId: org, projectId: project.id, title: "Assigned", assigneeId: target.id } });
+  await expect(projects.unenroll(owner, org, team.id, target.id, badRequest)).rejects.toThrow();
+  expect(await entries()).toHaveLength(2);
+  const removal = await Promise.allSettled([randomUUID(), randomUUID()].map(id =>
+    projects.unenroll(owner, org, team.id, target.id, id)));
+  expect(removal.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(removal.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 404 } });
+  expect(await entries()).toEqual([{ teamId: other.id }]);
+  expect((await projects.getProject(target.userId, org, project.id)).id).toBe(project.id);
+  expect((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).assigneeId).toBe(target.id);
+  expect(await prisma.auditEvent.count({ where: { subjectKey: team.id, action: "team.member_removed" } })).toBe(1);
+});
+
+it("serializes team administration with organization removal and rechecks authority after the tenant lock", async () => {
+  const team = await projects.createTeam(owner, org, randomUUID(), "team-race");
+  const target = await addMember();
+  const [addition, removal] = await Promise.allSettled([
+    projects.enroll(owner, org, team.id, target.id, "team-race-enroll"),
+    organizations.remove(owner, org, target.id, { role: "member", joinedAt: target.joinedAt.toISOString(), enabled: true }, "team-race-remove"),
+  ]);
+  expect(removal.status).toBe("fulfilled");
+  if (addition.status === "rejected") expect(addition.reason).toMatchObject({ status: 404 });
+  expect(await prisma.teamMembership.count({ where: { organizationId: org, teamId: team.id, memberId: target.id } })).toBe(0);
+  await expect(projects.getTeam(target.userId, org, team.id)).rejects.toMatchObject({ status: 404 });
+
+  const coOwner = await addMember("owner");
+  let write: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id=${org}::uuid FOR UPDATE`;
+    write = projects.updateTeam(coOwner.userId, org, team.id, "Late write", team.name, "team-race-demotion").catch(error => error);
+    await tx.membership.update({ where: { id: coOwner.id }, data: { role: "manager" } });
+  });
+  expect(await write).toMatchObject({ status: 403 });
+  expect((await projects.getTeam(owner, org, team.id)).name).toBe(team.name);
+  expect(await prisma.auditEvent.count({ where: { subjectKey: team.id, action: "team.updated" } })).toBe(0);
+
+  const unavailable = await addMember();
+  let enrollment: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id=${unavailable.userId}::uuid FOR UPDATE`;
+    enrollment = projects.enroll(owner, org, team.id, unavailable.id, "team-race-disable").catch(error => error);
+    await tx.user.update({ where: { id: unavailable.userId }, data: { disabledAt: new Date() } });
+  });
+  expect(await enrollment).toMatchObject({ status: 404 });
+  expect(await prisma.teamMembership.count({ where: { organizationId: org, teamId: team.id, memberId: unavailable.id } })).toBe(0);
+});
+
 it("requires explicit project grants and enforces role and tenant boundaries",async()=>{
   const project=await projects.createProject(owner,org,`API-${randomUUID().slice(0,8)}`,"New project","project-create");
   await expect(projects.getProject(manager,org,project.id)).rejects.toMatchObject({status:404});
@@ -71,7 +240,8 @@ it("revokes grant access and preserves ended history",async()=>{
 
 it("ends grants transactionally on organization removal and never restores them on reactivation",async()=>{
   const lifecycleRequest=randomUUID();const project=await projects.createProject(owner,org,`LIFE-${randomUUID().slice(0,8)}`,"Lifecycle","create");const target=await addMember();
-  await projects.grant(owner,org,project.id,target.id,"before-removal");await organizations.remove(owner,org,target.id,lifecycleRequest);
+  await projects.grant(owner,org,project.id,target.id,"before-removal");await organizations.remove(owner,org,target.id,
+    {role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},lifecycleRequest);
   expect(await prisma.projectMembership.count({where:{organizationId:org,projectId:project.id,memberId:target.id,endedAt:{not:null}}})).toBe(1);
   await prisma.membership.update({where:{id:target.id},data:{removedAt:null}});
   await expect(projects.getProject(target.userId,org,project.id)).rejects.toMatchObject({status:404});
@@ -89,7 +259,8 @@ it("serializes concurrent grant and revocation with durable matching audits",asy
 
 it("serializes a project grant against organization membership removal",async()=>{
   const project=await projects.createProject(owner,org,`MEMR-${randomUUID().slice(0,8)}`,"Membership race","create"),target=await addMember();
-  const grantRequest=randomUUID(),removeRequest=randomUUID();await Promise.allSettled([projects.grant(owner,org,project.id,target.id,grantRequest),organizations.remove(owner,org,target.id,removeRequest)]);
+  const grantRequest=randomUUID(),removeRequest=randomUUID();await Promise.allSettled([projects.grant(owner,org,project.id,target.id,grantRequest),
+    organizations.remove(owner,org,target.id,{role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},removeRequest)]);
   expect(await prisma.projectMembership.count({where:{organizationId:org,projectId:project.id,memberId:target.id,endedAt:null}})).toBe(0);
   expect(await prisma.auditEvent.count({where:{organizationId:org,requestId:{in:[grantRequest,removeRequest]}}})).toBeGreaterThanOrEqual(1);
 });
@@ -103,7 +274,8 @@ it("enforces endpoint authentication, CSRF, body validation and safe resource sc
   const made=await mutate("post",`/api/v1/organizations/${org}/teams`).send({name:`HTTP team ${randomUUID()}`}).expect(201);
   expect(made.body.team).not.toHaveProperty("canonicalName");
   await request(app).get(`/api/v1/organizations/${org}/teams/${made.body.team.id}`).set("Cookie","ws_access=fake").expect(200);
-  const updatedTeam=await mutate("patch",`/api/v1/organizations/${org}/teams/${made.body.team.id}`).send({name:`HTTP renamed ${randomUUID()}`}).expect(200);
+  const updatedTeam=await mutate("patch",`/api/v1/organizations/${org}/teams/${made.body.team.id}`)
+    .send({name:`HTTP renamed ${randomUUID()}`,expectedName:made.body.team.name}).expect(200);
   expect(updatedTeam.body.team.name).toMatch(/^HTTP renamed /);
   const rosterTarget=await addMember();
   await mutate("post",`/api/v1/organizations/${org}/teams/${made.body.team.id}/memberships`).send({membershipId:rosterTarget.id}).expect(201);
@@ -118,7 +290,7 @@ it("enforces endpoint authentication, CSRF, body validation and safe resource sc
   const grant=await mutate("post",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants`).send({membershipId:target.id}).expect(201);
   expect(grant.body.grant.active).toBe(true);
   await request(app).get(`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants`).set("Cookie","ws_access=fake").expect(200);
-  await mutate("delete",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants/${target.id}`).send({}).expect(204);
+  await mutate("delete",`/api/v1/organizations/${org}/projects/${project.body.project.id}/grants/${target.id}`).send({expectedGrantedAt:grant.body.grant.grantedAt}).expect(204);
   acting=manager;await mutate("post",`/api/v1/organizations/${org}/teams`).send({name:`Denied ${randomUUID()}`}).expect(403);
   await mutate("post",`/api/v1/organizations/${org}/projects`).send({projectKey:`DENIED-${randomUUID().slice(0,8)}`,title:"Denied"}).expect(403);
   acting=owner;
@@ -241,7 +413,8 @@ it("serializes task creation with organization membership removal",async()=>{
   const project=await projects.createProject(owner,org,`MEMR-${randomUUID().slice(0,8)}`,"Membership task race","create");
   const target=await addMember("member");await projects.grant(owner,org,project.id,target.id,`grant-${randomUUID()}`);
   const path=`/api/v1/organizations/${org}/projects/${project.id}/tasks`;
-  const [created]=await Promise.all([mutate("post",path).send({title:"Membership race",assigneeId:target.id}),organizations.remove(owner,org,target.id,`remove-${randomUUID()}`)]);
+  const [created]=await Promise.all([mutate("post",path).send({title:"Membership race",assigneeId:target.id}),
+    organizations.remove(owner,org,target.id,{role:"member",joinedAt:target.joinedAt.toISOString(),enabled:true},`remove-${randomUUID()}`)]);
   expect([201,400,404]).toContain(created.status);
   expect(await prisma.task.count({where:{organizationId:org,projectId:project.id,assigneeId:target.id}})).toBe(0);
 });
@@ -256,4 +429,104 @@ it("rolls task creation back when its outbox write fails",async()=>{
   expect(await prisma.task.count({where:{organizationId:org,projectId:project.id}})).toBe(before.tasks);
   expect(await prisma.activity.count({where:{organizationId:org,projectId:project.id}})).toBe(before.activity);
   expect(await prisma.outboxEvent.count({where:outboxScope})).toBe(before.outbox);
+});
+
+it("separates owner grant searches from project writer discovery and binds page cursors", async () => {
+  acting = owner;
+  const p = await projects.createProject(owner, org, "DIR-" + randomUUID().slice(0, 8), "Directory", "create");
+  const base = `/api/v1/organizations/${org}/projects/${p.id}`;
+  const people = await Promise.all(["manager", "member", "auditor", "member", "member"].map(addMember));
+  const [writer, reader, viewer, disabled, removed] = people;
+  const search = randomUUID();
+  await prisma.user.updateMany({ where: { id: { in: people.map(m => m.userId) } }, data: { displayName: search } });
+  await prisma.user.update({ where: { id: disabled.userId }, data: { disabledAt: new Date() } });
+  await prisma.membership.update({ where: { id: removed.id }, data: { removedAt: new Date() } });
+  const candidates = `${base}/grant-candidates?search=${search}&limit=1`;
+  const first = await get(candidates).expect(200);
+  const second = await get(candidates + "&cursor=" + first.body.nextCursor).expect(200);
+  expect(second.body.data[0].memberId > first.body.data[0].memberId).toBe(true);
+  for (const m of [disabled, removed, await prisma.membership.findFirstOrThrow({ where: { organizationId: foreign } })]) {
+    await mutate("post", base + "/grants").send({ membershipId: m.id }).expect(404);
+  }
+  for (const m of [writer, reader, viewer]) await projects.grant(owner, org, p.id, m.id, "grant");
+  expect((await get(candidates).expect(200)).body.data).toEqual([]);
+  const path = `${base}/assignees?search=${search}&limit=1`;
+  const start = await get(path).expect(200);
+  const cursor = start.body.nextCursor;
+  expect(cursor).toBeTruthy();
+  for (const url of [candidates, path.replace(p.id, randomUUID()), path.replace(org, foreign),
+    path.replace("limit=1", "limit=2"), path.replace(search, "other"), path.replace("assignees", "grants")]) {
+    await get(url + "&cursor=" + cursor).expect(400);
+  }
+  await get(path + "&cursor=bad").expect(400);
+  try {
+    acting = writer.userId;
+    const end = await get(path + "&cursor=" + cursor).expect(200);
+    expect([...start.body.data, ...end.body.data]).toEqual([writer, reader].sort((a,b) => a.id.localeCompare(b.id))
+      .map(m => ({ memberId: m.id, role: m.role, displayName: search })));
+    expect(end.body.nextCursor).toBeNull();
+    await get(base + "/grants").expect(403);
+    await get(candidates).expect(403);
+    await mutate("post", base + "/grants").send({ membershipId: reader.id }).expect(403);
+    await get(path.replace(org, foreign)).expect(404);
+    await get(path.replace(p.id, randomUUID())).expect(404);
+    for (const m of [reader, viewer]) { acting = m.userId; await get(path).expect(403); }
+    acting = platform;
+    await get(path).expect(404);
+    await get(candidates).expect(404);
+  } finally { acting = owner; }
+});
+
+it("serializes duplicate writes, rolls back cleanup on audit failure and rejects obsolete grant reviews", async () => {
+  acting = owner;
+  const p = await projects.createProject(owner, org, "REV-" + randomUUID().slice(0, 8), "Reviews", "create");
+  const m = await addMember();
+  const path = `/api/v1/organizations/${org}/projects/${p.id}`;
+  const grants = await Promise.all([1, 2].map(() => mutate("post", path + "/grants").send({ membershipId: m.id })));
+  expect(grants.map(r => r.status).sort()).toEqual([201, 409]);
+  const expectedGrantedAt = grants.find(r => r.status === 201)!.body.grant.grantedAt;
+  const task = (await mutate("post", path + "/tasks").send({ title: "Preserve", assigneeId: m.id }).expect(201)).body.task;
+  await expect(projects.revoke(owner, org, p.id, m.id, null as unknown as string, new Date(expectedGrantedAt))).rejects.toThrow();
+  expect(await prisma.task.findUnique({ where: { id: task.id } })).toMatchObject({ version: 1, assigneeId: m.id });
+  expect(await prisma.activity.count({ where: { taskId: task.id } })).toBe(1);
+  const url = path + "/grants/" + m.id;
+  await mutate("delete", url).send({}).expect(400);
+  const revoke = () => mutate("delete", url).send({ expectedGrantedAt });
+  expect((await Promise.all([revoke(), revoke()])).map(r => r.status).sort()).toEqual([204, 409]);
+  await projects.grant(owner, org, p.id, m.id, "restore");
+  await revoke().expect(409);
+  await projects.getProject(m.userId, org, p.id);
+  expect(await prisma.auditEvent.count({ where: { subjectKey: p.id, action: "project.access_revoked" } })).toBe(1);
+  expect(await prisma.task.findUnique({ where: { id: task.id } })).toMatchObject({ version: 2, assigneeId: null });
+});
+
+it("rechecks owner demotion and disabled targets when granting, assigning and reopening", async () => {
+  const p = await projects.createProject(owner, org, "LOCK-" + randomUUID().slice(0, 8), "Locks", "create");
+  const co = await addMember("owner");
+  const m = await addMember();
+  let pending: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM organizations WHERE id=${org}::uuid FOR UPDATE`;
+    pending = projects.grant(co.userId, org, p.id, m.id, "demoted").catch(error => error);
+    await tx.membership.update({ where: { id: co.id }, data: { role: "manager" } });
+  });
+  expect(await pending).toMatchObject({ status: 403 });
+  async function disableDuring(write: () => Promise<unknown>, status: number) {
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: m.userId }, data: { disabledAt: new Date() } });
+      pending = write().catch(error => error);
+      await tx.$queryRaw`SELECT 1 FROM pg_sleep(0.1)`;
+    });
+    expect(await pending).toMatchObject({ status });
+    await prisma.user.update({ where: { id: m.userId }, data: { disabledAt: null } });
+  }
+  await disableDuring(() => projects.grant(owner, org, p.id, m.id, "disabled"), 404);
+  await projects.grant(owner, org, p.id, m.id, "enabled");
+  const work = createWorkService(prisma);
+  const input = { title: "Locked", description: "", priority: "MEDIUM", status: "DONE", assigneeId: m.id,
+    milestoneId: null, dueOn: null, parentId: null } as const;
+  await disableDuring(() => work.createTask(owner, org, p.id, input), 400);
+  const task = await work.createTask(owner, org, p.id, input);
+  await disableDuring(() => work.updateTask(owner, org, p.id, task.id, 1, { status: "TODO" }), 400);
+  expect(await work.getTask(owner, org, p.id, task.id)).toMatchObject({ version: 1, status: "DONE", assigneeId: m.id });
 });

@@ -19,48 +19,55 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     }
     let closed = false;
     let checking = false;
-    const access = async (projectId?: string) => {
+    let pendingAccess: Invalidation | undefined;
+    let pendingTeams: Invalidation | undefined;
+    const activeMembership = async () => {
       await sessions.authenticate(token);
-      const member = await prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
+      return prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
         removedAt: null, organization: { archivedAt: null }, user: { disabledAt: null } }, select: { id: true } });
-      if (!member) return false;
-      if (!projectId) return true;
-      return !!await prisma.project.findFirst({ where: { id: projectId, organizationId, archivedAt: null,
-        memberships: { some: { organizationId, memberId: member.id, endedAt: null } } }, select: { id: true } });
     };
     const write = (data: string) => { if (closed) return; if (res.writableLength > 16_384 || !res.write(data)) close(); };
     const onMessage = (message: Invalidation) => {
-      if (closed || message.organizationId !== organizationId || checking) return;
+      if (closed || message.organizationId !== organizationId) return;
+      if (checking) {
+        if (message.type === "access.changed") pendingAccess = message;
+        if (message.type === "teams.changed") pendingTeams = message;
+        return;
+      }
       checking = true;
       void (async () => {
         try {
-          const projectId = message.type === "access.changed" ? undefined : message.projectId;
-          if (!await access(projectId)) {
+          const member = await activeMembership();
+          if (!member) {
             if (message.type === "access.changed") {
               write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
             }
             close();
             return;
           }
+          if (message.type === "notifications.changed" && message.recipientId !== member.id) return;
+          // A project the member cannot read is routine on an organization-wide stream.
+          if ("projectId" in message && !await prisma.project.findFirst({
+            where: { id: message.projectId, organizationId, archivedAt: null,
+              memberships: { some: { organizationId, memberId: member.id, endedAt: null,
+                member: { removedAt: null, user: { disabledAt: null } } } } },
+            select: { id: true },
+          })) return;
           if (message.type === "notifications.changed" && !await prisma.task.findFirst({ where: {
             organizationId, projectId: message.projectId, id: message.taskId, archivedAt: null }, select: { id: true } })) return;
-          if (message.type === "notifications.changed") {
-            const member = await prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
-              removedAt: null }, select: { id: true } });
-            if (member?.id !== message.recipientId) return;
-          }
-          if (message.type === "access.changed") {
-            write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
-            close();
-            return;
-          }
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
-        } catch { close(); } finally { checking = false; }
+        } catch { close(); } finally {
+          checking = false;
+          const queued = pendingAccess ?? pendingTeams;
+          pendingAccess = undefined;
+          pendingTeams = undefined;
+          if (queued) onMessage(queued);
+        }
       })();
     };
     const unsubscribe = transport.subscribe(onMessage);
     const heartbeat = setInterval(() => write(": heartbeat\n\n"), config.SSE_HEARTBEAT_MS);
-    const revalidate = setInterval(() => { void access().then(ok => { if (!ok) close(); }).catch(close); }, config.SSE_REVALIDATE_MS);
+    const revalidate = setInterval(() => { void activeMembership().then(member => { if (!member) close(); }).catch(close); }, config.SSE_REVALIDATE_MS);
     const entry = { userId: auth.identity.id, close };
     function close() { if (closed) return; closed = true; clearInterval(heartbeat); clearInterval(revalidate);
       unsubscribe(); streams.delete(entry); res.end(); }

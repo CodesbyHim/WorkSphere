@@ -30,10 +30,15 @@ export function isValidPasswordLength(password: string): boolean {
 
 export async function hashPassword(password: string): Promise<string> {
   if (!isValidPasswordLength(password)) throw new PasswordPolicyError();
-  return hash(password, {
-    type: argon2id, memoryCost: MEMORY_COST, timeCost: TIME_COST,
-    parallelism: PARALLELISM, salt: randomBytes(16),
-  });
+  await acquirePasswordSlot();
+  try {
+    return await hash(password, {
+      type: argon2id, memoryCost: MEMORY_COST, timeCost: TIME_COST,
+      parallelism: PARALLELISM, salt: randomBytes(16),
+    });
+  } finally {
+    releasePasswordSlot();
+  }
 }
 
 function hasBoundedParameters(encodedHash: string): boolean {
@@ -45,7 +50,7 @@ function hasBoundedParameters(encodedHash: string): boolean {
     && Number(parallelism) >= 1 && Number(parallelism) <= 2;
 }
 
-async function acquireVerification(): Promise<void> {
+async function acquirePasswordSlot(): Promise<void> {
   if (activeVerifications < MAX_ACTIVE_VERIFICATIONS) {
     activeVerifications++;
     return;
@@ -54,7 +59,7 @@ async function acquireVerification(): Promise<void> {
   await new Promise<void>((resolve) => waitingVerifications.push(resolve));
 }
 
-function releaseVerification(): void {
+function releasePasswordSlot(): void {
   const next = waitingVerifications.shift();
   if (next) next();
   else activeVerifications--;
@@ -62,13 +67,13 @@ function releaseVerification(): void {
 
 export async function verifyPassword(encodedHash: string, password: string): Promise<boolean> {
   if (!isValidPasswordLength(password) || !hasBoundedParameters(encodedHash)) return false;
-  await acquireVerification();
+  await acquirePasswordSlot();
   try {
     return await verify(encodedHash, password);
   } catch {
     // Corrupt stored verifiers cannot authenticate and must never leak native errors.
     return false;
   } finally {
-    releaseVerification();
+    releasePasswordSlot();
   }
 }

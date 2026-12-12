@@ -58,12 +58,12 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
   }, [organizationId, projectId, taskId]));
 
   useEffect(() => {
-    let current = true;
+    const controller = new AbortController();
     active.current = true;
-    apiRequest<{ task: Task }>(path).then(({ task }) => {
-      if (current && active.current) setTask(task);
+    apiRequest<{ task: Task }>(path, "GET", undefined, { signal: controller.signal }).then(({ task }) => {
+      if (!controller.signal.aborted && active.current) setTask(old => old ?? task);
     }).catch((cause) => {
-      if (current && active.current) setError(cause instanceof ApiError && [401, 403, 404].includes(cause.status) ? accessError : unavailable);
+      if (!controller.signal.aborted && active.current) setError(cause instanceof ApiError && [401, 403, 404].includes(cause.status) ? accessError : unavailable);
     });
     function leave() {
       active.current = false;
@@ -74,7 +74,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
     }
     window.addEventListener("worksphere-session-ended", leave, true);
     return () => {
-      current = false;
+      controller.abort();
       active.current = false;
       window.removeEventListener("worksphere-session-ended", leave, true);
     };
@@ -82,9 +82,9 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
 
   useEffect(() => {
     if (!revision || !active.current) return;
-    let current = true;
-    apiRequest<{ task: Task }>(path).then(({ task: latest }) => {
-      if (!current || !active.current) return;
+    const controller = new AbortController();
+    apiRequest<{ task: Task }>(path, "GET", undefined, { signal: controller.signal }).then(({ task: latest }) => {
+      if (controller.signal.aborted || !active.current) return;
       setTask(old => old && old.version > latest.version ? old : latest);
       const currentDraft = draftRef.current;
       if (currentDraft && latest.version > currentDraft.baseline.version) {
@@ -93,12 +93,13 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
         } else if (!pending.current) { setDraft({ baseline: latest, values: taskValues(latest) }); setRemoteVersion(null); }
       }
     }).catch(cause => {
-      if (!current || !active.current) return;
+      if (controller.signal.aborted || !active.current) return;
       if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+        active.current = false;
         setTask(null); setDraft(null); setReview(null); setWriteDenied(true); setError(accessError);
       }
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [revision, path]);
 
   useEffect(() => {
@@ -109,7 +110,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       event.returnValue = true;
     }
     function switchOrganization(event: Event) {
-      if (!window.confirm("Switch organizations and discard your unsaved task changes?")) {
+      if (!window.confirm("Leave this page and discard your unsaved task changes?")) {
         event.preventDefault();
         return;
       }
@@ -239,7 +240,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
         <div><dt>Priority</dt><dd>{task.priority}</dd></div>
         <div><dt>Version</dt><dd>{task.version}</dd></div>
         <div><dt>Due date</dt><dd>{task.dueOn?.slice(0, 10) ?? "No due date"}</dd></div>
-        <div><dt>Assignee</dt><dd>{task.assigneeId ?? "Unassigned"}</dd></div>
+        <div><dt>Assignee</dt><dd>{task.assigneeId ? task.assignee?.member.user.displayName ?? "Existing assignment" : "Unassigned"}</dd></div>
         <div><dt>Milestone</dt><dd>{task.milestoneId ?? "None"}</dd></div>
       </dl>
       {success && <Notice>Task saved.</Notice>}
@@ -272,7 +273,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       <form aria-labelledby="edit-title" className="space-y-4" onSubmit={save}>
         <fieldset disabled={busy} className="space-y-4">
           <TaskEditFields values={draft.values} baseline={draft.baseline} onChange={(values) => setDraft({ ...draft, values })}
-            base={base} mode={mode} owner={membership?.role === "owner"} />
+            base={base} mode={mode} />
           <div className="flex flex-wrap gap-3">
             <button className={taskAction} disabled={!Object.keys(changes).length}>{busy ? "Saving…" : "Save changes"}</button>
             <button className={taskAction} type="button" onClick={discard}>Cancel editing</button>

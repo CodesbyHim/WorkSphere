@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import type { Redis } from "ioredis";
 import { z } from "zod";
@@ -8,6 +8,11 @@ import { normalizeEmail } from "../identity/email.js";
 import type { ApiEnvironment } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
+import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
+import { createOrganizationService, DomainError } from "../organizations/service.js";
+import { invitationProvisioning } from "../organizations/invitation-contract.js";
+
+export type PublishAccessChange = (event: { version: 1; type: "access.changed"; organizationId: string }) => void;
 
 export interface AuthDependencies {
   sessions: ReturnType<typeof createSessionService>;
@@ -25,10 +30,9 @@ const equal = (a: string, b: string) => {
   const x = Buffer.from(a); const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
-const digestKey = (value: string) => createHash("sha256").update(value).digest("hex");
-const rateScript = `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n`;
 
-export function createAuthRoutes({ sessions, redis, ensureRedisReady, config }: AuthDependencies) {
+export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, prisma }: AuthDependencies,
+  publish?: PublishAccessChange) {
   const router = Router();
   const secure = config.NODE_ENV === "production";
   const base = { httpOnly: true, secure, sameSite: "lax" as const };
@@ -58,21 +62,70 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config }: 
   };
   const limit = async (key: string, max: number, res: Response) => {
     try {
-      await ensureRedisReady();
-      const count = Number(await redis.eval(rateScript, 1, `auth:${key}`, 60));
-      if (count > max) { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); return false; }
+      if (!await allowAuthAttempt(redis, ensureRedisReady, key, max)) {
+        res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); return false;
+      }
       return true;
     } catch { fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable."); return false; }
   };
   const requireAuth = requireAuthentication(sessions);
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  const organizations = prisma && createOrganizationService(prisma);
+  const manualProvisioning = Boolean(organizations && config.AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING === "true" &&
+    (config.NODE_ENV === "development" || config.NODE_ENV === "test"));
+  const provisionLimit = async (key: string, max: number) => {
+    let allowed: boolean;
+    try { allowed = await allowAuthAttempt(redis, ensureRedisReady, `invitation:provision:${key}`, max); }
+    catch { throw new DomainError(503, "AUTH_UNAVAILABLE", "Account setup is temporarily unavailable."); }
+    if (!allowed) throw new DomainError(429, "RATE_LIMITED", "Too many attempts.");
+  };
+  router.get("/invitations/capabilities", (_req, res) => {
+    res.json({ manualProvisioning });
+  });
+  router.post("/invitations/provision", async (req, res, next) => {
+    if (!manualProvisioning || !organizations) {
+      fail(res, 404, "NOT_FOUND", "Account setup is unavailable."); return;
+    }
+    if (!guard(req, res)) return;
+    // The Next.js proxy does not forward a trusted client address. This is a
+    // transport-peer budget, paired with token, recipient and global hash limits.
+    try {
+      const peer = digestAttemptKey(req.socket.remoteAddress ?? "unknown");
+      await provisionLimit(`peer:${peer}`, 60);
+      const parsed = invitationProvisioning.safeParse(req.body);
+      if (!parsed.success) { fail(res, 400, "INVALID_BODY", "Request body is invalid."); return; }
+      await provisionLimit(`token:${digestAttemptKey(parsed.data.token)}`, 6);
+      const access = cookie(req, "ws_access");
+      const refresh = cookie(req, "ws_refresh");
+      const authenticated = access && await sessions.authenticate(access).catch((error: unknown) => {
+        if (!(error instanceof AuthenticationError)) throw error;
+        return false;
+      });
+      if (authenticated || (refresh && await sessions.hasRefreshableSession(refresh))) {
+        fail(res, 409, "SESSION_ACTIVE", "Sign out before setting up an account."); return;
+      }
+      const membership = await organizations.provision(parsed.data, String(res.getHeader("X-Request-Id")), async email => {
+        const recipient = createHmac("sha256", Buffer.from(config.AUTH_JWT_SECRET, "base64url")).update(email).digest("hex");
+        await provisionLimit(`recipient:${recipient}`, 6);
+        await provisionLimit("hash", 30);
+      });
+      publish?.({ version: 1, type: "access.changed", organizationId: membership.organizationId });
+      res.status(201).json({ provisioned: true });
+    } catch (error) {
+      if (error instanceof DomainError) {
+        if (error.status === 429) res.set("Retry-After", "60");
+        fail(res, error.status, error.code, error.message); return;
+      }
+      next(error);
+    }
+  });
   router.post("/login", async (req, res, next) => {
     if (!guard(req, res)) return;
     const parsed = loginBody.safeParse(req.body);
     if (!parsed.success) { unauthorized(res); return; }
     const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
-    const account = digestKey(normalizeEmail(parsed.data.email));
-    if (!await limit(`login:ip:${digestKey(ip)}`, 20, res) || !await limit(`login:account:${account}`, 10, res)) return;
+    const account = digestAttemptKey(normalizeEmail(parsed.data.email));
+    if (!await limit(`login:ip:${digestAttemptKey(ip)}`, 20, res) || !await limit(`login:account:${account}`, 10, res)) return;
     try {
       const result = await sessions.login(parsed.data.email, parsed.data.password, String(res.getHeader("X-Request-Id")));
       issue(res, result);
@@ -81,7 +134,7 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config }: 
   });
   router.post("/refresh", async (req, res, next) => {
     if (!guard(req, res)) return;
-    if (!await limit(`refresh:ip:${digestKey(req.ip ?? req.socket.remoteAddress ?? "unknown")}`, 60, res)) return;
+    if (!await limit(`refresh:ip:${digestAttemptKey(req.ip ?? req.socket.remoteAddress ?? "unknown")}`, 60, res)) return;
     const token = cookie(req, "ws_refresh");
     if (!token) { unauthorized(res); return; }
     try {

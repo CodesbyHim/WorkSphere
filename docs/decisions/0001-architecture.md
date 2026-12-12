@@ -20,7 +20,7 @@
 
 ## Implementation notes
 
-- The current workspace uses Next.js, React, TypeScript, Tailwind, local React state, and a same-origin API client. TanStack Query, React Hook Form, and frontend Zod validation are the approved direction for incremental adoption in new and updated workflows. Express already uses Zod at service boundaries.
+- The protected workspace uses TanStack Query for organization discovery and the active organization’s project summary. The organization creation form uses React Hook Form and Zod. Local React state holds task drafts and UI interactions. The same-origin API client carries credentials, and Express uses Zod at service boundaries. See the [workspace data and form lifecycle](../architecture/frontend-authentication.md#workspace-server-state-and-forms).
 - Prisma 7.10.1, five forward migrations, durable notification and analytics processing, and scoped task, inbox, and access invalidations are implemented. Operator-controlled replay and dedicated project-metadata invalidation remain pending.
 - The Python package ships a standalone export processor alongside FastAPI metrics. Application report jobs, private storage, and provider delivery remain future integrations.
 - Docker Compose and four CI quality jobs are implemented. Image publishing, deployment automation, provider and hosting choices, and formal API publication remain pending.

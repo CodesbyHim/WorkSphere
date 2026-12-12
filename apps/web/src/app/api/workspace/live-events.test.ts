@@ -11,12 +11,14 @@ describe("SSE invalidation contract", () => {
     expect(parseInvalidation({ version: 1, type: "tasks.changed", organizationId, projectId, taskId }, organizationId)?.type).toBe("tasks.changed");
     expect(parseInvalidation({ version: 1, type: "notifications.changed", organizationId, recipientId, projectId, taskId }, organizationId)?.type).toBe("notifications.changed");
     expect(parseInvalidation({ version: 1, type: "access.changed", organizationId }, organizationId)?.type).toBe("access.changed");
+    expect(parseInvalidation({ version: 1, type: "teams.changed", organizationId }, organizationId)?.type).toBe("teams.changed");
   });
   it("rejects foreign, unsupported and malformed hints", () => {
     for (const value of [null, {}, { version: 2, type: "access.changed", organizationId },
       { version: 1, type: "access.changed", organizationId: projectId },
       { version: 1, type: "tasks.changed", organizationId, projectId, taskId: "bad" },
-      { version: 1, type: "access.changed", organizationId, unexpected: true }]) {
+      { version: 1, type: "access.changed", organizationId, unexpected: true },
+      { version: 1, type: "teams.changed", organizationId, teamId: projectId }]) {
       expect(parseInvalidation(value, organizationId)).toBeNull();
     }
   });

@@ -91,6 +91,17 @@ export function createSessionService(prisma: PrismaClient, jwtSecret: string) {
       void _disabledAt;
       return { identity, sessionId: session.id };
     },
+    async hasRefreshableSession(refreshToken: string): Promise<boolean> {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(refreshToken)) return false;
+      const now = new Date();
+      return Boolean(await prisma.refreshToken.findFirst({
+        where: {
+          digest: tokenDigest(refreshToken), usedAt: null, expiresAt: { gt: now },
+          session: { revokedAt: null, expiresAt: { gt: now }, user: { disabledAt: null } },
+        },
+        select: { id: true },
+      }));
+    },
     async logout(sessionId: string, userId: string, requestId: string) {
       await prisma.$transaction(async (tx) => {
         const row = await lockSession(tx, sessionId);

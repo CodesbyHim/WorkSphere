@@ -9,12 +9,49 @@ import { createWorkService } from "../../services/api/src/work/service.js";
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
 async function main() {
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
-if (url.port !== "55434" || !process.env.E2E_PASSWORD) throw new Error("Expected isolated browser fixture target");
+if (url.port !== process.env.POSTGRES_PORT || !process.env.E2E_PASSWORD) throw new Error("Expected isolated browser fixture target");
 await seedFixtures(url.href);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }) });
 try {
   const passwordHash = await hashPassword(process.env.E2E_PASSWORD);
   await db.user.updateMany({ data: { passwordHash } });
+  const administration = await db.organization.create({ data: {
+    id: id(3), name: "Administration fixture", slug: "administration-fixture",
+  } });
+  const transferOwner = await db.user.create({ data: {
+    normalizedEmail: "transfer-owner@example.test", displayName: "Transfer owner", passwordHash,
+  } });
+  const workflowOwner = await db.user.create({ data: {
+    normalizedEmail: "workflow-owner@example.test", displayName: "Workflow owner", passwordHash,
+  } });
+  await db.membership.createMany({ data: [
+    { organizationId: id(1), userId: workflowOwner.id, role: "owner" },
+    { organizationId: administration.id, userId: id(11), role: "owner" },
+    { organizationId: administration.id, userId: transferOwner.id, role: "owner" },
+    { organizationId: administration.id, userId: id(13), role: "member" },
+    { organizationId: administration.id, userId: id(14), role: "auditor" },
+    { organizationId: administration.id, userId: id(12), role: "member" },
+  ] });
+  const teamWorkspace = await db.organization.create({ data: {
+    id: id(4), name: "Team workspace", slug: "team-workspace",
+  } });
+  await db.membership.createMany({ data: [
+    { id: id(121), organizationId: teamWorkspace.id, userId: id(11), role: "owner" },
+    { id: id(122), organizationId: teamWorkspace.id, userId: id(12), role: "member" },
+    { id: id(123), organizationId: teamWorkspace.id, userId: transferOwner.id, role: "owner" },
+  ] });
+  const teamCandidates = Array.from({ length: 26 }, (_, i) => ({
+    userId: id(200 + i), membershipId: id(300 + i), displayName: i === 25 ? "Later candidate" : `Candidate ${i + 1}`,
+  }));
+  await db.user.createMany({ data: teamCandidates.map(({ userId, displayName }, i) => ({
+    id: userId, normalizedEmail: `team-candidate-${i + 1}@example.test`, displayName, passwordHash,
+  })) });
+  await db.membership.createMany({ data: teamCandidates.map(({ userId, membershipId }) => ({
+    id: membershipId, userId, organizationId: teamWorkspace.id, role: "member",
+  })) });
+  await db.team.create({ data: {
+    id: id(43), organizationId: teamWorkspace.id, name: "Permissions roster", canonicalName: "permissions roster",
+  } });
   for (const memberId of [id(23), id(25)]) {
     await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId } });
   }

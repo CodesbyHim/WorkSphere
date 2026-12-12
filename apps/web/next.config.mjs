@@ -13,6 +13,15 @@ if (process.env.CORE_API_BASE_URL === undefined && existsSync(rootEnvironment)) 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
+  async headers() {
+    return [{
+      source: "/invitations/accept",
+      headers: [
+        { key: "Cache-Control", value: "no-store" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ],
+    }];
+  },
   ...(process.env.WEB_STANDALONE === "1" && {
     output: "standalone",
     outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),

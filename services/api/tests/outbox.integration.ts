@@ -200,6 +200,24 @@ it("recovers a crash after enqueue and avoids duplicates through the stable job 
   expect((await bull.getWaiting()).filter(item => item.id === outboxJobId(job))).toHaveLength(1);
 });
 
+it("continues polling after a transient finalization failure and recovers the durable lease", async () => {
+  const affected = await fixture();
+  const stop = new AbortController();
+  const finish = vi.fn(repository.finish).mockRejectedValueOnce(new Error("Synthetic database client failure"));
+  const dispatcher = createDispatcher({ ...config, OUTBOX_POLL_MS: 100 }, { ...repository, finish }, queue, log);
+  const polling = dispatcher.run(stop.signal);
+  try {
+    await expect.poll(() => log.mock.calls).toEqual([["OUTBOX_POLL_FAILED"]]);
+    expect(await row(affected)).toMatchObject({ state: "leased", attempts: 1 });
+    expect(await bull.getJobState(outboxJobId(affected))).toBe("waiting");
+    const later = await fixture();
+    await expect.poll(async () => (await row(later)).state).toBe("dispatched");
+    await expire(affected);
+    await expect.poll(async () => await row(affected)).toMatchObject({ state: "dispatched", attempts: 1 });
+    expect((await bull.getWaiting()).filter(job => job.id === outboxJobId(affected))).toHaveLength(1);
+  } finally { stop.abort(); await polling; }
+});
+
 it("repairs a missing Redis job with concurrent reconcilers", async () => {
   const job = await fixture();
   await tick();

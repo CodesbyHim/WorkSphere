@@ -1,19 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { auth, type User } from "@/lib/auth-client";
-import { WorkspaceProvider, useWorkspace } from "./workspace-context";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { ApiError, auth, type User } from "@/lib/auth-client";
+import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
+import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
 
 export function WorkspaceShell({ user, children }: { user: User; children: ReactNode }) {
+  return <WorkspaceSession key={user.id} user={user}>{children}</WorkspaceSession>;
+}
+
+function WorkspaceSession({ user, children }: { user: User; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const leave = () => window.location.replace("/login");
-    window.addEventListener("worksphere-session-ended", leave);
-    return () => window.removeEventListener("worksphere-session-ended", leave);
+  const [ended, setEnded] = useState(false);
+  const leaving = useRef(false);
+  const leave = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    setEnded(true);
+    window.location.replace("/login");
   }, []);
+  useEffect(() => {
+    const checkSession = () => {
+      // Detect a replaced cookie even if this tab missed the broadcast.
+      try { auth.checkWorkspace(); } catch { leave(); }
+    };
+    window.addEventListener("worksphere-session-ended", leave);
+    window.addEventListener("pageshow", checkSession);
+    window.addEventListener("focus", checkSession);
+    document.addEventListener("visibilitychange", checkSession);
+    return () => {
+      window.removeEventListener("worksphere-session-ended", leave);
+      window.removeEventListener("pageshow", checkSession);
+      window.removeEventListener("focus", checkSession);
+      document.removeEventListener("visibilitychange", checkSession);
+    };
+  }, [leave]);
   async function logout() {
     if (busy) return;
     setBusy(true);
@@ -25,51 +52,126 @@ export function WorkspaceShell({ user, children }: { user: User; children: React
       setBusy(false);
     }
   }
-  return <WorkspaceProvider key={user.id}><WorkspaceFrame user={user} busy={busy} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>;
+  if (ended) return <main role="status" className="p-8">Session changed. Redirecting…</main>;
+  return <VerifiedWorkspace userId={user.id} onUnauthorized={leave}>
+    {busy && <main role="status" className="p-8">Signing out…</main>}
+    <div hidden={busy}>
+      <WorkspaceQueryProvider userId={user.id}>
+        <WorkspaceProvider paused={busy}><WorkspaceFrame user={user} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>
+      </WorkspaceQueryProvider>
+    </div>
+  </VerifiedWorkspace>;
 }
 
-function WorkspaceFrame({ user, children, busy, error, logout }: { user: User; children: ReactNode; busy: boolean; error: string; logout: () => void }) {
-  const { organizations, organization, selectOrganization, refresh } = useWorkspace();
-  const [leavingOrganization, setLeavingOrganization] = useState(false);
+function VerifiedWorkspace({ userId, onUnauthorized, children }: {
+  userId: string; onUnauthorized: () => void; children: ReactNode;
+}) {
+  const [state, setState] = useState<"pending" | "verified" | "unavailable">("pending");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    auth.verifyWorkspace(userId, controller.signal).then(() => {
+      if (!controller.signal.aborted) setState("verified");
+    }).catch((cause: unknown) => {
+      if (controller.signal.aborted) return;
+      if (cause instanceof ApiError && cause.status === 401) onUnauthorized();
+      else setState("unavailable");
+    });
+    return () => controller.abort();
+  }, [attempt, onUnauthorized, userId]);
+  if (state === "verified") return children;
+  if (state === "unavailable") return <main className="p-8"><p role="alert">Could not verify your workspace session.</p>
+    <button type="button" className="mt-3 rounded-lg border border-stone-300 px-4 py-2" onClick={() => {
+      setState("pending");
+      setAttempt(value => value + 1);
+    }}>Try again</button>
+  </main>;
+  return <main role="status" className="p-8">Checking your workspace session…</main>;
+}
+
+function WorkspaceFrame({ user, children, error, logout }: { user: User; children: ReactNode; error: string; logout: () => void }) {
+  const { organizations, organization, loading, error: discoveryError, selectOrganization, refresh } = useWorkspace();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [switching, startSwitch] = useTransition();
+  const organizationId = organization?.id ?? "";
+  const lastOrganization = useRef("");
+  useLayoutEffect(() => {
+    if (!loading) lastOrganization.current = organizationId;
+  }, [loading, organizationId]);
   const role = organization?.membership?.role;
   const label = role ? role[0].toUpperCase() + role.slice(1) : user.platformAdmin ? "Platform administrator" : "No organization membership";
+  const base = "/api/workspace";
+  const creationPath = `${base}/new-organization`;
+  const routeOrganizationId = organizationRouteId(pathname);
+  const routeAccessLost = routeOrganizationId && !loading &&
+    !organizations.some(item => item.id === routeOrganizationId);
+  const organizationPath = `${base}/organizations/${organizationId}`;
+  const links = [
+    { href: base, label: "Workspace" },
+    ...(role && !switching ? [
+      { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
+      { href: `${organizationPath}/teams`, label: "Teams" },
+    ] : []),
+    ...(role === "owner" && !switching ? [
+      { href: `${organizationPath}/settings`, label: "Organization management" },
+      { href: `${organizationPath}/members`, label: "Members" },
+      { href: `${organizationPath}/invitations`, label: "Invitations" },
+    ] : []),
+    { href: creationPath, label: "Create an organization" },
+  ];
+  function allowNavigation() {
+    return window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }));
+  }
   function switchOrganization(id: string) {
-    if (!window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }))) return;
-    selectOrganization(id);
-    if (window.location.pathname.startsWith("/api/workspace/organizations/")) {
-      setLeavingOrganization(true);
-      window.location.assign(`/api/workspace/organizations/${id}`);
+    if (switching || !allowNavigation() || !selectOrganization(id)) return;
+    if (routeOrganizationId) {
+      startSwitch(() => router.push(`${base}/organizations/${id}`));
     }
   }
-  return <LiveEvents key={organization?.id ?? "none"} organizationId={organization?.id ?? ""} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organization?.id ?? ""} refresh={refresh} /><div className="min-h-dvh md:flex">
+  let main = children;
+  if (switching) main = <p role="status">Switching organization…</p>;
+  else if (loading && routeOrganizationId) main = <p role="status">Loading your workspace…</p>;
+  else if (routeAccessLost) main = <div className="space-y-3">
+    <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{discoveryError || "This organization is no longer available."}</p>
+    {discoveryError && <button type="button" onClick={refresh} className="rounded-lg border border-stone-300 px-4 py-2">Try again</button>}
+  </div>;
+  const workspaceKey = pathname === creationPath ? creationPath : loading ? lastOrganization.current : organizationId;
+  return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} refresh={refresh} /><div key={workspaceKey} className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
-      <a href="/api/workspace" className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</a>
+      <Link href={base} onNavigate={event => { if (pathname !== base && !allowNavigation()) event.preventDefault(); }}
+        className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
       <nav aria-label="Main navigation" className="mt-5 md:mt-10">
-        <a href="/api/workspace" aria-current="page" className="block rounded-lg bg-teal-50 px-4 py-3 font-medium text-teal-900 focus-visible:outline-2 focus-visible:outline-teal-700">Workspace</a>
-        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Organization management</a>}
-        {role && role !== "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Authorized projects</a>}
-        {role === "owner" && <a href={`/api/workspace/organizations/${organization?.id}`} className="mt-2 block rounded-lg px-4 py-3 text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Projects</a>}
+        {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}
+          onNavigate={event => { if (pathname !== href && !allowNavigation()) event.preventDefault(); }}
+          className={`mt-2 block rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 ${pathname === href ? "bg-teal-50 text-teal-900" : "text-stone-700 hover:bg-stone-100"}`}>{label}</Link>)}
       </nav>
     </aside>
     <div className="min-w-0 flex-1">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
         <div><p className="font-medium">{user.displayName}</p><p className="text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
-        <label className="flex items-center gap-2 text-sm font-medium text-stone-700">Organization
-          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || leavingOrganization} className="rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
-            {!organizations.length && <option value="">No organizations</option>}
+        <label className="flex min-w-0 max-w-full items-center gap-2 text-sm font-medium text-stone-700">Organization
+          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
+            {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
         </label>
         {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
-        <button type="button" onClick={logout} disabled={busy} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60">{busy ? "Signing out…" : "Sign out"}</button>
+        <button type="button" onClick={logout} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">Sign out</button>
         {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
       </header>
-      <main className="mx-auto max-w-6xl p-5 sm:p-8">{leavingOrganization ? <p role="status">Switching organization…</p> : children}</main>
+      <main className="mx-auto max-w-6xl p-5 sm:p-8">{main}</main>
     </div>
   </div></LiveEvents>;
 }
 
 function AccessReconciliation({ organizationId, refresh }: { organizationId: string; refresh: () => void }) {
-  useLiveHint(useCallback(hint => { if (organizationId && hint.organizationId === organizationId && hint.type === "reconcile") refresh(); }, [organizationId, refresh]));
+  const client = useQueryClient();
+  const session = useWorkspaceQuerySession();
+  useLiveHint(useCallback(hint => {
+    if (!organizationId || hint.organizationId !== organizationId) return;
+    if (hint.type === "reconcile") refresh();
+    if (hint.type === "teams.changed") void invalidateTeamQueries(client, session, organizationId);
+  }, [client, organizationId, refresh, session]));
   return null;
 }

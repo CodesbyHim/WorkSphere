@@ -3,6 +3,31 @@ import { apiOrigin } from "@/lib/api-origin";
 
 export const dynamic = "force-dynamic";
 
+async function readInvitationBody(request: NextRequest) {
+  const limit = 4096;
+  if (Number(request.headers.get("content-length")) > limit) return null;
+  const reader = request.body?.getReader();
+  const bytes = new Uint8Array(limit);
+  let used = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        if (used + chunk.value.byteLength > limit) {
+          void reader.cancel().catch(() => undefined);
+          return null;
+        }
+        bytes.set(chunk.value, used);
+        used += chunk.value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  return bytes.slice(0, used).buffer;
+}
+
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   if (!path.length || path.some((part) => part === "." || part === "..")) {
@@ -27,14 +52,22 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     const target = new URL(`/api/v1/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`, apiOrigin());
     const stream = request.method === "GET" && path.length === 3 && path[0] === "organizations"
       && path[2] === "events";
+    const invitationWrite = request.method === "POST" && path.length === 3 && path[1] === "invitations" &&
+      ((path[0] === "auth" && path[2] === "provision") || (path[0] === "organizations" && path[2] === "accept"));
+    const body = ["GET", "HEAD"].includes(request.method) ? undefined :
+      invitationWrite ? await readInvitationBody(request) : await request.arrayBuffer();
+    if (body === null) {
+      return NextResponse.json({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large." } },
+        { status: 413, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+    }
     const upstream = await fetch(target, {
       method: request.method, headers,
-      body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(),
+      body,
       cache: "no-store", redirect: "manual",
       signal: stream ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(8_000)]),
     });
     const response = new NextResponse(upstream.body, { status: upstream.status });
-    for (const name of ["content-type", "cache-control", "retry-after", "x-request-id", "x-accel-buffering"]) {
+    for (const name of ["content-type", "cache-control", "referrer-policy", "retry-after", "x-request-id", "x-accel-buffering"]) {
       const value = upstream.headers.get(name);
       if (value) response.headers.set(name, value);
     }
