@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { apiRequest } from "@/lib/auth-client";
+import { useState } from "react";
+import { MilestonePicker } from "./project-task-collections";
 import { AssigneePicker } from "./project-people";
-import type { Milestone, Task } from "./workspace-ui";
+import { priorities, statuses, type Task } from "./project-work-queries";
 
 const fields = {
   title: "Title",
@@ -19,8 +19,6 @@ const fieldNames = Object.keys(fields) as Field[];
 export type TaskValues = Record<Field, string> & { assigneeName: string };
 export type EditMode = "all" | "status";
 
-const statuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"];
-const priorities = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 const input = "mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2";
 export const taskAction = "rounded-lg border border-stone-300 px-4 py-2 font-medium disabled:opacity-60";
 
@@ -49,62 +47,12 @@ export function taskChanges(task: Task, values: TaskValues) {
   return changes;
 }
 
-type Option = { id: string; label: string };
-type OptionPage = { data: Option[]; nextCursor: string | null };
-async function readOptions(path: string): Promise<OptionPage> {
-  const { data, nextCursor } = await apiRequest<{ data: Milestone[]; nextCursor: string | null }>(path);
-  return { data: data.map(({ id, title }) => ({ id, label: title })), nextCursor };
-}
-
-function TaskOptionField({ base, field, value, original, onChange }: {
-  base: string; field: "milestoneId"; value: string; original: string | null; onChange: (value: string) => void;
-}) {
-  const [options, setOptions] = useState<Option[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [cursor, setCursor] = useState("");
-  const [retry, setRetry] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const label = fields[field];
-  const knownValues = new Set(options.map(({ id }) => id));
-  const missingValues = [...new Set([value, original])].filter((id): id is string => !!id && !knownValues.has(id));
-
-  useEffect(() => {
-    let current = true;
-    const query = new URLSearchParams({ limit: "100" });
-    if (cursor) query.set("cursor", cursor);
-    readOptions(`${base}/milestones?${query}`).then(({ data, nextCursor }) => {
-      if (!current) return;
-      setOptions((previous) => cursor ? [...previous, ...data.filter(({ id }) => !previous.some((option) => option.id === id))] : data);
-      setNext(nextCursor);
-    }).catch(() => { if (current) setFailed(true); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
-  }, [base, field, cursor, retry]);
-
-  return <div>
-    <label>{label}<select className={input} value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">No milestone</option>
-      {missingValues.map((id) => <option key={id} value={id}>{id}</option>)}
-      {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-    </select></label>
-    {loading && <p role="status">Loading {label.toLowerCase()} choices…</p>}
-    {failed && <p role="status">Could not load {label.toLowerCase()} choices.</p>}
-    {!loading && (failed || next) && <button type="button" className={`mt-2 ${taskAction}`} onClick={() => {
-      setLoading(true);
-      setFailed(false);
-      if (failed) setRetry((count) => count + 1);
-      else if (next) setCursor(next);
-    }}>{failed ? `Retry ${label.toLowerCase()} choices` : "Load more milestones"}</button>}
-  </div>;
-}
-
-export function TaskEditFields({ values, baseline, onChange, base, mode }: {
-  values: TaskValues; baseline: Task; onChange: (values: TaskValues) => void; base: string; mode: EditMode;
+export function TaskEditFields({ values, onChange, base, mode }: {
+  values: TaskValues; onChange: (values: TaskValues) => void; base: string; mode: EditMode;
 }) {
   const set = (field: Field, value: string) => onChange({ ...values, [field]: value });
   const select = (field: "status" | "priority", options: string[]) => <label className="block">{fields[field]}
-    <select className={input} value={values[field]} onChange={(event) => set(field, event.target.value)}>
+    <select aria-label={fields[field]} className={input} value={values[field]} onChange={(event) => set(field, event.target.value)}>
       {options.map((option) => <option key={option} value={option}>{option.replaceAll("_", " ")}</option>)}
     </select>
   </label>;
@@ -120,7 +68,7 @@ export function TaskEditFields({ values, baseline, onChange, base, mode }: {
       {select("priority", priorities)}
       <label>Due date<input className={input} type="date" value={values.dueOn}
         onChange={(event) => set("dueOn", event.target.value)} /></label>
-      <TaskOptionField base={base} field="milestoneId" value={values.milestoneId} original={baseline.milestoneId}
+      <MilestonePicker base={base} value={values.milestoneId}
         onChange={(value) => set("milestoneId", value)} />
     </div>
     <AssigneePicker base={base} value={values.assigneeId} name={values.assigneeName}

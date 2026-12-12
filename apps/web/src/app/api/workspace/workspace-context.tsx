@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/auth-client";
 import { organizationDirectory, organizationProjects } from "./organization-queries";
-import { invalidateWorkspaceQueries, isAccessError, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
+import { invalidateWorkspaceQueries, isAccessError, reconcileWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
 
 export type WorkspaceRole = "owner" | "manager" | "member" | "auditor";
 export type Organization = { id: string; name: string; slug: string; createdAt: string };
@@ -22,6 +22,7 @@ type ContextValue = {
   projectsError: string;
   selectOrganization: (id: string) => boolean;
   refresh: () => void;
+  reconcile: () => void;
 };
 
 const WorkspaceContext = createContext<ContextValue | null>(null);
@@ -73,6 +74,12 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
     if (paused) return;
     void invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
     if (selectedId) void invalidateWorkspaceQueries(client, workspaceKeys.organization(session, selectedId));
+  }, [client, paused, session, selectedId]);
+
+  const reconcile = useCallback(() => {
+    if (paused) return;
+    void reconcileWorkspaceQueries(client, workspaceKeys.directory(session));
+    if (selectedId) void reconcileWorkspaceQueries(client, workspaceKeys.organization(session, selectedId));
   }, [client, paused, session, selectedId]);
 
   // Scope changes cancel obsolete readers and discard any cached tenant data.
@@ -128,6 +135,7 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
       return true;
     },
     refresh,
+    reconcile,
   };
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

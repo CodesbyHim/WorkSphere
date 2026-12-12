@@ -16,9 +16,13 @@ type DirectoryScope = "directory" | "roster" | "eligible" | "grants" | "active-g
 
 export function directoryCursor(secret: string, scope: DirectoryScope, organizationId: string, resourceId: string | null,
   { search, limit }: DirectoryQuery) {
+  return signedUuidCursor(secret, ["team-page:v1", scope, organizationId, resourceId, search, limit]);
+}
+
+export function signedUuidCursor(secret: string, scope: readonly unknown[]) {
   function sign(id: string) {
     return createHmac("sha256", Buffer.from(secret, "base64url"))
-      .update(JSON.stringify(["team-page:v1", scope, organizationId, resourceId, search, limit, id]))
+      .update(JSON.stringify([...scope, id]))
       .digest("base64url");
   }
   return {

@@ -31,9 +31,9 @@ export function useProjectPeople<T extends Grant | Candidate>(base: string, dire
   });
 }
 
-export function AssigneePicker({ base, value, name, onChange, onDenied }: {
+export function AssigneePicker({ base, value, name, onChange, onDenied, filter = false }: {
   base: string; value: string; name?: string; onChange: (id: string, name: string) => void;
-  onDenied?: () => void;
+  onDenied?: () => void; filter?: boolean;
 }) {
   const [term, setTerm] = useState("");
   const [search, setSearch] = useState("");
@@ -44,7 +44,7 @@ export function AssigneePicker({ base, value, name, onChange, onDenied }: {
   function apply() { setSearch(term.trim()); pages.first(); }
   useEffect(() => { if (isAccessError(query.error)) onDenied?.(); }, [query.error, onDenied]);
   if (isAccessError(query.error)) return <p role="alert">Assignee choices are no longer available.</p>;
-  return <div className="space-y-2">
+  return <div className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-end gap-2">
       <label className="min-w-0 grow">Find assignees
         <input type="search" className={adminInput} maxLength={120} value={term} onChange={e => setTerm(e.target.value)}
@@ -52,12 +52,13 @@ export function AssigneePicker({ base, value, name, onChange, onDenied }: {
       </label>
       <button type="button" className={adminButton} onClick={apply}>Search assignees</button>
     </div>
-    <label className="block">Assignee<select className={adminInput} value={value} onChange={event => {
+    <label className="block">{filter ? "Filter tasks by assignee" : "Assignee"}<select className={`${adminInput} min-w-0`} value={value} onChange={event => {
       const id = event.target.value;
       onChange(id, rows.find(row => row.memberId === id)?.displayName ?? "");
     }}>
-      <option value="">Unassigned</option>
-      {value && !rows.some(row => row.memberId === value) &&
+      <option value="">{filter ? "All assignees" : "Unassigned"}</option>
+      {filter && <option value="none">Unassigned</option>}
+      {value && value !== "none" && !rows.some(row => row.memberId === value) &&
         <option value={value} disabled>{name || "Current selection"} (outside these choices)</option>}
       {rows.map(row => <option key={row.memberId} value={row.memberId}>{row.displayName}</option>)}
     </select></label>

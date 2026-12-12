@@ -70,6 +70,24 @@ try {
   await db.projectMembership.create({ data: { organizationId: id(1), projectId: id(61), memberId: reminderMember.id } });
   const projectService = createProjectService(db);
   const workService = createWorkService(db);
+  const workDirectory = await db.project.create({ data: {
+    id: id(710), organizationId: id(1), projectKey: "WORK-DIRECTORY", title: "Project work directory",
+  } });
+  for (const role of ["owner", "auditor"] as const) {
+    const user = await db.user.create({ data: {
+      normalizedEmail: `work-directory-${role}@example.test`, displayName: `Work directory ${role}`, passwordHash,
+    } });
+    const member = await db.membership.create({ data: { organizationId: id(1), userId: user.id, role } });
+    await db.projectMembership.create({ data: { organizationId: id(1), projectId: workDirectory.id, memberId: member.id } });
+  }
+  await db.milestone.createMany({ data: Array.from({ length: 26 }, (_, i) => ({
+    id: id(720 + i), organizationId: id(1), projectId: workDirectory.id,
+    title: i === 25 ? "Later milestone" : `Milestone ${i + 1}`,
+  })) });
+  await db.task.createMany({ data: Array.from({ length: 22 }, (_, i) => ({
+    id: id(750 + i), organizationId: id(1), projectId: workDirectory.id, title: `Directory task ${i + 1}`,
+    dueOn: new Date("2020-01-01"), priority: "HIGH" as const, milestoneId: id(745),
+  })) });
   const analyticsProject = await projectService.createProject(id(11), id(1), "ANALYTICS-E2E", "Analytics journey", "analytics-e2e-seed");
   await projectService.grant(id(11), id(1), analyticsProject.id, id(23), "analytics-e2e-seed");
   const today = new Date();

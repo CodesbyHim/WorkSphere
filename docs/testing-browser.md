@@ -39,6 +39,8 @@ Team journeys cover directory navigation, create validation, rename, an eligible
 
 The project, milestone and task browser journey checks that project and task creation preserve the document and that GET requests avoid HTTP 429. Its diagnostics record method, status, a route label and the stream retry interval without recording the organization ID, headers containing credentials, query strings or bodies. The creation and two-tab transfer journeys use dedicated synthetic owners and the normal Redis limits. Run the complete suite when investigating establishment quotas because other journeys can reuse the same account within a quota window.
 
+The project work directory journey uses dedicated synthetic owner and auditor identities and enough milestones and tasks to require a second page. It covers combined filters, a filtered-empty state, milestone edits observed by a read-only session, an auditor API denial, and one-level subtask creation, navigation and editing. It also checks document width with a long milestone title at 390 px. The existing two-editor journey covers stale task saves and draft reconciliation.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

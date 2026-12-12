@@ -13,7 +13,7 @@ const fetchApi = vi.fn<typeof fetch>();
 const original: Task = {
   id: "task-1", title: "Original title", description: "Original notes", status: "TODO",
   priority: "MEDIUM", version: 1, dueOn: "2027-01-15T00:00:00.000Z",
-  assigneeId: "member-1", milestoneId: "milestone-1", createdAt: "", updatedAt: "",
+  assigneeId: "member-1", milestoneId: "milestone-1", parentId: null, createdAt: "", updatedAt: "",
 };
 const owner = { id: "owner-1", role: "owner" } as const;
 const route = { organizationId: "org-1", projectId: "project-1", taskId: original.id };
@@ -29,6 +29,8 @@ function simulate(server: Server) {
   fetchApi.mockImplementation(async (path, request) => {
     const url = String(path);
     if (url.includes("/activity?")) return json({ data: [], nextCursor: null });
+    if (url.includes("/tasks?")) return json({ data: [], nextCursor: null });
+    if (url.endsWith("/milestones/milestone-1")) return json({ milestone: { id: "milestone-1", title: "Launch" } });
     if (url.includes("/milestones?")) return json({ data: [
       { id: "milestone-1", title: "Launch" }, { id: "milestone-2", title: "Follow-up" },
     ], nextCursor: null });

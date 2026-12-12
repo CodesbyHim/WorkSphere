@@ -133,3 +133,19 @@ it("revalidates an idle stream and closes it after session revocation", async ()
     expect(a.ended).toBe(true);
   } finally { vi.useRealTimers(); }
 });
+
+it("only sends milestone invalidations to current project readers", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  const hint = { version: 1, type: "milestones.changed", organizationId: org, projectId: project };
+  expect(invalidation.safeParse(hint).success).toBe(true);
+  expect(invalidation.safeParse({ ...hint, title: "Private title" }).success).toBe(false);
+  h.emit(hint);
+  await pause();
+  expect(response.writes[1]).toContain('"milestones.changed"');
+  h.revokeGrant();
+  h.emit(hint);
+  await pause();
+  expect(response.writes).toHaveLength(2);
+  h.streams.close();
+});

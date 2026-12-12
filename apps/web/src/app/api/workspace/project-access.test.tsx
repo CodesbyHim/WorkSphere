@@ -66,7 +66,7 @@ it.each([401, 404])("rechecks writer access after POST %i without replay or prem
     if (submitted && status === 404) throw new ApiError(404, "NOT_FOUND");
     return page(submitted ? [] : [candidate]);
   });
-  render(<WorkspaceQueryProvider userId="manager"><NewTaskPage organizationId="one" projectId="project" /></WorkspaceQueryProvider>);
+  render(<WorkspaceQueryProvider userId="manager"><NewTaskPage organizationId="one" projectId="project" role="manager" /></WorkspaceQueryProvider>);
   await screen.findByText("Available member");
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Preserve title" } });
   fireEvent.click(screen.getByRole("button", { name: "Create task" }));

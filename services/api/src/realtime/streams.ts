@@ -21,6 +21,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     let checking = false;
     let pendingAccess: Invalidation | undefined;
     let pendingTeams: Invalidation | undefined;
+    let pendingMilestones: Invalidation | undefined;
     const activeMembership = async () => {
       await sessions.authenticate(token);
       return prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
@@ -32,6 +33,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
       if (checking) {
         if (message.type === "access.changed") pendingAccess = message;
         if (message.type === "teams.changed") pendingTeams = message;
+        if (message.type === "milestones.changed") pendingMilestones = message;
         return;
       }
       checking = true;
@@ -58,9 +60,10 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
         } catch { close(); } finally {
           checking = false;
-          const queued = pendingAccess ?? pendingTeams;
-          pendingAccess = undefined;
-          pendingTeams = undefined;
+          const queued = pendingAccess ?? pendingTeams ?? pendingMilestones;
+          if (queued === pendingAccess) pendingAccess = undefined;
+          else if (queued === pendingTeams) pendingTeams = undefined;
+          else pendingMilestones = undefined;
           if (queued) onMessage(queued);
         }
       })();
