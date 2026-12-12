@@ -34,6 +34,12 @@ const bull = new Queue(outboxQueueName, { connection });
 const queue = createOutboxQueue(config);
 const outbox = createOutboxRepository(pool);
 const notifications = createNotificationRepository(pool);
+const reminderConfig = {
+  REMINDER_POLL_MS: 300_000, REMINDER_BATCH_SIZE: 50,
+  REMINDER_ORGANIZATION_BATCH_SIZE: 50, REMINDER_CATCHUP_MS: 86_400_000,
+};
+const reminderTime = () => new Date("2035-01-15T09:00:00Z");
+const reminderNotifications = createNotificationRepository(pool, reminderTime);
 const projects = createProjectService(db);
 const work = createWorkService(db);
 const workflow = createWorkflowService(db);
@@ -61,6 +67,7 @@ afterEach(async () => {
   for (const { organizationId, id: eventId } of events) {
     await bull.remove(outboxJobId({ organizationId, eventId, version: 1 }));
   }
+  await pool.query("UPDATE organizations SET archived_at = clock_timestamp() WHERE id = ANY($1::uuid[]) AND archived_at IS NULL", [ids]);
 });
 
 afterAll(async () => {
@@ -83,8 +90,8 @@ const enqueue = (job: OutboxJobPayload) => bull.add(outboxJobName, job, { jobId:
 const due = ({ eventId }: OutboxJobPayload) =>
   pool.query("UPDATE outbox_events SET next_attempt_at = created_at WHERE id = $1", [eventId]);
 
-async function setup() {
-  const organization = await db.organization.create({ data: { name: "Worker fixture", slug: randomUUID() } });
+async function setup(id?: string) {
+  const organization = await db.organization.create({ data: { id, name: "Worker fixture", slug: randomUUID() } });
   const org = organization.id;
   orgs.push(org);
   async function member(role: "owner" | "member") {
@@ -108,18 +115,27 @@ async function setup() {
   return { org, owner, recipient, project, task, rule, job, creation, update };
 }
 
-async function reminderSetup(kind: "task.due_today" | "task.overdue" = "task.due_today") {
-  const fixture = await setup();
-  const today = new Date().toISOString().slice(0, 10);
-  const dueOn = kind === "task.due_today" ? today :
-    new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  await db.task.update({ where: { id: fixture.task.id }, data: { dueOn: new Date(`${dueOn}T00:00:00Z`) } });
-  const scheduler = createReminderScheduler(pool, {
-    REMINDER_POLL_MS: 300_000, REMINDER_BATCH_SIZE: 50,
-    REMINDER_ORGANIZATION_BATCH_SIZE: 50, REMINDER_CATCHUP_MS: 86_400_000,
-  });
-  expect(await scheduler.tick()).toBe(1);
+async function tickThroughOrganization(scheduler: ReturnType<typeof createReminderScheduler>, org: string) {
+  // The scheduler starts at the first active organization. Earlier suites can leave
+  // enough fixtures to put this test's tenant on a later page.
+  const { rows: [{ position }] } = await pool.query<{ position: number }>(`
+    SELECT count(*)::int AS position FROM organizations WHERE archived_at IS NULL AND id <= $1
+  `, [org]);
+  let created = 0;
+  for (let offset = 0; offset < position; offset += reminderConfig.REMINDER_ORGANIZATION_BATCH_SIZE) {
+    created += await scheduler.tick();
+  }
+  return created;
+}
+
+async function reminderSetup(kind: "task.due_today" | "task.overdue" = "task.due_today", orgId?: string) {
+  const fixture = await setup(orgId);
+  const dueOn = new Date(kind === "task.due_today" ? "2035-01-15" : "2035-01-14");
+  await db.task.update({ where: { id: fixture.task.id }, data: { dueOn } });
+  const scheduler = createReminderScheduler(pool, reminderConfig, reminderTime);
+  expect(await tickThroughOrganization(scheduler, fixture.org)).toBe(1);
   const occurrence = await db.reminderOccurrence.findFirstOrThrow({ where: { taskId: fixture.task.id, kind } });
+  expect(occurrence.scheduledAt).toEqual(reminderTime());
   const event = await db.outboxEvent.findFirstOrThrow({ where: { reminderOccurrenceId: occurrence.id } });
   return { ...fixture, occurrence, reminderJob: { organizationId: fixture.org, eventId: event.id, version: 1 as const } };
 }
@@ -136,7 +152,7 @@ async function consume(run: () => Promise<void>, repository = notifications) {
   }
 }
 
-function beforeCommit(hook: (client: PoolClient) => Promise<unknown>) {
+function beforeCommit(hook: (client: PoolClient) => Promise<unknown>, now?: () => Date) {
   return createNotificationRepository({
     async connect() {
       const client = await pool.connect();
@@ -152,46 +168,27 @@ function beforeCommit(hook: (client: PoolClient) => Promise<unknown>) {
       };
       return client;
     },
-  });
+  }, now);
 }
 
 it("recovers a missed due-today reminder after midnight and delivers exactly one notification", async () => {
   const fixture = await setup();
-  const clock = await pool.query<{ date: string }>(`
-    SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::date)::text AS date
-  `);
-  const dueDate = clock.rows[0].date;
   await db.task.update({
     where: { id: fixture.task.id },
-    data: { dueOn: new Date(`${dueDate}T00:00:00Z`) },
+    data: { dueOn: new Date("2035-01-14") },
   });
-  const missed = new Date(`${dueDate}T08:59:59Z`);
-  const scheduled = new Date(`${dueDate}T09:00:00Z`);
-  const recoveryDate = new Date(`${dueDate}T00:00:00Z`);
-  recoveryDate.setUTCDate(recoveryDate.getUTCDate() + 1);
-  const recovered = new Date(recoveryDate);
-  recovered.setUTCHours(8, 59, 59, 0);
-
-  const scheduler = createReminderScheduler(pool, {
-    REMINDER_POLL_MS: 300_000,
-    REMINDER_BATCH_SIZE: 50,
-    REMINDER_ORGANIZATION_BATCH_SIZE: 50,
-    REMINDER_CATCHUP_MS: 86_400_000,
-  }, () => missed);
-  expect(await scheduler.tick()).toBe(0);
-  const catchUp = createReminderScheduler(pool, {
-    REMINDER_POLL_MS: 300_000,
-    REMINDER_BATCH_SIZE: 50,
-    REMINDER_ORGANIZATION_BATCH_SIZE: 50,
-    REMINDER_CATCHUP_MS: 86_400_000,
-  }, () => recovered);
-  expect(await catchUp.tick()).toBe(1);
+  const missed = () => new Date("2035-01-14T08:59:59Z");
+  const recovered = () => new Date("2035-01-15T08:59:59Z");
+  const scheduler = createReminderScheduler(pool, reminderConfig, missed);
+  expect(await tickThroughOrganization(scheduler, fixture.org)).toBe(0);
+  const catchUp = createReminderScheduler(pool, reminderConfig, recovered);
+  expect(await tickThroughOrganization(catchUp, fixture.org)).toBe(1);
   expect(await catchUp.tick()).toBe(0);
 
   const occurrence = await db.reminderOccurrence.findFirstOrThrow({
     where: { taskId: fixture.task.id, kind: "task.due_today" },
   });
-  expect(occurrence.scheduledAt.toISOString()).toBe(scheduled.toISOString());
+  expect(occurrence.scheduledAt.toISOString()).toBe("2035-01-14T09:00:00.000Z");
   const event = await db.outboxEvent.findFirstOrThrow({
     where: { reminderOccurrenceId: occurrence.id },
   });
@@ -200,10 +197,11 @@ it("recovers a missed due-today reminder after midnight and delivers exactly one
     eventId: event.id,
     version: 1,
   };
+  const repository = createNotificationRepository(pool, recovered);
   await consume(async () => {
     await tick();
     await waitForState(reminderJob, "completed");
-  });
+  }, repository);
   expect(await durable(reminderJob)).toMatchObject({ state: "completed" });
   expect(await targets(reminderJob)).toMatchObject([
     { state: "created", recipientId: fixture.recipient.id },
@@ -212,7 +210,7 @@ it("recovers a missed due-today reminder after midnight and delivers exactly one
   expect(await effects(reminderJob)).toMatchObject([
     { kind: "task.due_today", recipientId: fixture.recipient.id },
   ]);
-  expect(await notifications.process(reminderJob)).toBe("already_completed");
+  expect(await repository.process(reminderJob)).toBe("already_completed");
   expect(await effects(reminderJob)).toHaveLength(1);
 });
 
@@ -221,46 +219,48 @@ it.each(["task.due_today", "task.overdue"] as const)("delivers %s through schedu
   await consume(async () => {
     await tick();
     await waitForState(reminderJob, "completed");
-  });
+  }, reminderNotifications);
   expect(await durable(reminderJob)).toMatchObject({ state: "completed" });
   expect(await targets(reminderJob)).toMatchObject([{ state: "created", recipientId: recipient.id }]);
   const [notification] = await effects(reminderJob);
   expect(notification).toMatchObject({ kind, recipientId: recipient.id });
   const retained = await db.notification.update({ where: { id: notification.id },
     data: { readAt: notification.createdAt, dismissedAt: notification.createdAt } });
-  expect(await notifications.process(reminderJob)).toBe("already_completed");
+  expect(await reminderNotifications.process(reminderJob)).toBe("already_completed");
   expect(await effects(reminderJob)).toEqual([retained]);
 });
 
 it.each(["due date", "assignee", "completed", "archived", "membership", "project access"] as const)(
   "suppresses reminder after %s changes", async change => {
-    const { reminderJob, owner, org, project, task, recipient } = await reminderSetup();
+    const { reminderJob, owner, org, project, task, recipient, occurrence } = await reminderSetup();
+    const nextDueOn = new Date(occurrence.dueOn);
+    nextDueOn.setUTCDate(nextDueOn.getUTCDate() + 1);
     if (change === "due date") await db.task.update({ where: { id: task.id },
-      data: { dueOn: new Date(Date.now() + 86_400_000) } });
+      data: { dueOn: nextDueOn } });
     if (change === "assignee") await db.task.update({ where: { id: task.id }, data: { assigneeId: owner.id } });
     if (change === "completed") await db.task.update({ where: { id: task.id },
       data: { status: "DONE", completedAt: new Date() } });
     if (change === "archived") await db.task.update({ where: { id: task.id }, data: { archivedAt: new Date() } });
     if (change === "membership") await organizations.remove(owner.userId, org, recipient.id, "reminder-test");
     if (change === "project access") await projects.revoke(owner.userId, org, project.id, recipient.id, "reminder-test");
-    expect(await notifications.process(reminderJob)).toBe("completed");
+    expect(await reminderNotifications.process(reminderJob)).toBe("completed");
     expect(await targets(reminderJob)).toMatchObject([{ state: "suppressed", recipientId: recipient.id }]);
     expect(await effects(reminderJob)).toEqual([]);
   });
 
 it("rolls back reminder effects on a failed commit and recovers on retry", async () => {
   const { reminderJob } = await reminderSetup();
-  const failing = beforeCommit(async () => { throw new Error("synthetic commit failure"); });
+  const failing = beforeCommit(async () => { throw new Error("synthetic commit failure"); }, reminderTime);
   await expect(failing.process(reminderJob)).rejects.toThrow("synthetic commit failure");
   expect(await effects(reminderJob)).toEqual([]);
   expect(await targets(reminderJob)).toMatchObject([{ state: "pending" }]);
-  expect(await notifications.process(reminderJob)).toBe("completed");
+  expect(await reminderNotifications.process(reminderJob)).toBe("completed");
   expect(await effects(reminderJob)).toHaveLength(1);
 });
 
 it("rejects a foreign reminder envelope without settling the original tenant", async () => {
   const { reminderJob } = await reminderSetup();
-  expect(await notifications.process({ ...reminderJob, organizationId: randomUUID() })).toBe("missing");
+  expect(await reminderNotifications.process({ ...reminderJob, organizationId: randomUUID() })).toBe("missing");
   expect(await durable(reminderJob)).toMatchObject({ state: "pending" });
   expect(await targets(reminderJob)).toMatchObject([{ state: "pending" }]);
   expect(await effects(reminderJob)).toEqual([]);
@@ -280,13 +280,36 @@ it("recovers a reminder after Redis data loss and emits its hint only after comm
   const checking = beforeCommit(async () => {
     await publishNotificationInvalidations(pool, transport, reminderJob);
     expect(hints).toEqual([]);
-  });
+  }, reminderTime);
   expect(await checking.process(reminderJob)).toBe("completed");
   await publishNotificationInvalidations(pool, transport, reminderJob);
   expect(hints).toEqual([{ version: 1, type: "notifications.changed",
     organizationId: reminderJob.organizationId, recipientId: recipient.id,
     projectId: project.id, taskId: task.id }]);
   expect(await effects(reminderJob)).toHaveLength(1);
+});
+
+it("suppresses a reminder at the exact 24-hour delivery cutoff", async () => {
+  const { reminderJob, recipient } = await reminderSetup();
+  const expired = createNotificationRepository(pool, () => new Date("2035-01-16T09:00:00Z"));
+  expect(await expired.process(reminderJob)).toBe("completed");
+  expect(await targets(reminderJob)).toMatchObject([{ state: "suppressed", recipientId: recipient.id }]);
+  expect(await effects(reminderJob)).toEqual([]);
+});
+
+it("schedules and delivers a reminder beyond the first organization page", async () => {
+  const { rows } = await pool.query<{ id: string }>(`
+    INSERT INTO organizations (id, name, slug)
+    SELECT ('00000000-0000-4000-8000-' || right(gen_random_uuid()::text, 12))::uuid,
+      'Reminder scan fixture', gen_random_uuid()::text
+    FROM generate_series(1, $1::int)
+    RETURNING id
+  `, [reminderConfig.REMINDER_ORGANIZATION_BATCH_SIZE]);
+  orgs.push(...rows.map(({ id }) => id));
+  const fixtureId = `ffffffff-ffff-4fff-bfff-${randomUUID().slice(-12)}`;
+  const { reminderJob, recipient } = await reminderSetup("task.due_today", fixtureId);
+  expect(await reminderNotifications.process(reminderJob)).toBe("completed");
+  expect(await effects(reminderJob)).toMatchObject([{ kind: "task.due_today", recipientId: recipient.id }]);
 });
 
 it("runs the pipeline before dispatcher finalization, then safely redelivers after queue loss", async () => {

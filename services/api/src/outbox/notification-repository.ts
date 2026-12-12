@@ -38,7 +38,9 @@ const targets = `
   WHERE target.organization_id = $1 AND target.source_event_id = $2
 `;
 
-async function processEvent(client: PoolClient, { organizationId, eventId }: OutboxJobPayload): Promise<NotificationOutcome> {
+async function processEvent(
+  client: PoolClient, { organizationId, eventId }: OutboxJobPayload, now?: () => Date,
+): Promise<NotificationOutcome> {
   const identity = [organizationId, eventId];
   // Use the same organization-first ordering as task writes, workflow changes
   // and access revocation. An archived organization still has work to settle.
@@ -52,6 +54,9 @@ async function processEvent(client: PoolClient, { organizationId, eventId }: Out
   if (!organization.rowCount) return "missing";
 
   const { rows: [event] } = await client.query<Event>(`
+    WITH observation AS MATERIALIZED (
+      SELECT coalesce($3::timestamptz, clock_timestamp()) AS instant
+    )
     SELECT event.state, event.kind, event.payload_version AS "payloadVersion", event.payload,
       event.activity_id AS "activityId", activity.kind AS "activityKind",
       event.reminder_occurrence_id AS "reminderOccurrenceId", occurrence.kind AS "occurrenceKind",
@@ -67,8 +72,8 @@ async function processEvent(client: PoolClient, { organizationId, eventId }: Out
       task.id IS NOT NULL AND task.archived_at IS NULL AND project.archived_at IS NULL
         AND organization.archived_at IS NULL AND task.status <> 'DONE' AND task.completed_at IS NULL
         AND task.due_on = occurrence.due_on AND task.assignee_id = occurrence.assignee_id
-        AND occurrence.scheduled_at <= clock_timestamp()
-        AND occurrence.scheduled_at > clock_timestamp()-interval '24 hours'
+        AND occurrence.scheduled_at <= observation.instant
+        AND occurrence.scheduled_at > observation.instant - interval '24 hours'
         AND occurrence.kind IN ('task.due_today','task.overdue') AS "taskEligible"
     FROM outbox_events AS event
     LEFT JOIN activity ON activity.organization_id = event.organization_id AND activity.id = event.activity_id
@@ -79,9 +84,10 @@ async function processEvent(client: PoolClient, { organizationId, eventId }: Out
     LEFT JOIN tasks AS task ON task.organization_id=event.organization_id
       AND task.project_id=project.id AND task.id=coalesce(activity.task_id,occurrence.task_id)
     JOIN organizations AS organization ON organization.id=event.organization_id
+    CROSS JOIN observation
     WHERE event.organization_id = $1 AND event.id = $2
     FOR UPDATE OF event
-  `, identity);
+  `, [...identity, now?.() ?? null]);
   if (!event) return "missing";
   if (event.state === "completed") return "already_completed";
   if (event.state === "failed") return "already_failed";
@@ -163,7 +169,7 @@ async function processEvent(client: PoolClient, { organizationId, eventId }: Out
   return finish(null);
 }
 
-export function createNotificationRepository(pool: Pick<Pool, "connect">) {
+export function createNotificationRepository(pool: Pick<Pool, "connect">, now?: () => Date) {
   return {
     async process(job: OutboxJobPayload): Promise<NotificationOutcome> {
       const client = await pool.connect();
@@ -175,7 +181,7 @@ export function createNotificationRepository(pool: Pick<Pool, "connect">) {
       try {
         await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
         await client.query("SET LOCAL transaction_timeout = '8s'");
-        const outcome = await processEvent(client, job);
+        const outcome = await processEvent(client, job, now);
         await client.query("COMMIT");
         return outcome;
       } catch (error) {
