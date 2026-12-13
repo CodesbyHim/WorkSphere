@@ -29,6 +29,7 @@ function simulate(server: Server) {
   fetchApi.mockImplementation(async (path, request) => {
     const url = String(path);
     if (url.includes("/activity?")) return json({ data: [], nextCursor: null });
+    if (url.includes("/comments?")) return json({ data: [], nextCursor: null });
     if (url.includes("/tasks?")) return json({ data: [], nextCursor: null });
     if (url.endsWith("/milestones/milestone-1")) return json({ milestone: { id: "milestone-1", title: "Launch" } });
     if (url.includes("/milestones?")) return json({ data: [

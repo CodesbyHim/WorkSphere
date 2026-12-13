@@ -116,3 +116,7 @@ git diff --check
 ```
 
 The dependency audit passed on a rerun after the initial network restriction. This checkpoint preceded the worker and live notification journeys.
+
+## Task comment browser checkpoint
+
+The focused comment journey uses independent writer, owner and auditor sessions on fresh disposable PostgreSQL and Redis. It verifies creation, editing, realtime reconciliation, author deletion with placeholders, owner moderation, auditor read-only presentation and no document overflow at 390 px. The existing two-editor task conflict journey runs alongside it to check task draft independence. Comment pagination and stale-version review also have focused component coverage. Durable comment notifications remain pending.

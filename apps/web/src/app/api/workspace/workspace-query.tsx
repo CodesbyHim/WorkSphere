@@ -42,6 +42,8 @@ export const workspaceKeys = {
     [...adminKey(session, organizationId), "invitations", cursor ?? null] as const,
   projects: (session: QuerySession, organizationId: string, limit?: number) =>
     [...organizationKey(session, organizationId), "projects", pageFilters(limit)] as const,
+  comments: (session: QuerySession, organizationId: string, projectId: string, taskId: string, limit: number) =>
+    [...projectKey(session, organizationId, projectId), "tasks", taskId, "comments", { limit }] as const,
 };
 
 export function isAccessError(error: unknown) {

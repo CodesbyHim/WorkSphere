@@ -18,7 +18,7 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 
 Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across [six forward migrations](docs/architecture/identity-database.md). Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
 
-The [task comment API](docs/architecture/task-comments.md) supports authorized listing, author edits and deletion, and owner moderation. Comment interfaces and notifications are pending.
+The [task comment API and interface](docs/architecture/task-comments.md) support authorized listing and creation, author edits and deletion, and owner moderation on tasks and subtasks. Durable comment notifications are pending.
 
 ## Repository layout
 

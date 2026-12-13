@@ -156,6 +156,7 @@ it("links a parent to its children and a child back to the named parent", async 
     assignee: { member: { user: { displayName: "Child assignee" } } } };
   request.mockImplementation(async path => {
     if (path.includes("/activity?")) return page();
+    if (path.includes("/comments?")) return page();
     if (path.includes("parentId=first")) return page([child]);
     return { task: path.endsWith("/child") ? child : initial };
   });
