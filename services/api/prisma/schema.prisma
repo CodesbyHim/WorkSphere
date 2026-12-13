@@ -84,6 +84,8 @@ model Membership {
   projectMemberships ProjectMembership[]
   activity Activity[]
   requestedAnalyticsJobs AnalyticsJob[]
+  authoredComments TaskComment[] @relation("CommentAuthor")
+  deletedComments TaskComment[] @relation("CommentDeleter")
 
   notificationTargets NotificationTarget[]
 
@@ -269,12 +271,35 @@ model Task {
   assignee ProjectMembership? @relation(fields: [organizationId, projectId, assigneeId], references: [organizationId, projectId, memberId], onDelete: Restrict, onUpdate: Restrict)
   activity Activity[]
   reminderOccurrences ReminderOccurrence[]
+  comments TaskComment[]
   @@unique([organizationId, projectId, id])
   @@index([organizationId, projectId, status, updatedAt, id])
   @@index([organizationId, assigneeId, dueOn, id])
   @@index([organizationId, projectId, parentId])
   @@index([organizationId, projectId, milestoneId])
   @@map("tasks")
+}
+
+model TaskComment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  taskId String @map("task_id") @db.Uuid
+  authorMemberId String @map("author_member_id") @db.Uuid
+  body String?
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  editedAt DateTime? @map("edited_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  deletedByMemberId String? @map("deleted_by_member_id") @db.Uuid
+  moderationReason String? @map("moderation_reason")
+  task Task @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_task_fkey")
+  author Membership @relation("CommentAuthor", fields: [organizationId, authorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_author_fkey")
+  deletedBy Membership? @relation("CommentDeleter", fields: [organizationId, deletedByMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_deleter_fkey")
+
+  @@index([organizationId, projectId, taskId, createdAt, id], map: "task_comments_task_page_idx")
+  @@map("task_comments")
 }
 
 model Activity {

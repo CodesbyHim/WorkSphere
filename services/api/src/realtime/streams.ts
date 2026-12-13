@@ -55,7 +55,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
                 member: { removedAt: null, user: { disabledAt: null } } } } },
             select: { id: true },
           })) return;
-          if (message.type === "notifications.changed" && !await prisma.task.findFirst({ where: {
+          if ((message.type === "notifications.changed" || message.type === "comments.changed") && !await prisma.task.findFirst({ where: {
             organizationId, projectId: message.projectId, id: message.taskId, archivedAt: null }, select: { id: true } })) return;
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
         } catch { close(); } finally {

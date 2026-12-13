@@ -23,4 +23,5 @@ GRANT SELECT, INSERT ON activity TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflow_rules TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE ON notification_targets, notifications TO worksphere_fixture_writer;
 GRANT SELECT, INSERT, UPDATE ON reminder_occurrences, analytics_jobs TO worksphere_fixture_writer;
+GRANT SELECT, INSERT, UPDATE ON task_comments TO worksphere_fixture_writer;
 COMMIT;

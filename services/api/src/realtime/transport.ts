@@ -4,6 +4,7 @@ import { z } from "zod";
 const uuid = z.string().uuid();
 export const invalidation = z.discriminatedUnion("type", [
   z.object({ version: z.literal(1), type: z.literal("tasks.changed"), organizationId: uuid, projectId: uuid, taskId: uuid }).strict(),
+  z.object({ version: z.literal(1), type: z.literal("comments.changed"), organizationId: uuid, projectId: uuid, taskId: uuid }).strict(),
   z.object({ version: z.literal(1), type: z.literal("milestones.changed"), organizationId: uuid, projectId: uuid }).strict(),
   z.object({ version: z.literal(1), type: z.literal("notifications.changed"), organizationId: uuid,
     recipientId: uuid, projectId: uuid, taskId: uuid }).strict(),

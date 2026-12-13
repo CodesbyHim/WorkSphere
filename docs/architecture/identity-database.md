@@ -126,7 +126,7 @@ Access JWTs use pinned `jose` 6.2.18, HS256 only, a separate random 32-byte-or-l
 
 ## Implemented relationships
 
-This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all five migrations.
+This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all six migrations. Migration six adds [task comment storage and its scoped API](task-comments.md).
 
 ```mermaid
 erDiagram

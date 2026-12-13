@@ -9,6 +9,7 @@ import { ProjectError } from "../projects/errors.js";
 import { createWorkService, type TaskFilters } from "../work/service.js";
 import { signedUuidCursor } from "../projects/team-contract.js";
 import { createWorkflowService } from "../workflows/service.js";
+import { createCommentRoutes } from "./comments.routes.js";
 
 export function createWorkRoutes(prisma:PrismaClient,sessions:ReturnType<typeof createSessionService>,config:ApiEnvironment,
   publish?: Parameters<typeof createWorkService>[1]){
@@ -49,6 +50,8 @@ export function createWorkRoutes(prisma:PrismaClient,sessions:ReturnType<typeof 
     return { data: rows.slice(0, limit), nextCursor: rows.length > limit ? signature.encode(rows[limit - 1].id) : null };
   }
   router.use(auth,(req,res,next)=>{if(["GET","HEAD","OPTIONS"].includes(req.method)){next();return;}const s=res.locals.auth as {sessionId:string};const proof=createHmac("sha256",Buffer.from(config.AUTH_JWT_SECRET,"base64url")).update(`csrf:${s.sessionId}`).digest("base64url");const cookie=req.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith("ws_csrf="))?.slice(8)??"",header=req.get("X-CSRF-Token")??"";const same=(a:string,b:string)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};if(req.get("Origin")!==config.AUTH_TRUSTED_ORIGIN||!req.is("application/json")||!same(proof,cookie)||!same(proof,header)){res.status(403).json({error:{code:"REQUEST_REJECTED",message:"Request rejected.",requestId:res.getHeader("X-Request-Id")}});return;}next();});
+  router.use("/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments",
+    createCommentRoutes(prisma, config.AUTH_JWT_SECRET, publish));
   const status=z.enum(["TODO","IN_PROGRESS","IN_REVIEW","DONE","BLOCKED"]);
   const ruleBase="/organizations/:organizationId/projects/:projectId/workflow-rules";
   router.get(ruleBase,run(async(req,res)=>{const q=z.object({cursor:uuid.optional(),limit:z.coerce.number().int().min(1).max(100).default(50)}).strict().safeParse(req.query);if(!q.success)return invalid(res);const rows=await workflows.list(res.locals.auth.identity.id,org(req),id(req,"projectId"),q.data.cursor,q.data.limit);return{data:rows.slice(0,q.data.limit),nextCursor:rows.length>q.data.limit?rows[q.data.limit-1]?.id:null};}));
