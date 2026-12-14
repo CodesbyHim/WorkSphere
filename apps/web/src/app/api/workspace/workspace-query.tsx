@@ -16,6 +16,8 @@ const organizationKey = (session: QuerySession, organizationId: string) =>
   [...sessionKey(session), "org", organizationId] as const;
 const adminKey = (session: QuerySession, organizationId: string) =>
   [...organizationKey(session, organizationId), "administration"] as const;
+const projectKey = (session: QuerySession, organizationId: string, projectId: string) =>
+  [...organizationKey(session, organizationId), "project", projectId] as const;
 
 export const workspaceKeys = {
   session: sessionKey,
@@ -24,6 +26,7 @@ export const workspaceKeys = {
   organization: organizationKey,
   detail: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "detail"] as const,
   administration: adminKey,
+  project: projectKey,
   projectPeople: (session: QuerySession, organizationId: string, projectId: string,
     directory: "grants" | "grant-candidates" | "assignees") => [
     ...(directory === "assignees" ? organizationKey : adminKey)(session, organizationId),
@@ -39,6 +42,8 @@ export const workspaceKeys = {
     [...adminKey(session, organizationId), "invitations", cursor ?? null] as const,
   projects: (session: QuerySession, organizationId: string, limit?: number) =>
     [...organizationKey(session, organizationId), "projects", pageFilters(limit)] as const,
+  comments: (session: QuerySession, organizationId: string, projectId: string, taskId: string, limit: number) =>
+    [...projectKey(session, organizationId, projectId), "tasks", taskId, "comments", { limit }] as const,
 };
 
 export function isAccessError(error: unknown) {
@@ -48,6 +53,12 @@ export function isAccessError(error: unknown) {
 export async function invalidateWorkspaceQueries(client: QueryClient, queryKey: QueryKey) {
   await client.cancelQueries({ queryKey });
   await client.invalidateQueries({ queryKey });
+}
+
+export async function reconcileWorkspaceQueries(client: QueryClient, queryKey: QueryKey) {
+  // Let active reads settle before refetching so routine hints preserve requested pages.
+  await client.refetchQueries({ queryKey, type: "active", fetchStatus: "fetching" }, { cancelRefetch: false });
+  await client.invalidateQueries({ queryKey }, { cancelRefetch: false });
 }
 
 export function invalidateTeamQueries(client: QueryClient, session: QuerySession, organizationId: string) {

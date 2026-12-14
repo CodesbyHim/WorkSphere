@@ -530,3 +530,79 @@ it("rechecks owner demotion and disabled targets when granting, assigning and re
   await disableDuring(() => work.updateTask(owner, org, p.id, task.id, 1, { status: "TODO" }), 400);
   expect(await work.getTask(owner, org, p.id, task.id)).toMatchObject({ version: 1, status: "DONE", assigneeId: m.id });
 });
+
+it("binds work cursors to the organization, project, collection, filters and page size", async () => {
+  acting = owner;
+  const project = await projects.createProject(owner, org, `PAGES-${randomUUID().slice(0, 8)}`, "Work pages", "create");
+  const another = await projects.createProject(owner, org, `OTHER-${randomUUID().slice(0, 8)}`, "Other pages", "create");
+  const base = `/api/v1/organizations/${org}/projects/${project.id}`;
+  const otherBase = `/api/v1/organizations/${org}/projects/${another.id}`;
+  const read = (path: string) => request(app).get(path).set("Cookie", "ws_access=fake");
+  const milestone = await mutate("post", `${base}/milestones`).send({ title: "Release" }).expect(201);
+  await mutate("post", `${base}/milestones`).send({ title: "Follow-up" }).expect(201);
+  await mutate("patch", `${base}/milestones/${milestone.body.milestone.id}`).send({ dueOn: "2027-02-29" }).expect(400);
+  await read(`${otherBase}/milestones/${milestone.body.milestone.id}`).expect(404);
+  const firstMilestone = await read(`${base}/milestones?limit=1`).expect(200);
+  const milestoneCursor = firstMilestone.body.nextCursor;
+  expect(milestoneCursor).toEqual(expect.any(String));
+  const secondMilestone = await read(`${base}/milestones?limit=1&cursor=${milestoneCursor}`).expect(200);
+  expect(secondMilestone.body.data[0].id > firstMilestone.body.data[0].id).toBe(true);
+  expect(secondMilestone.body.nextCursor).toBeNull();
+  for (const path of [
+    `${otherBase}/milestones?limit=1`, `${base}/milestones?limit=2`, `${base}/tasks?limit=1`,
+    `/api/v1/organizations/${foreign}/projects/${project.id}/milestones?limit=1`,
+  ]) await read(`${path}&cursor=${milestoneCursor}`).expect(400);
+
+  const managerMember = await addMember("manager");
+  await projects.grant(owner, org, project.id, managerMember.id, "grant");
+  const parent = (await mutate("post", `${base}/tasks`).send({ title: "Parent" }).expect(201)).body.task;
+  const children = [];
+  for (const title of ["Child one", "Child two"]) {
+    const created = await mutate("post", `${base}/tasks`).send({
+      title, parentId: parent.id, milestoneId: milestone.body.milestone.id, assigneeId: managerMember.id,
+      priority: "HIGH", dueOn: "2020-01-02",
+    }).expect(201);
+    children.push(created.body.task.id);
+  }
+  const filters = `status=TODO&priority=HIGH&overdue=true&parentId=${parent.id}&milestoneId=${milestone.body.milestone.id}&assigneeId=${managerMember.id}&limit=1`;
+  const first = (await read(`${base}/tasks?${filters}`).expect(200)).body;
+  expect(first.data[0].assignee.member.user.displayName).toBe("Synthetic");
+  await mutate("patch", `${base}/tasks/${first.data[0].id}`).send({ expectedVersion: 1, priority: "LOW" }).expect(200);
+  const second = (await read(`${base}/tasks?${filters}&cursor=${first.nextCursor}`).expect(200)).body;
+  expect([first.data[0].id, second.data[0].id]).toEqual(children.sort());
+  expect(second.nextCursor).toBeNull();
+  await read(`${base}/tasks?${filters.replace("overdue=true", "overdue=false")}&cursor=${first.nextCursor}`).expect(400);
+  await read(`${base}/tasks?${filters}&cursor=${parent.id}`).expect(400);
+  acting = managerMember.userId;
+  await read(`${base}/tasks?${filters}&cursor=${first.nextCursor}`).expect(200);
+  acting = owner;
+  await projects.revoke(owner, org, project.id, managerMember.id, "revoke");
+  acting = managerMember.userId;
+  await read(`${base}/tasks?${filters}&cursor=${first.nextCursor}`).expect(404);
+});
+
+it("enforces subtask relationships and writes ordinary versioned activity and outbox events", async () => {
+  acting = owner;
+  const project = await projects.createProject(owner, org, `SUB-${randomUUID().slice(0, 8)}`, "Subtasks", "create");
+  const other = await projects.createProject(owner, org, `OTHER-${randomUUID().slice(0, 8)}`, "Other subtasks", "create");
+  const member = await addMember();
+  await projects.grant(owner, org, project.id, member.id, "grant");
+  const base = `/api/v1/organizations/${org}/projects/${project.id}/tasks`;
+  const parent = (await mutate("post", base).send({ title: "Parent" }).expect(201)).body.task;
+  await mutate("post", `/api/v1/organizations/${org}/projects/${other.id}/tasks`)
+    .send({ title: "Foreign child", parentId: parent.id }).expect(404);
+  const child = (await mutate("post", base).send({ title: "Subtask", parentId: parent.id, assigneeId: member.id }).expect(201)).body.task;
+  await mutate("patch", `${base}/${child.id}`).send({ expectedVersion: 1, parentId: null }).expect(400);
+  acting = member.userId;
+  await mutate("post", base).send({ title: "Member child", parentId: parent.id }).expect(403);
+  await mutate("patch", `${base}/${child.id}`).send({ expectedVersion: 1, priority: "HIGH" }).expect(403);
+  await mutate("patch", `${base}/${child.id}`).send({ expectedVersion: 1, status: "DONE" }).expect(200);
+  const stored = await prisma.task.findUniqueOrThrow({ where: { id: child.id } });
+  expect(stored).toMatchObject({ parentId: parent.id, status: "DONE", version: 2 });
+  expect(await prisma.task.findUniqueOrThrow({ where: { id: parent.id } })).toMatchObject({ status: "TODO", version: 1 });
+  const history = await prisma.activity.findMany({ where: { taskId: child.id }, orderBy: { acceptedVersion: "asc" } });
+  expect(history.map(row => row.acceptedVersion)).toEqual([1, 2]);
+  expect(history[0].delta).toMatchObject({ parentId: parent.id });
+  expect(await prisma.outboxEvent.count({ where: { activity: { taskId: child.id } } })).toBe(2);
+  acting = owner;
+});

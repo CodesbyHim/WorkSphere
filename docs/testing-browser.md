@@ -12,12 +12,13 @@ npm.cmd run build:web
 npm.cmd run test:e2e
 node tests/e2e/run.mjs --e2e-file=analytics.spec.ts
 node tests/e2e/run.mjs --integration
+node tests/e2e/run.mjs --integration --integration-pool=forks --integration-file=tests/comments.integration.ts
 node tests/e2e/run.mjs --integration --analytics-only
 node tests/e2e/run.mjs --scheduler-smoke
 & $env:PYTHON tests/e2e/sanitize_traces_test.py
 ```
 
-The commands after `npm.cmd run test:e2e` provide focused browser, store, and diagnostic checks. The separate integration and scheduler commands use disposable stores and do not require a Next.js build.
+The commands after `npm.cmd run test:e2e` provide focused browser, store, and diagnostic checks. The separate integration and scheduler commands use disposable stores and do not require a Next.js build. `--integration-pool=forks` selects process isolation for Windows runs where Vitest's default thread pool crashes natively; `--integration-file=tests/name.integration.ts` limits a run to one file. A full forked run can still fail at worker startup after many files, so record the exact file and run only that missing file in a fresh disposable stack rather than treating a partial run as an all-green suite.
 
 On Linux use `npm` instead of `npm.cmd`. Windows defaults to installed Microsoft Edge (Chromium); set `E2E_BROWSER_CHANNEL=chrome` to use installed Chrome. Linux CI uses Playwright's Chromium: install only that engine with `npx --no-install playwright install --with-deps chromium`. Channel configuration follows [Playwright's browser options](https://playwright.dev/docs/browsers).
 
@@ -38,6 +39,8 @@ The isolated browser runner explicitly enables manual invitation account setup i
 Team journeys cover directory navigation, create validation, rename, an eligible member from a later page, and confirmed roster removal. A read-only browser observes team changes through the live workspace, and a separate journey verifies that ownership transfer removes administration controls and organization removal clears the open team view. The 390 px check uses an independently created long organization name. The administration journeys also exercise settings, membership and invitation controls at 390 px. Run the team journeys with `node tests/e2e/run.mjs --e2e-file=teams.spec.ts`. These journeys disable screenshots and traces.
 
 The project, milestone and task browser journey checks that project and task creation preserve the document and that GET requests avoid HTTP 429. Its diagnostics record method, status, a route label and the stream retry interval without recording the organization ID, headers containing credentials, query strings or bodies. The creation and two-tab transfer journeys use dedicated synthetic owners and the normal Redis limits. Run the complete suite when investigating establishment quotas because other journeys can reuse the same account within a quota window.
+
+The project work directory journey uses dedicated synthetic owner and auditor identities and enough milestones and tasks to require a second page. It covers combined filters, a filtered-empty state, milestone edits observed by a read-only session, an auditor API denial, and one-level subtask creation, navigation and editing. It also checks document width with a long milestone title at 390 px. The existing two-editor journey covers stale task saves and draft reconciliation.
 
 ## Historical verification
 
@@ -114,3 +117,9 @@ git diff --check
 ```
 
 The dependency audit passed on a rerun after the initial network restriction. This checkpoint preceded the worker and live notification journeys.
+
+## Task comment browser checkpoint
+
+The focused comment journey uses independent writer, owner and auditor sessions on fresh disposable PostgreSQL and Redis. It verifies creation, editing, realtime reconciliation, author deletion with placeholders, owner moderation, auditor read-only presentation and no document overflow at 390 px. The existing two-editor task conflict journey runs alongside it to check task draft independence. Comment pagination and stale-version review also have focused component coverage.
+
+A separate comment notification journey creates an isolated synthetic recipient and task. It observes the committed event and two intended notifications, verifies that the comment author has no target, and waits for the recipient's open inbox to reconcile through SSE. It checks the generic label, absence of body content, task navigation, read and dismissal, and no second notification after edit and deletion. The published notification can remain as generic history after deletion. The existing task conflict journey is retained.

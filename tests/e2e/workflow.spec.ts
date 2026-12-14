@@ -247,7 +247,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
     await expect(page.getByRole("heading", { name: "Browser project", exact: true })).toBeVisible();
     await page.getByLabel("Milestone title", { exact: true }).fill("Browser milestone");
     await page.getByRole("button", { name: "Add milestone", exact: true }).click();
-    await expect(page.getByText("Browser milestone", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Browser milestone", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "New task", exact: true }).click();
     await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
     await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
@@ -342,5 +342,93 @@ test("owner manages grants while a manager assigns a task and a revoked member l
     await expect(member.getByRole("button", { name: "Edit task" })).toBeVisible();
   } finally {
     await Promise.all([owner.close(), manager.close(), member.close()]);
+  }
+});
+
+test("pages project work, updates a milestone live, and edits a one-level subtask", async ({ browser }) => {
+  const ownerPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const auditorPage = await browser.newPage();
+  const path = `/api/workspace/organizations/${id(1)}/projects/${id(710)}`;
+  const longTitle = "Release".repeat(25);
+  try {
+    await login(ownerPage, "work-directory-owner");
+    await ownerPage.goto(path);
+    const tasks = ownerPage.getByRole("region", { name: "Tasks", exact: true });
+    await expect(tasks.getByRole("link", { name: "Directory task 20", exact: true })).toBeVisible();
+    await expect(tasks.getByRole("link", { name: "Directory task 22", exact: true })).toHaveCount(0);
+    await tasks.getByRole("button", { name: "Load more tasks", exact: true }).click();
+    await expect(tasks.getByRole("link", { name: "Directory task 22", exact: true })).toBeVisible();
+    await expect(tasks.getByRole("link", { name: "Directory task 1", exact: true })).toBeVisible();
+    await tasks.getByLabel("Filter tasks by status").selectOption("TODO");
+    await tasks.getByLabel("Filter tasks by priority").selectOption("HIGH");
+    await tasks.getByLabel("Filter tasks by overdue status").selectOption("true");
+    await tasks.getByLabel("Filter tasks by parent").selectOption("none");
+    await tasks.getByLabel("Filter tasks by assignee").selectOption("none");
+    const milestones = ownerPage.getByRole("region", { name: "Milestones", exact: true });
+    await milestones.getByRole("button", { name: "Load more milestones" }).click();
+    await expect(milestones.getByRole("link", { name: "Later milestone", exact: true })).toBeVisible();
+    await tasks.getByLabel("Filter tasks by milestone").selectOption({ label: "Later milestone" });
+    await expect(tasks.getByRole("link", { name: "Directory task 22", exact: true })).toHaveCount(0);
+    await tasks.getByRole("button", { name: "Load more tasks" }).click();
+    await expect(tasks.getByRole("link", { name: "Directory task 22", exact: true })).toBeVisible();
+    await expect(tasks.getByText("All tasks loaded.")).toBeVisible();
+    await tasks.getByLabel("Filter tasks by status").selectOption("DONE");
+    await expect(tasks.getByText("No tasks match the current filters.")).toBeVisible();
+    await tasks.getByRole("button", { name: "Clear filters" }).click();
+
+    await login(auditorPage, "work-directory-auditor");
+    const milestonePath = `${path}/milestones/${id(745)}`;
+    await auditorPage.goto(milestonePath);
+    await expect(auditorPage.getByRole("heading", { name: "Later milestone", exact: true })).toBeVisible();
+    await expect(auditorPage.getByRole("button", { name: "Edit milestone" })).toHaveCount(0);
+    const denied = await auditorPage.evaluate(async url => {
+      const csrf = document.cookie.split("; ").find(part => part.startsWith("ws_csrf="))?.slice(8) ?? "";
+      const response = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ title: "Rejected auditor update" }) });
+      return { status: response.status, code: (await response.json()).error?.code };
+    }, milestonePath.replace("/api/workspace/", "/api/v1/"));
+    expect(denied).toEqual({ status: 403, code: "FORBIDDEN" });
+    await milestones.getByRole("link", { name: "Later milestone", exact: true }).click();
+    await ownerPage.getByRole("button", { name: "Edit milestone" }).click();
+    await ownerPage.getByLabel("Milestone title", { exact: true }).fill(longTitle);
+    await ownerPage.getByLabel("Due date", { exact: true }).fill("2027-02-01");
+    await ownerPage.getByRole("button", { name: "Save milestone" }).click();
+    await expect(ownerPage.getByText("Milestone saved.")).toBeVisible();
+    await expect(auditorPage.getByRole("heading", { name: longTitle, exact: true })).toBeVisible();
+    await expect(auditorPage.getByText("2027-02-01", { exact: false })).toBeVisible();
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(ownerPage.getByRole("region", { name: "Milestone tasks" }).getByRole("link", { name: "Directory task 20", exact: true })).toBeVisible();
+
+    await ownerPage.getByRole("link", { name: "Back to project" }).click();
+    await ownerPage.getByRole("link", { name: "New task", exact: true }).click();
+    await ownerPage.getByRole("textbox", { name: "Title", exact: true }).fill("Directory parent");
+    await ownerPage.getByRole("button", { name: "Create task", exact: true }).click();
+    await expect(ownerPage.getByRole("heading", { name: "Directory parent" })).toBeVisible();
+    const parentPath = ownerPage.url();
+    await auditorPage.goto(parentPath);
+    await expect(auditorPage.getByText("No subtasks yet.")).toBeVisible();
+    await expect(auditorPage.getByRole("link", { name: "New subtask" })).toHaveCount(0);
+    await ownerPage.getByRole("link", { name: "New subtask" }).click();
+    await expect(ownerPage.getByText(/Parent task.*Directory parent/)).toBeVisible();
+    await ownerPage.getByRole("textbox", { name: "Title", exact: true }).fill("Directory child");
+    await ownerPage.getByRole("button", { name: "Create subtask", exact: true }).click();
+    await expect(ownerPage.getByRole("heading", { name: "Directory child" })).toBeVisible();
+    await expect(auditorPage.getByRole("link", { name: "Directory child" })).toBeVisible();
+    await expect(ownerPage.getByRole("link", { name: "New subtask" })).toHaveCount(0);
+    await ownerPage.getByRole("button", { name: "Edit task" }).click();
+    await ownerPage.getByLabel("Priority", { exact: true }).selectOption("URGENT");
+    await ownerPage.getByRole("button", { name: "Save changes" }).click();
+    await expect(ownerPage.getByText("Task saved.")).toBeVisible();
+    await expect(ownerPage.getByText(/task.updated · Version 2/)).toBeVisible();
+    await ownerPage.getByRole("link", { name: "Directory parent" }).click();
+    await expect(ownerPage).toHaveURL(parentPath);
+    const subtasks = ownerPage.getByRole("region", { name: "Subtasks" });
+    await expect(subtasks.getByText(/URGENT/)).toBeVisible();
+    await subtasks.getByRole("link", { name: "Directory child" }).click();
+    await expect(ownerPage.getByRole("heading", { name: "Directory child" })).toBeVisible();
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await ownerPage.close();
+    await auditorPage.close();
   }
 });

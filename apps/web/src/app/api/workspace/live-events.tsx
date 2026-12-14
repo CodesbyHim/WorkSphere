@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { apiRequest } from "@/lib/auth-client";
 
-type Invalidation = { version: 1; type: "tasks.changed" | "notifications.changed" | "access.changed" | "teams.changed"; organizationId: string; projectId?: string; taskId?: string; recipientId?: string };
+type Invalidation = { version: 1; type: "tasks.changed" | "comments.changed" | "milestones.changed" | "notifications.changed" | "access.changed" | "teams.changed"; organizationId: string; projectId?: string; taskId?: string; recipientId?: string };
 type Hint = Invalidation | { type: "reconcile"; organizationId: string };
 type Listener = (hint: Hint) => void;
 const LiveContext = createContext<{ subscribe: (listener: Listener) => () => void } | null>(null);
@@ -14,7 +14,9 @@ export function parseInvalidation(value: unknown, organizationId: string): Inval
   const row = value as Record<string, unknown>;
   if (row.version !== 1 || row.organizationId !== organizationId || !uuid.test(organizationId)) return null;
   if ((row.type === "access.changed" || row.type === "teams.changed") && Object.keys(row).sort().join() === "organizationId,type,version") return row as Invalidation;
-  if (row.type === "tasks.changed" && typeof row.projectId === "string" && uuid.test(row.projectId) &&
+  if (row.type === "milestones.changed" && typeof row.projectId === "string" && uuid.test(row.projectId) &&
+      Object.keys(row).sort().join() === "organizationId,projectId,type,version") return row as Invalidation;
+  if ((row.type === "tasks.changed" || row.type === "comments.changed") && typeof row.projectId === "string" && uuid.test(row.projectId) &&
       typeof row.taskId === "string" && uuid.test(row.taskId) && Object.keys(row).sort().join() === "organizationId,projectId,taskId,type,version") return row as Invalidation;
   if (row.type === "notifications.changed" && typeof row.projectId === "string" && uuid.test(row.projectId) &&
       typeof row.taskId === "string" && uuid.test(row.taskId) && typeof row.recipientId === "string" && uuid.test(row.recipientId) &&

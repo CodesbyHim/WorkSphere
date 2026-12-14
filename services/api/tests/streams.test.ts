@@ -15,10 +15,10 @@ const settings = (() => { if (!config.success) throw new Error("Invalid test con
 
 function harness() {
   let listener: ((value: unknown) => void) | undefined;
-  let membership = true, grant = true, session = true;
+  let membership = true, grant = true, session = true, visibleTask = true;
   const prisma = { membership: { findFirst: vi.fn(async () => membership ? { id: recipient } : null) },
     project: { findFirst: vi.fn(async () => grant ? { id: project } : null) },
-    task: { findFirst: vi.fn(async () => ({ id: task })) } };
+    task: { findFirst: vi.fn(async () => visibleTask ? { id: task } : null) } };
   const sessions = { authenticate: vi.fn(async () => { if (!session) throw Error("revoked"); return {}; }) };
   const transport = { subscribe: vi.fn((fn: (value: unknown) => void) => { listener = fn; return () => { listener = undefined; }; }) };
   const streams = createStreams(prisma as never, sessions as never, settings, transport as never);
@@ -37,7 +37,8 @@ function harness() {
   const req = { get: (name: string) => name === "cookie" ? "ws_access=fake" : undefined };
   return { streams, response, req, emit: (value: unknown) => listener?.(value),
     revokeMembership: () => { membership = false; }, revokeGrant: () => { grant = false; },
-    revokeSession: () => { session = false; }, restoreSession: () => { session = true; } };
+    revokeSession: () => { session = false; }, restoreSession: () => { session = true; },
+    archiveTask: () => { visibleTask = false; } };
 }
 const pause = () => new Promise(resolve => setTimeout(resolve, 0));
 it("limits connections, filters tenant and recipient, and cleans up on disconnect", async () => {
@@ -105,6 +106,20 @@ it("rechecks a queued access change after an in-flight task hint", async () => {
   } finally { h.streams.close(); }
 });
 
+it("delivers a notification hint queued behind a comment hint", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  try {
+    h.emit({ version: 1, type: "comments.changed", organizationId: org, projectId: project, taskId: task });
+    const notification = { version: 1, type: "notifications.changed", organizationId: org,
+      projectId: project, taskId: task, recipientId: recipient };
+    h.emit(notification);
+    await pause();
+    expect(response.writes).toHaveLength(3);
+    expect(response.writes[2]).toContain(JSON.stringify(notification));
+  } finally { h.streams.close(); }
+});
+
 it("rejects malformed internal invalidations", () => {
   expect(invalidation.safeParse({ version: 1, type: "tasks.changed", organizationId: org,
     projectId: project, taskId: task, title: "private" }).success).toBe(false);
@@ -132,4 +147,42 @@ it("revalidates an idle stream and closes it after session revocation", async ()
     await vi.advanceTimersByTimeAsync(settings.SSE_REVALIDATE_MS);
     expect(a.ended).toBe(true);
   } finally { vi.useRealTimers(); }
+});
+
+it("only sends milestone invalidations to current project readers", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  const hint = { version: 1, type: "milestones.changed", organizationId: org, projectId: project };
+  expect(invalidation.safeParse(hint).success).toBe(true);
+  expect(invalidation.safeParse({ ...hint, title: "Private title" }).success).toBe(false);
+  h.emit(hint);
+  await pause();
+  expect(response.writes[1]).toContain('"milestones.changed"');
+  h.revokeGrant();
+  h.emit(hint);
+  await pause();
+  expect(response.writes).toHaveLength(2);
+  h.streams.close();
+});
+
+it("sends identifier-only comment hints to current readers of a live task", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  const hint = { version: 1, type: "comments.changed", organizationId: org, projectId: project, taskId: task };
+  try {
+    expect(invalidation.parse(hint)).toEqual(hint);
+    for (const field of ["body", "moderationReason", "commentId"]) {
+      expect(invalidation.safeParse({ ...hint, [field]: "private" }).success).toBe(false);
+    }
+    h.emit(hint);
+    await pause();
+    expect(response.writes[1]).toContain(JSON.stringify(hint));
+    h.archiveTask();
+    h.emit(hint);
+    await pause();
+    h.revokeGrant();
+    h.emit(hint);
+    await pause();
+    expect(response.writes).toHaveLength(2);
+  } finally { h.streams.close(); }
 });

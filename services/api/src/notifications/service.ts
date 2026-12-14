@@ -14,17 +14,20 @@ const eligible = (organizationId: string, recipientId: string): Prisma.Notificat
       task: { is: { archivedAt: null } } } } },
     { reminderOccurrence: { is: { project: projectAccess(organizationId, recipientId),
       task: { is: { archivedAt: null } } } } },
+    { comment: { is: { task: { is: { archivedAt: null,
+      project: projectAccess(organizationId, recipientId) } } } } },
   ] } },
 });
 const fields = { id: true, kind: true, createdAt: true, readAt: true, dismissedAt: true,
   target: { select: { sourceEvent: { select: {
     activity: { select: { projectId: true, taskId: true } },
     reminderOccurrence: { select: { projectId: true, taskId: true } },
+    comment: { select: { projectId: true, taskId: true } },
   } } } },
 } as const;
 function sourceFor(row: Prisma.NotificationGetPayload<{ select: typeof fields }>): { projectId: string; taskId: string } {
   const event = row.target.sourceEvent;
-  const source = event.activity ?? event.reminderOccurrence;
+  const source = event.activity ?? event.reminderOccurrence ?? event.comment;
   if (!source?.taskId) throw missing();
   return { projectId: source.projectId, taskId: source.taskId };
 }

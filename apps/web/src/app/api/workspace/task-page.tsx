@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiRequest } from "@/lib/auth-client";
 import type { OrganizationAccess } from "./workspace-context";
 import { Notice, type Task } from "./workspace-ui";
 import { TaskActivity } from "./task-activity";
 import { ConflictReview, TaskEditFields, taskAction, taskChanges, taskValues, type TaskValues } from "./task-edit-fields";
 import { useLiveHint } from "./live-events";
+import { WorkTaskList, workLink } from "./project-task-collections";
+import { useProjectWorkKey, useProjectWorkLive, useWorkReference, type Milestone } from "./project-work-queries";
+import { reconcileWorkspaceQueries, isAccessError } from "./workspace-query";
+import { TaskComments } from "./task-comments";
 
 type Membership = OrganizationAccess["membership"];
 type Draft = { baseline: Task; values: TaskValues };
@@ -31,6 +36,9 @@ export function TaskPage({ organizationId, projectId, taskId, membership }: {
 }
 
 function ScopedTaskPage({ organizationId, projectId, taskId, base, path, membership }: { organizationId: string; projectId: string; taskId: string; base: string; path: string; membership: Membership }) {
+  const client = useQueryClient();
+  const projectKey = useProjectWorkKey(base);
+  useProjectWorkLive(base);
   const [task, setTask] = useState<Task | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [review, setReview] = useState<Review | null>(null);
@@ -195,6 +203,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       setDraft(null);
       setRemoteVersion(null);
       setSuccess(true);
+      void reconcileWorkspaceQueries(client, [...projectKey, "tasks"]);
     } catch (cause) {
       if (!active.current) return;
       if (cause instanceof ApiError && cause.status === 409 && cause.code === "CONFLICT") {
@@ -233,15 +242,15 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
   return <div className="space-y-6">
     <a className="text-sm font-medium text-teal-800 underline" href={`/api/workspace/${base}`}>← Back to project</a>
     <section className={panel}>
-      <h1 className="text-2xl font-semibold">{task.title}</h1>
-      <p className="whitespace-pre-wrap text-stone-700">{task.description || "No description provided."}</p>
-      <dl className="grid gap-4 text-sm sm:grid-cols-3">
+      <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{task.title}</h1>
+      <p className="whitespace-pre-wrap text-stone-700 [overflow-wrap:anywhere]">{task.description || "No description provided."}</p>
+      <dl className="grid gap-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-3">
         <div><dt>Status</dt><dd>{task.status}</dd></div>
         <div><dt>Priority</dt><dd>{task.priority}</dd></div>
         <div><dt>Version</dt><dd>{task.version}</dd></div>
         <div><dt>Due date</dt><dd>{task.dueOn?.slice(0, 10) ?? "No due date"}</dd></div>
         <div><dt>Assignee</dt><dd>{task.assigneeId ? task.assignee?.member.user.displayName ?? "Existing assignment" : "Unassigned"}</dd></div>
-        <div><dt>Milestone</dt><dd>{task.milestoneId ?? "None"}</dd></div>
+        <TaskReferences base={base} task={task} />
       </dl>
       {success && <Notice>Task saved.</Notice>}
       {remoteVersion !== null && draft && <Notice error>A newer task version ({remoteVersion}) is available. Your draft still uses version {draft.baseline.version}; saving it may require conflict review.</Notice>}
@@ -272,7 +281,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       <p className="text-sm text-stone-600">Based on version {draft.baseline.version}{dirty ? " · Unsaved changes" : ""}</p>
       <form aria-labelledby="edit-title" className="space-y-4" onSubmit={save}>
         <fieldset disabled={busy} className="space-y-4">
-          <TaskEditFields values={draft.values} baseline={draft.baseline} onChange={(values) => setDraft({ ...draft, values })}
+          <TaskEditFields values={draft.values} onChange={(values) => setDraft({ ...draft, values })}
             base={base} mode={mode} />
           <div className="flex flex-wrap gap-3">
             <button className={taskAction} disabled={!Object.keys(changes).length}>{busy ? "Saving…" : "Save changes"}</button>
@@ -281,6 +290,26 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
         </fieldset>
       </form>
     </section>}
+    {!task.parentId && <WorkTaskList base={base} filters={{ parentId: task.id }} title="Subtasks" label="subtasks"
+      empty="No subtasks yet." action={mode === "all" &&
+        <a className={workLink} href={`/api/workspace/${path}/subtasks/new`}>New subtask</a>} />}
+    <TaskComments organizationId={organizationId} projectId={projectId} taskId={taskId} membership={membership} />
     <TaskActivity key={`${path}:${task.version}`} path={path} />
   </div>;
+}
+
+function TaskReferences({ base, task }: { base: string; task: Task }) {
+  const parent = useWorkReference<{ task: Task }>(base, "tasks", task.parentId);
+  const milestone = useWorkReference<{ milestone: Milestone }>(base, "milestones", task.milestoneId);
+  return <>
+    {task.parentId && <div><dt>Parent task</dt><dd>{parent.data?.task ? <a className={workLink}
+      href={`/api/workspace/${base}/tasks/${task.parentId}`}>{parent.data.task.title}</a>
+      : parent.isPending ? "Loading parent task…" : "Parent task unavailable"}
+      {parent.isError && !isAccessError(parent.error) && <button className={workLink} onClick={() => void parent.refetch()}>Retry parent task</button>}
+    </dd></div>}
+    <div><dt>Milestone</dt><dd>{milestone.data?.milestone ? <a className={workLink}
+      href={`/api/workspace/${base}/milestones/${task.milestoneId}`}>{milestone.data.milestone.title}</a>
+      : !task.milestoneId ? "None" : milestone.isPending ? "Loading milestone…" : "Milestone unavailable"}
+    </dd></div>
+  </>;
 }

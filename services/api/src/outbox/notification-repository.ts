@@ -9,6 +9,9 @@ type Event = {
   activityId: string | null;
   activityKind: string | null;
   reminderOccurrenceId: string | null;
+  commentId: string | null;
+  commentAuthorMemberId: string | null;
+  commentDeleted: boolean | null;
   occurrenceKind: string | null;
   occurrenceProjectId: string | null;
   occurrenceTaskId: string | null;
@@ -60,11 +63,13 @@ async function processEvent(
     SELECT event.state, event.kind, event.payload_version AS "payloadVersion", event.payload,
       event.activity_id AS "activityId", activity.kind AS "activityKind",
       event.reminder_occurrence_id AS "reminderOccurrenceId", occurrence.kind AS "occurrenceKind",
+      event.comment_id AS "commentId", comment.author_member_id AS "commentAuthorMemberId",
+      comment.deleted_at IS NOT NULL AS "commentDeleted",
       occurrence.project_id AS "occurrenceProjectId", occurrence.task_id AS "occurrenceTaskId",
       occurrence.due_on::text AS "occurrenceDueOn", occurrence.assignee_id AS "occurrenceAssigneeId",
       occurrence.scheduled_at AS "occurrenceScheduledAt",
-      coalesce(activity.project_id, occurrence.project_id) AS "projectId",
-      coalesce(activity.task_id, occurrence.task_id) AS "taskId", activity.accepted_version AS "acceptedVersion",
+      coalesce(activity.project_id, occurrence.project_id, comment.project_id) AS "projectId",
+      coalesce(activity.task_id, occurrence.task_id, comment.task_id) AS "taskId", activity.accepted_version AS "acceptedVersion",
       activity.delta #>> '{status,old}' = ANY(enum_range(NULL::task_status)::text[])
         AND activity.delta #>> '{status,new}' = ANY(enum_range(NULL::task_status)::text[])
         AND activity.delta #>> '{status,old}' <> activity.delta #>> '{status,new}' AS "statusChanged",
@@ -79,10 +84,12 @@ async function processEvent(
     LEFT JOIN activity ON activity.organization_id = event.organization_id AND activity.id = event.activity_id
     LEFT JOIN reminder_occurrences AS occurrence ON occurrence.organization_id=event.organization_id
       AND occurrence.id=event.reminder_occurrence_id
+    LEFT JOIN task_comments AS comment ON comment.organization_id=event.organization_id
+      AND comment.id=event.comment_id
     LEFT JOIN projects AS project ON project.organization_id=event.organization_id
-      AND project.id=coalesce(activity.project_id,occurrence.project_id)
+      AND project.id=coalesce(activity.project_id,occurrence.project_id,comment.project_id)
     LEFT JOIN tasks AS task ON task.organization_id=event.organization_id
-      AND task.project_id=project.id AND task.id=coalesce(activity.task_id,occurrence.task_id)
+      AND task.project_id=project.id AND task.id=coalesce(activity.task_id,occurrence.task_id,comment.task_id)
     JOIN organizations AS organization ON organization.id=event.organization_id
     CROSS JOIN observation
     WHERE event.organization_id = $1 AND event.id = $2
@@ -105,12 +112,16 @@ async function processEvent(
   const invalid = eventContractError(event);
   if (invalid) return finish(invalid);
   const isReminder = event.kind === "task.due_today" || event.kind === "task.overdue";
-  if (isReminder ? (event.activityId !== null || !event.reminderOccurrenceId ||
+  const isComment = event.kind === "task_comment.created";
+  if (isComment ? (event.activityId !== null || event.reminderOccurrenceId !== null ||
+      !event.commentId || !event.commentAuthorMemberId || !event.projectId || !event.taskId ||
+      event.commentAuthorMemberId !== (event.payload as {authorMemberId?:string})?.authorMemberId) :
+    isReminder ? (event.activityId !== null || event.commentId !== null || !event.reminderOccurrenceId ||
       event.occurrenceKind !== event.kind || !event.projectId || !event.taskId ||
       event.occurrenceProjectId !== event.projectId || event.occurrenceTaskId !== event.taskId ||
       event.occurrenceAssigneeId === null ||
       event.occurrenceProjectId !== (event.payload as {projectId?:string})?.projectId) :
-      (event.reminderOccurrenceId !== null || event.kind !== event.activityKind ||
+      (event.reminderOccurrenceId !== null || event.commentId !== null || event.kind !== event.activityKind ||
         !event.projectId || !event.taskId || !event.acceptedVersion)) return finish("EVENT_SCOPE_INVALID");
 
   await client.query(`
@@ -126,7 +137,7 @@ async function processEvent(
         WHERE organization_id=$1 AND source_event_id=$2`,identity)).rows[0]?.recipient_id !== event.occurrenceAssigneeId)) {
     return finish("EVENT_SCOPE_INVALID");
   }
-  if (existing.rowCount && (!isReminder && (event.kind !== "task.updated" || !event.statusChanged))) {
+  if (existing.rowCount && (!isReminder && !isComment && (event.kind !== "task.updated" || !event.statusChanged))) {
     return finish("EVENT_SCOPE_INVALID");
   }
 
@@ -145,6 +156,7 @@ async function processEvent(
         WHERE target.organization_id = $1 AND target.source_event_id = $2 AND target.state = 'pending'
           AND $4::boolean AND member.removed_at IS NULL AND recipient_user.disabled_at IS NULL
           AND member.role IN ('owner', 'manager', 'member') AND project_grant.ended_at IS NULL
+          AND ($6::uuid IS NULL OR target.recipient_id <> $6::uuid)
         ORDER BY recipient_user.id FOR SHARE OF recipient_user
       ), inserted AS (
         INSERT INTO notifications (organization_id, source_event_id, recipient_id, kind)
@@ -157,8 +169,9 @@ async function processEvent(
         ) THEN 'created' ELSE 'suppressed' END,
         processed_at = clock_timestamp()
       WHERE target.organization_id = $1 AND target.source_event_id = $2 AND target.state = 'pending'
-    `, [...identity, event.projectId, organization.rows[0].active && (isReminder ? event.taskEligible : event.resourceActive),
-      isReminder ? event.kind : "task.status_changed"]);
+    `, [...identity, event.projectId, organization.rows[0].active && (isReminder ? event.taskEligible :
+      event.resourceActive && (!isComment || !event.commentDeleted)),
+      isReminder || isComment ? event.kind : "task.status_changed", isComment ? event.commentAuthorMemberId : null]);
   }
 
   const unsettled = await client.query(`

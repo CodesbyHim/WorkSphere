@@ -1,10 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AnalyticsPanel, ProjectPage } from "./workspace-ui";
 import { TaskPage } from "./task-page";
+import { WorkspaceQueryProvider } from "./workspace-query";
 
 const { apiRequest } = vi.hoisted(() => ({ apiRequest: vi.fn() }));
-vi.mock("@/lib/auth-client", () => ({ apiRequest, ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
+vi.mock("@/lib/auth-client", () => ({ apiRequest, getSessionGeneration: () => 0,
+  ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } } }));
+const render = (element: React.ReactElement) => rtlRender(element, {
+  wrapper: ({ children }) => <WorkspaceQueryProvider userId="fixture">{children}</WorkspaceQueryProvider>,
+});
 
 afterEach(() => cleanup());
 beforeEach(() => apiRequest.mockReset());
@@ -91,7 +96,7 @@ it("ignores stale analytics responses after organization or project changes", as
 });
 
 it("renders authorized project data and keeps auditors read-only", async () => {
-  apiRequest.mockImplementation((path: string) => String(path).endsWith("/milestones?limit=100") ? Promise.resolve({ data: [] }) : String(path).endsWith("/tasks?limit=20") ? Promise.resolve({ data: [] }) : Promise.resolve({ project: { id: "p1", organizationId: "o1", projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" } }));
+  apiRequest.mockImplementation((path: string) => /\/(milestones|tasks)\?/.test(path) ? Promise.resolve({ data: [] }) : Promise.resolve({ project: { id: "p1", organizationId: "o1", projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" } }));
   render(<ProjectPage organizationId="o1" projectId="p1" role="auditor" />);
   expect(await screen.findByText("Operations")).toBeTruthy();
   expect(screen.queryByText("New task")).toBeNull();
@@ -99,7 +104,7 @@ it("renders authorized project data and keeps auditors read-only", async () => {
 });
 
 it("renders task version and does not expose edit controls", async () => {
-  apiRequest.mockImplementation((path: string) => Promise.resolve(String(path).includes("/activity?") ? { data: [], nextCursor: null } : { task: { id: "t1", title: "Prepare release", description: "Notes", status: "TODO", priority: "HIGH", version: 4, dueOn: null, assigneeId: null, milestoneId: null } }));
+  apiRequest.mockImplementation((path: string) => Promise.resolve(/\/(activity|tasks)\?/.test(path) ? { data: [], nextCursor: null } : { task: { id: "t1", title: "Prepare release", description: "Notes", status: "TODO", priority: "HIGH", version: 4, dueOn: null, assigneeId: null, milestoneId: null } }));
   render(<TaskPage organizationId="o1" projectId="p1" taskId="t1" membership={{ id: "auditor", role: "auditor" }} />);
   expect(await screen.findByText("Prepare release")).toBeTruthy();
   expect(screen.getByText("4")).toBeTruthy();
