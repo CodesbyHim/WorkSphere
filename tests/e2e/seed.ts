@@ -32,6 +32,12 @@ try {
     { organizationId: administration.id, userId: id(14), role: "auditor" },
     { organizationId: administration.id, userId: id(12), role: "member" },
   ] });
+  // Platform identity remains independent from tenant membership and grants.
+  await db.user.create({ data: {
+    id: id(17), normalizedEmail: "platform-member@example.test", displayName: "Platform member", passwordHash,
+    platformAdmin: true,
+  } });
+  await db.membership.create({ data: { organizationId: id(2), userId: id(17), role: "member" } });
   await db.project.createMany({ data: [
     { id: id(850), organizationId: id(1), projectKey: "ACCESS-RECOVERY", title: "Access recovery fixture" },
     { id: id(851), organizationId: id(1), projectKey: "ARCHIVED-RECOVERY", title: "Archived recovery fixture",

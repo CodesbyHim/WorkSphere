@@ -84,7 +84,7 @@ function ParentChoices({ base, value, onChange }: { base: string; value: string;
 }
 
 export function ProjectTasks({ base, role, membershipId }: { base: string; role: WorkspaceRole | null; membershipId?: string }) {
-  const [filters, setFilters] = useState<TaskFilters>({});
+  const [filters, setFilters] = useState<TaskFilters>(() => role === "member" && membershipId ? { assigneeId: membershipId } : {});
   const [assigneeName, setAssigneeName] = useState("");
   const [reset, setReset] = useState(0);
   const writer = canManageWork(role);

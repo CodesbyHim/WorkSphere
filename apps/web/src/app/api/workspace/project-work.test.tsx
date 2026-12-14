@@ -62,6 +62,15 @@ it("keeps loaded tasks on a failed next page, retries and deduplicates, and rese
   expect(screen.queryByText("Second task")).toBeNull();
 });
 
+it("opens members on their assigned tasks using the existing project filter", async () => {
+  request.mockImplementation(async path => path.includes("/milestones?") ? page() : page([initial]));
+  mount(<ProjectTasks base={base} role="member" membershipId="reader" />);
+  expect(await screen.findByRole("link", { name: "First task" })).toBeTruthy();
+  expect((screen.getByLabelText("Filter tasks by assignee") as HTMLSelectElement).value).toBe("reader");
+  expect(request.mock.calls.some(([path]) => path.startsWith(`${base}/tasks?`) && path.includes("assigneeId=reader"))).toBe(true);
+  expect(screen.queryByRole("link", { name: "New task" })).toBeNull();
+});
+
 it("aborts an obsolete page on project switch and clears rows when access is denied on a later page", async () => {
   let oldSignal: AbortSignal | undefined;
   let complete: (result: unknown) => void = () => undefined;

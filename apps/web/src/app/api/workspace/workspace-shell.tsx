@@ -109,6 +109,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const organizationPath = `${base}/organizations/${organizationId}`;
   const links = [
     { href: base, label: "Workspace" },
+    ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration" }] : []),
     ...(role && !switching ? [
       { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
       { href: `${organizationPath}/teams`, label: "Teams" },
@@ -144,7 +145,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
       <Link href={base} onNavigate={event => { if (pathname !== base && !allowNavigation()) event.preventDefault(); }}
         className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
       <nav aria-label="Main navigation" className="mt-5 md:mt-10">
-        {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}
+        {links.map(({ href, label }) => <Link key={href} href={href} prefetch={href === `${base}/platform` ? false : undefined} aria-current={pathname === href ? "page" : undefined}
           onNavigate={event => { if (pathname !== href && !allowNavigation()) event.preventDefault(); }}
           className={`mt-2 block rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 ${pathname === href ? "bg-teal-50 text-teal-900" : "text-stone-700 hover:bg-stone-100"}`}>{label}</Link>)}
       </nav>
