@@ -123,3 +123,28 @@ The dependency audit passed on a rerun after the initial network restriction. Th
 The focused comment journey uses independent writer, owner and auditor sessions on fresh disposable PostgreSQL and Redis. It verifies creation, editing, realtime reconciliation, author deletion with placeholders, owner moderation, auditor read-only presentation and no document overflow at 390 px. The existing two-editor task conflict journey runs alongside it to check task draft independence. Comment pagination and stale-version review also have focused component coverage.
 
 A separate comment notification journey creates an isolated synthetic recipient and task. It observes the committed event and two intended notifications, verifies that the comment author has no target, and waits for the recipient's open inbox to reconcile through SSE. It checks the generic label, absence of body content, task navigation, read and dismissal, and no second notification after edit and deletion. The published notification can remain as generic history after deletion. The existing task conflict journey is retained.
+
+
+## Integrated concurrency acceptance
+
+`tests/e2e/workflow.spec.ts` contains the combined concurrency journey. Run it with
+`node tests/e2e/run.mjs --e2e-file=workflow.spec.ts --e2e-name="combined concurrency"`
+after building the web application. The runner owns disposable PostgreSQL/Redis,
+applies all seven migrations, starts the production frontend, API, dispatcher and
+notification worker, and cleans them up. Run runner invocations sequentially;
+even integration mode reserves the application ports.
+
+Two independent editor sessions hold version 1 and distinct drafts. An enabled
+TODO-to-DONE assignee rule makes the winning status edit observable in the durable
+inbox. The test verifies HTTP 200/version 2, actual stale HTTP 409, unchanged
+persisted task/activity/outbox counts after rejection, one notification for the
+accepted event, and unchanged notification identity after supported completed-job
+redelivery. An auditor observes accepted activity through authoritative reads.
+The losing draft survives realtime invalidation and conflict review. Applying
+review choices sends no mutation; deliberate resubmission creates version 3 and
+its own activity/outbox evidence, separate from the original race.
+
+SSE supplies reconciliation hints; PostgreSQL and authenticated refetch remain
+authoritative. This journey does not establish uninterrupted realtime delivery,
+crash recovery at every boundary, natural session expiry, or production capacity.
+Existing transaction rollback and worker failure suites remain complementary.

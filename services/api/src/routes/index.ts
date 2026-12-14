@@ -8,6 +8,7 @@ import { createWorkRoutes } from "./work.routes.js";
 import { createNotificationRoutes } from "./notifications.routes.js";
 import { createStreamRoutes } from "./streams.routes.js";
 import { createAnalyticsRoutes } from "./analytics.routes.js";
+import { createAuditRoutes } from "./audit.routes.js";
 import type { createInvalidationTransport } from "../realtime/transport.js";
 import type { createStreams } from "../realtime/streams.js";
 
@@ -21,6 +22,7 @@ export function createRoutes(checks: DependencyChecks, isReady: () => boolean, a
     realtime?.transport.publish));
   if (auth?.prisma) router.use("/api/v1", createProjectRoutes(auth.prisma, auth.sessions, auth.config,
     realtime?.transport.publish));
+  if (auth?.prisma) router.use("/api/v1", createAuditRoutes(auth.prisma, auth.sessions, auth.config.AUTH_JWT_SECRET));
   if (auth?.prisma) router.use("/api/v1", createWorkRoutes(auth.prisma, auth.sessions, auth.config, realtime?.transport.publish));
   if (auth?.prisma) router.use("/api/v1", createNotificationRoutes(auth.prisma, auth.sessions, auth.config,
     auth.redis, auth.ensureRedisReady, realtime?.transport.publish));

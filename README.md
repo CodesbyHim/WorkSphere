@@ -13,7 +13,7 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 ## Current limitations
 
 - Manual new-account setup is opt-in for development and test. Verified recipient delivery and production account setup are pending. Milestones support a title and optional due date. The task editor keeps unsaved drafts in the current page.
-- Task discussion, private attachments, audit log viewing, provider integrations, and operator-controlled failed-job recovery are pending. Audit events already record important operations.
+- Private attachments, the audit browsing interface, provider integrations, and operator-controlled failed-job recovery are pending. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
 - Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
 
 Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across [seven forward migrations](docs/architecture/identity-database.md). Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.

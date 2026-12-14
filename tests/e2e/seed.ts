@@ -32,6 +32,25 @@ try {
     { organizationId: administration.id, userId: id(14), role: "auditor" },
     { organizationId: administration.id, userId: id(12), role: "member" },
   ] });
+  // Independent ownership-transfer tenants prevent cross-file demotion leakage.
+  for (const [number, name] of [[5, "Audit transfer fixture"], [6, "Recovery transfer fixture"]] as const) {
+    await db.organization.create({ data: { id: id(number), name, slug: `transfer-fixture-${number}` } });
+    await db.membership.createMany({ data: [
+      { organizationId: id(number), userId: transferOwner.id, role: "owner" },
+      { organizationId: id(number), userId: id(11), role: "owner" },
+    ] });
+  }
+  // Platform identity remains independent from tenant membership and grants.
+  await db.user.create({ data: {
+    id: id(17), normalizedEmail: "platform-member@example.test", displayName: "Platform member", passwordHash,
+    platformAdmin: true,
+  } });
+  await db.membership.create({ data: { organizationId: id(2), userId: id(17), role: "member" } });
+  await db.project.createMany({ data: [
+    { id: id(850), organizationId: id(1), projectKey: "ACCESS-RECOVERY", title: "Access recovery fixture" },
+    { id: id(851), organizationId: id(1), projectKey: "ARCHIVED-RECOVERY", title: "Archived recovery fixture",
+      createdAt: new Date("2026-01-01"), archivedAt: new Date("2026-02-01") },
+  ] });
   const teamWorkspace = await db.organization.create({ data: {
     id: id(4), name: "Team workspace", slug: "team-workspace",
   } });
@@ -112,6 +131,11 @@ try {
     title: "Analytics open without due date", description: "", status: "TODO", priority: "MEDIUM",
     dueOn: null, milestoneId: null, assigneeId: null, parentId: null,
   });
+  await db.auditEvent.createMany({data:Array.from({length:55},(_,index)=>({
+    id:id(1_000+index),organizationId:id(1),actorKind:"member",actorMemberId:id(21),
+    action:"project.updated",subjectType:"project",subjectKey:id(61),requestId:`synthetic-audit-page-${index}`,
+    occurredAt:new Date(Date.now()+index),detail:{ignoredFixtureValue:"not projected"},
+  }))});
 } finally { await db.$disconnect(); }
 }
 void main();

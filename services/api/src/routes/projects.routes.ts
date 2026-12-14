@@ -7,7 +7,7 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import { requireAuthentication } from "../middleware/authorization.js";
 import { createProjectService } from "../projects/service.js";
 import { ProjectError } from "../projects/errors.js";
-import { directoryCursor, directoryListQuery, teamName } from "../projects/team-contract.js";
+import { directoryCursor, directoryListQuery, signedUuidCursor, teamName } from "../projects/team-contract.js";
 import type { Invalidation } from "../realtime/transport.js";
 
 export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
@@ -97,6 +97,21 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
   }));
   router.post("/organizations/:organizationId/projects",run(async(req,res)=>{const b=z.object({projectKey:z.string().trim().min(1).max(40).regex(/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/),title:z.string().trim().min(1).max(200)}).strict().safeParse(req.body);if(!b.success)return invalid(res);return{project:await service.createProject(user(res),org(req),b.data.projectKey,b.data.title,reqId(res))};},201));
   router.get("/organizations/:organizationId/projects",run(async(req,res)=>{const p=page(req),rows=await service.listProjects(user(res),org(req),p.cursor,p.limit);return{data:rows.slice(0,p.limit),nextCursor:rows.length>p.limit?rows[p.limit-1]?.id:null};}));
+  router.get("/organizations/:organizationId/projects/administration", (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  }, run(async (req, res) => {
+    const parsed = directoryListQuery.safeParse(req.query);
+    if (!parsed.success) throw invalidQuery();
+    const query = { ...parsed.data, search: parsed.data.search.toLowerCase() };
+    const organizationId = org(req);
+    const cursor = signedUuidCursor(config.AUTH_JWT_SECRET,
+      ["project-administration:v1", user(res), organizationId, query.search, query.limit]);
+    const after = query.cursor ? cursor.decode(query.cursor) : undefined;
+    if (query.cursor && !after) throw invalidQuery();
+    const rows = await service.administration(user(res), organizationId, { ...query, after });
+    return paginated(rows, { ...query, after, cursor }, row => row.id);
+  }));
   router.get("/organizations/:organizationId/projects/:projectId",run(async(req,res)=>({project:await service.getProject(user(res),org(req),id(req,"projectId"))})));
   router.patch("/organizations/:organizationId/projects/:projectId",run(async(req,res)=>{const b=z.object({title:z.string().trim().min(1).max(200).optional(),archive:z.literal(true).optional()}).strict().refine(v=>Object.keys(v).length>0).safeParse(req.body);if(!b.success)return invalid(res);return{project:await service.updateProject(user(res),org(req),id(req,"projectId"),{title:b.data.title,archived:b.data.archive},reqId(res))};}));
   const projectPath = "/organizations/:organizationId/projects/:projectId";

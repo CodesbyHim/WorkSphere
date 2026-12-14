@@ -65,12 +65,31 @@ it("keeps a rejected event stream in cooldown across focus changes", async () =>
 it("shows owner navigation and project data returned for the active organization", async () => {
   apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?")
     ? page([acme]) : page([{ id: "project-1", organizationId: "org-1", projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" }]));
-  render(<WorkspaceShell user={user}><p>Dashboard</p></WorkspaceShell>);
+  render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
+  expect(await screen.findByText("Organization administration")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Create a project" })).toBeTruthy();
   expect(await screen.findByText("Organization management")).toBeTruthy();
   expect(screen.getByText("Projects")).toBeTruthy();
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("organizations/org-1/projects?limit=100", "GET", undefined,
     { signal: expect.any(AbortSignal) }));
   expect(screen.getByLabelText("Current organization")).toBeTruthy();
+});
+
+it.each([
+  ["manager", "Project manager workspace", "Authorized projects"],
+  ["member", "My work", "Assigned work"],
+  ["auditor", "Auditor workspace", "Read-only projects"],
+] as const)("shows the %s role workspace and its permitted entry points", async (role, heading, action) => {
+  const organization = { ...acme, membership: { ...acme.membership, role } };
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([organization]) : page());
+  render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
+  expect(await screen.findByText(heading)).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: action }).length).toBeGreaterThan(0);
+  if (role === "auditor") {
+    expect(screen.queryByRole("link", { name: "Organization audit history" })).toBeNull();
+    expect(screen.getAllByText(/read-only/i).length).toBeGreaterThan(0);
+  }
+  expect(screen.queryByRole("link", { name: "Organization settings" })).toBeNull();
 });
 
 it("waits for the initial scope before making a direct tenant form interactive", async () => {
@@ -95,6 +114,14 @@ it("keeps platform administrators without memberships in platform context", asyn
   expect(await screen.findByText("No organizations")).toBeTruthy();
   expect(screen.getByText("Platform administrator")).toBeTruthy();
   expect(screen.queryByText("Organization management")).toBeNull();
+});
+
+it("does not add audit navigation for managers or members", async () => {
+  const manager = { ...acme, membership: { ...acme.membership, role: "manager" as const } };
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([manager]) : page());
+  render(<WorkspaceShell user={user}><p>Dashboard</p></WorkspaceShell>);
+  await screen.findByText("Authorized projects");
+  expect(screen.queryByRole("link", { name: "Audit history" })).toBeNull();
 });
 
 it("accepts only an authorized organization preference when switching context", async () => {

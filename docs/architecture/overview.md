@@ -1,6 +1,6 @@
 # Architecture overview
 
-This guide describes the current local architecture. The [workflow and real-time design](workflows-and-realtime.md) covers rules, transactional targeting, durable jobs, SSE, reminders, and project analytics.
+This guide describes the current local architecture. The [workflow and real-time design](workflows-and-realtime.md) covers rules, transactional targeting, durable jobs, SSE, reminders, and project analytics. The [audit history API](audit-history.md) defines owner organization access, granted owner/auditor project access, safe event projections and signed pagination. Its browser interface is pending.
 
 ## Repository foundation
 

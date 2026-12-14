@@ -27,6 +27,9 @@ export const workspaceKeys = {
   detail: (session: QuerySession, organizationId: string) => [...organizationKey(session, organizationId), "detail"] as const,
   administration: adminKey,
   project: projectKey,
+  projectAdministration: (session: QuerySession, organizationId: string, filters: {
+    search: string; cursor: string | null; limit: number;
+  }) => [...adminKey(session, organizationId), "projects", { ...filters, search: filters.search.trim().toLowerCase() }] as const,
   projectPeople: (session: QuerySession, organizationId: string, projectId: string,
     directory: "grants" | "grant-candidates" | "assignees") => [
     ...(directory === "assignees" ? organizationKey : adminKey)(session, organizationId),
@@ -44,10 +47,28 @@ export const workspaceKeys = {
     [...organizationKey(session, organizationId), "projects", pageFilters(limit)] as const,
   comments: (session: QuerySession, organizationId: string, projectId: string, taskId: string, limit: number) =>
     [...projectKey(session, organizationId, projectId), "tasks", taskId, "comments", { limit }] as const,
+  auditOrganization: (session: QuerySession, organizationId: string, action: string, limit: number) =>
+    [...organizationKey(session, organizationId), "audit", "organization", { action, limit }] as const,
+  auditProject: (session: QuerySession, organizationId: string, projectId: string, action: string, limit: number) =>
+    [...projectKey(session, organizationId, projectId), "audit", "project", { action, limit }] as const,
 };
 
 export function isAccessError(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
+export async function withdrawAuditQueries(client: QueryClient, session: QuerySession, organizationId: string, projectId?: string) {
+  const prefix = projectId
+    ? [...workspaceKeys.project(session, organizationId, projectId), "audit"]
+    : [...workspaceKeys.organization(session, organizationId)];
+  const matches = client.getQueryCache().findAll({ queryKey: prefix }).filter(query => {
+    const key = query.queryKey;
+    return key.includes("audit");
+  });
+  const keys = matches.map(query => query.queryKey);
+  await Promise.all(keys.map(queryKey => client.cancelQueries({ queryKey, exact: true })));
+  for (const queryKey of keys) client.removeQueries({ queryKey, exact: true });
+  await Promise.all(keys.map(queryKey => client.refetchQueries({ queryKey, exact: true, type: "active" })));
 }
 
 export async function invalidateWorkspaceQueries(client: QueryClient, queryKey: QueryKey) {

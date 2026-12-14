@@ -1,6 +1,7 @@
 import { test, expect } from "./test-fixtures.js";
 import type { Page, TestInfo } from "@playwright/test";
 import { Pool } from "pg";
+import { Queue } from "bullmq";
 
 const id = (n: number) => `00000000-013b-4000-8000-${String(n).padStart(12, "0")}`;
 const project = `/api/workspace/organizations/${id(1)}/projects/${id(61)}`;
@@ -97,17 +98,24 @@ async function integrity(version: number, updates: number) {
   return { stored: stored.rows[0], activity: activity.rows };
 }
 
-test("two distinct editors preserve drafts, explicitly reconcile and commit exactly two updates", async ({ browser }) => {
+test("combined concurrency: two editors, transactional history, durable notification and redelivery", async ({ browser }) => {
   const aContext = await browser.newContext(), bContext = await browser.newContext(), cleanContext = await browser.newContext();
   try {
     const a = await aContext.newPage(), b = await bContext.newPage(), clean = await cleanContext.newPage();
-    await login(a, "cobalt-owner"); await login(b, "shared"); await login(clean, "auditor");
+    await login(a, "shared"); await login(b, "cobalt-owner"); await login(clean, "auditor");
+    // A unique transition avoids interference with the default rule used by other journeys.
+    await b.goto(project);
+    await b.getByLabel("New from status").selectOption("TODO");
+    await b.getByLabel("New to status").selectOption("DONE");
+    await b.getByRole("button", { name: "Create rule", exact: true }).click();
+    await expect(b.getByText("TODO \u2192 DONE")).toBeVisible();
     await openEditor(a); await openEditor(b); await clean.goto(task);
     await expect(clean.getByRole("heading", { name: "Fixture cobalt task", exact: true })).toBeVisible();
     await expect(a.getByText("Based on version 1")).toBeVisible();
     await expect(b.getByText("Based on version 1")).toBeVisible();
     await a.getByRole("textbox", { name: "Title", exact: true }).fill("Accepted A title");
     await a.getByRole("combobox", { name: "Priority", exact: true }).selectOption("HIGH");
+    await a.getByRole("combobox", { name: "Status", exact: true }).selectOption("DONE");
     await b.getByRole("textbox", { name: "Title", exact: true }).fill("Preserved B title");
     await b.getByRole("textbox", { name: "Description", exact: true }).fill("Combined B description");
     expect((await save(a, 200, 1)).task.version).toBe(2);
@@ -119,6 +127,35 @@ test("two distinct editors preserve drafts, explicitly reconcile and commit exac
     await expect(clean.getByText("task.updated · Version 2", { exact: true })).toBeVisible();
     expect((await save(b, 409, 1)).error.code).toBe("CONFLICT");
     await integrity(2, 1);
+    // Assert delivery for this accepted event before the separate deliberate retry.
+    const accepted = await db.query(`SELECT o.id,o.state,a.actor_member_id,t.assignee_id
+      FROM outbox_events o JOIN activity a ON a.id=o.activity_id JOIN tasks t ON t.id=a.task_id
+      WHERE a.task_id=$1 AND a.accepted_version=2`, [id(81)]);
+    expect(accepted.rows).toHaveLength(1);
+    const event = accepted.rows[0];
+    expect(event.actor_member_id).not.toBe(event.assignee_id);
+    const deliveries = () => db.query("SELECT id,recipient_id FROM notifications WHERE source_event_id=$1", [event.id]);
+    await expect.poll(async () => (await deliveries()).rows.length, { timeout: 20_000 }).toBe(1);
+    const delivered = (await deliveries()).rows;
+    expect(delivered[0].recipient_id).toBe(event.assignee_id);
+    expect((await db.query("SELECT state FROM outbox_events WHERE id=$1", [event.id])).rows[0].state).toBe("completed");
+    await b.getByRole("button", { name: /^Notifications/ }).click();
+    await expect(b.getByRole("region", { name: "Notification inbox" }).getByRole("link", { name: "Task status changed" })).toBeVisible();
+    const queue = new Queue("worksphere-outbox", { connection: { host: "127.0.0.1", port: Number(process.env.TEST_REDIS_PORT), password: process.env.TEST_REDIS_PASSWORD } });
+    try {
+      const jobId = `outbox-${id(1)}-${event.id}`;
+      await expect.poll(async () => (await queue.getJob(jobId))?.getState()).toBe("completed");
+      const job = (await queue.getJob(jobId))!;
+      const finished = job.finishedOn;
+      await job.retry("completed", { resetAttemptsMade: true, resetAttemptsStarted: true });
+      await expect.poll(async () => {
+        const retried = await queue.getJob(jobId);
+        return retried && await retried.getState() === "completed" && retried.finishedOn !== finished;
+      }).toBe(true);
+    } finally { await queue.close(); }
+    expect((await deliveries()).rows).toEqual(delivered);
+    await integrity(2, 1);
+    console.log("Integrated capstone: v1; competing PATCH 200/409; v2; one accepted update/activity/outbox; one assignee notification; completed-job redelivery preserves notification identity; losing draft retained.");
     const review = b.getByRole("region", { name: "Review a newer task version" });
     await expect(review).toBeVisible();
     await expect(review.getByText("Compare original version 1 with latest saved version 2.")).toBeVisible();
@@ -147,7 +184,7 @@ test("two distinct editors preserve drafts, explicitly reconcile and commit exac
     expect(patches).toBe(1);
     const final = await integrity(3, 2);
     expect(final.stored).toEqual({ version: 3, title: "Accepted A title", priority: "HIGH", description: "Combined B description" });
-    expect(final.activity[1].delta).toEqual({ title: { old: "Fixture cobalt task", new: "Accepted A title" }, priority: { old: "MEDIUM", new: "HIGH" } });
+    expect(final.activity[1].delta).toEqual({ completedAt: { old: null, new: expect.any(String) }, status: { old: "TODO", new: "DONE" }, title: { old: "Fixture cobalt task", new: "Accepted A title" }, priority: { old: "MEDIUM", new: "HIGH" } });
     expect(final.activity[2].delta).toEqual({ description: { old: "", new: "Combined B description" } });
     for (const page of [a, b]) {
       await page.reload();
