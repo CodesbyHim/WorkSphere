@@ -107,6 +107,23 @@ it("counts supplementary characters once and blocks a 5,001-character draft", as
   expect(request.mock.calls.some(([, method]) => method === "POST")).toBe(false);
 });
 
+it("accepts a valid surrogate pair and rejects unpaired surrogates", async () => {
+  request.mockImplementation(async (_path, method) => method === "POST" ? { comment } : page([]));
+  mount(author);
+  await screen.findByText("No comments yet.");
+  const input = screen.getByLabelText("Add a comment");
+  fireEvent.change(input, { target: { value: "😀" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+  await waitFor(() => expect(request.mock.calls.some(([, method]) => method === "POST")).toBe(true));
+  for (const value of ["a\uD800", "a\uDC00"]) {
+    request.mockClear();
+    fireEvent.change(input, { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+    await screen.findByText("Enter 1–5,000 characters.");
+    expect(request.mock.calls.some(([, method]) => method === "POST")).toBe(false);
+  }
+});
+
 it("drops comment controls and drafts when write permission is lost", async () => {
   request.mockResolvedValue(page());
   const view = mount(author);

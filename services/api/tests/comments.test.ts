@@ -27,6 +27,21 @@ it("counts normalized Unicode code points and validates moderation reasons", () 
   expect(moderateComment.safeParse({ expectedVersion: 1, reason: "a".repeat(501) }).success).toBe(false);
 });
 
+it("accepts supplementary Unicode and rejects only unpaired surrogates", () => {
+  for (const value of ["plain text", "😀", "A😀e\u0301\r\nZ", "😀".repeat(5_000)]) {
+    expect(createComment.safeParse({ body: value }).success).toBe(true);
+  }
+  for (const value of ["😀".repeat(5_001), "a\uD800", "a\uDC00"]) {
+    expect(createComment.safeParse({ body: value }).success).toBe(false);
+  }
+  for (const reason of ["ordinary", "😀", "A😀e\u0301", "😀".repeat(500)]) {
+    expect(moderateComment.safeParse({ expectedVersion: 1, reason }).success).toBe(true);
+  }
+  for (const reason of ["😀".repeat(501), "a\uD800", "a\uDC00"]) {
+    expect(moderateComment.safeParse({ expectedVersion: 1, reason }).success).toBe(false);
+  }
+});
+
 it("binds signed cursors to tenant, project, task, page size and signature", () => {
   const encoder = commentCursor(secret, scope, 50);
   const token = encoder.encode(commentId);

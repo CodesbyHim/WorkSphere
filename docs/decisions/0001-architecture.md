@@ -21,7 +21,7 @@
 ## Implementation notes
 
 - The protected workspace uses TanStack Query for organization discovery and the active organization’s project summary. The organization creation form uses React Hook Form and Zod. Local React state holds task drafts and UI interactions. The same-origin API client carries credentials, and Express uses Zod at service boundaries. See the [workspace data and form lifecycle](../architecture/frontend-authentication.md#workspace-server-state-and-forms).
-- Prisma 7.10.1, six forward migrations, durable notification and analytics processing, and scoped work, inbox, and access invalidations are implemented. The [task comment API](../architecture/task-comments.md) adds its own audit and invalidation contracts. Operator-controlled replay and dedicated project-metadata invalidation remain pending.
+- Prisma 7.10.1, seven forward migrations, durable notification and analytics processing, and scoped work, inbox, and access invalidations are implemented. The [task comment API](../architecture/task-comments.md) adds its own audit and invalidation contracts and uses the durable notification worker for creation events. Operator-controlled replay and dedicated project-metadata invalidation remain pending.
 - The Python package ships a standalone export processor alongside FastAPI metrics. Application report jobs, private storage, and provider delivery remain future integrations.
 - Docker Compose and four CI quality jobs are implemented. Image publishing, deployment automation, provider and hosting choices, and formal API publication remain pending.
 

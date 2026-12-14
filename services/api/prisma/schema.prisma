@@ -297,7 +297,9 @@ model TaskComment {
   task Task @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_task_fkey")
   author Membership @relation("CommentAuthor", fields: [organizationId, authorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_author_fkey")
   deletedBy Membership? @relation("CommentDeleter", fields: [organizationId, deletedByMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "task_comments_deleter_fkey")
+  outboxEvents OutboxEvent[]
 
+  @@unique([organizationId, id], map: "task_comments_organization_id_id_key")
   @@index([organizationId, projectId, taskId, createdAt, id], map: "task_comments_task_page_idx")
   @@map("task_comments")
 }
@@ -329,6 +331,7 @@ model OutboxEvent {
   organizationId String @map("organization_id") @db.Uuid
   activityId String? @map("activity_id") @db.Uuid
   reminderOccurrenceId String? @map("reminder_occurrence_id") @db.Uuid
+  commentId String? @map("comment_id") @db.Uuid
   kind String
   payloadVersion Int @default(1) @map("payload_version")
   payload Json @default("{}")
@@ -343,10 +346,12 @@ model OutboxEvent {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   activity Activity? @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   reminderOccurrence ReminderOccurrence? @relation(fields: [organizationId, reminderOccurrenceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_reminder_occurrence_fkey")
+  comment TaskComment? @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_comment_fkey")
   notificationTargets NotificationTarget[]
   @@unique([organizationId, id])
   @@unique([organizationId, activityId, kind])
   @@unique([organizationId, reminderOccurrenceId, kind], map: "outbox_events_reminder_occurrence_kind_key")
+  @@unique([organizationId, commentId, kind], map: "outbox_events_comment_kind_key")
   @@map("outbox_events")
 }
 

@@ -106,6 +106,20 @@ it("rechecks a queued access change after an in-flight task hint", async () => {
   } finally { h.streams.close(); }
 });
 
+it("delivers a notification hint queued behind a comment hint", async () => {
+  const h = harness(), response = h.response();
+  h.streams.open(h.req as never, response as never, org);
+  try {
+    h.emit({ version: 1, type: "comments.changed", organizationId: org, projectId: project, taskId: task });
+    const notification = { version: 1, type: "notifications.changed", organizationId: org,
+      projectId: project, taskId: task, recipientId: recipient };
+    h.emit(notification);
+    await pause();
+    expect(response.writes).toHaveLength(3);
+    expect(response.writes[2]).toContain(JSON.stringify(notification));
+  } finally { h.streams.close(); }
+});
+
 it("rejects malformed internal invalidations", () => {
   expect(invalidation.safeParse({ version: 1, type: "tasks.changed", organizationId: org,
     projectId: project, taskId: task, title: "private" }).success).toBe(false);

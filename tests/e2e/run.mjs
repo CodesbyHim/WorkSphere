@@ -94,16 +94,22 @@ try {
     scheduler.kill("SIGTERM");
     await Promise.race([exited, pause(10_000).then(() => { throw new Error("Reminder scheduler shutdown exceeded 10 seconds"); })]);
   } else if (process.argv.includes("--integration")) {
+    const integrationFile = process.argv.find(argument => argument.startsWith("--integration-file="))?.slice("--integration-file=".length);
+    const integrationPool = process.argv.includes("--integration-pool=forks") ? "forks" : "threads";
+    if (integrationFile && !/^tests\/[a-z0-9-]+\.integration\.ts$/.test(integrationFile)) {
+      throw new Error("Invalid integration test file");
+    }
     const analyticsOnly = process.argv.includes("--analytics-only");
     const analyticsName = process.argv.find(argument => argument.startsWith("--analytics-name="))?.slice("--analytics-name=".length);
     const reminderOnly = process.argv.includes("--reminder-only");
     const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
     await node([
       resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
-      "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--pool=threads",
+      "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", `--pool=${integrationPool}`,
       ...(analyticsOnly ? ["tests/analytics.integration.ts", "tests/analytics-processing.integration.ts"] : []),
       ...(analyticsName ? ["--testNamePattern", analyticsName] : []),
       ...(reminderOnly ? ["tests/reminder-scheduler.integration.ts", "tests/notification-worker.integration.ts"] : []),
+      ...(integrationFile ? [integrationFile] : []),
       ...(reminderName ? ["--testNamePattern", reminderName] : []),
     ], resolve(root, "services/api"));
   } else {

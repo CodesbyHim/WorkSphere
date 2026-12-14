@@ -18,9 +18,31 @@ const conflict = () => new ProjectError(409, "CONFLICT", "Comment has changed. R
 export const invalidCommentQuery = () => new ProjectError(400, "INVALID_QUERY", "Query parameters or page cursor are invalid.");
 
 async function requireTask(tx: Prisma.TransactionClient, { organizationId, projectId, taskId }: CommentScope) {
-  if (!await tx.task.findFirst({ where: { organizationId, projectId, id: taskId, archivedAt: null }, select: { id: true } })) {
-    throw missing();
-  }
+  const task = await tx.task.findFirst({ where: { organizationId, projectId, id: taskId, archivedAt: null },
+    select: { id: true, assigneeId: true } });
+  if (!task) throw missing();
+  return task;
+}
+
+async function createNotificationEvent(tx: Prisma.TransactionClient, scope: CommentScope,
+  commentId: string, authorMemberId: string, assigneeId: string | null) {
+  const { organizationId, projectId, taskId } = scope;
+  const creation = await tx.activity.findFirst({ where: { organizationId, projectId, taskId, kind: "task.created" },
+    orderBy: [{ occurredAt: "asc" }, { id: "asc" }], select: { actorMemberId: true } });
+  const intended = [...new Set([creation?.actorMemberId, assigneeId].filter((id): id is string =>
+    Boolean(id) && id !== authorMemberId))];
+  // Lock recipient accounts while holding the organization lock, including a
+  // concurrent global disablement that does not acquire an organization lock.
+  for (const recipientId of intended) await lockMemberAccounts(tx, organizationId, authorMemberId, recipientId);
+  const eligible = await tx.projectMembership.findMany({ where: { organizationId, projectId,
+    memberId: { in: intended }, endedAt: null,
+    member: { removedAt: null, role: { in: ["owner", "manager", "member"] }, user: { disabledAt: null } } },
+  select: { memberId: true } });
+  const event = await tx.outboxEvent.create({ data: { organizationId, commentId, kind: "task_comment.created",
+    payload: { commentId, projectId, taskId, authorMemberId } }, select: { id: true } });
+  if (eligible.length) await tx.notificationTarget.createMany({ data: eligible.map(({ memberId }) => ({
+    organizationId, sourceEventId: event.id, recipientId: memberId,
+  })) });
 }
 
 async function changeComment(tx: Prisma.TransactionClient, scope: CommentScope, memberId: string,
@@ -68,7 +90,7 @@ export function createCommentService(db: PrismaClient, publish?: (event: Invalid
         if (!org.length) throw missing();
         await lockMemberAccounts(tx, organizationId, initial.membership.id);
         const { membership } = await authorizeProjectAccess(tx, userId, organizationId, projectId, "read");
-        await requireTask(tx, scope);
+        const task = await requireTask(tx, scope);
         if (membership.role === "auditor" || (mutation.kind === "moderated" && membership.role !== "owner")) {
           throw forbidden();
         }
@@ -81,6 +103,7 @@ export function createCommentService(db: PrismaClient, publish?: (event: Invalid
           action: `task_comment.${mutation.kind}`, subjectType: "task_comment", subjectKey: row.id,
           detail: { projectId, taskId: scope.taskId, authorMemberId: row.authorMemberId, acceptedVersion: row.version },
         } });
+        if (mutation.kind === "created") await createNotificationEvent(tx, scope, row.id, membership.id, task.assigneeId);
         return publicComment(row);
       });
       publish?.({ ...scope, version: 1, type: "comments.changed" });

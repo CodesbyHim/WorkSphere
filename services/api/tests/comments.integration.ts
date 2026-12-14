@@ -7,6 +7,8 @@ import { seedFixtures } from "../prisma/fixtures.js";
 import { localDatabase } from "../prisma/targets.js";
 import { createApp } from "../src/app.js";
 import { createCommentService } from "../src/comments/service.js";
+import { createNotificationRepository } from "../src/outbox/notification-repository.js";
+import { createNotificationService } from "../src/notifications/service.js";
 import { parseEnvironment } from "../src/config/env.js";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import { createProjectService } from "../src/projects/service.js";
@@ -26,6 +28,8 @@ const config = parseEnvironment({ POSTGRES_PASSWORD: "fixture", REDIS_PASSWORD: 
 if (!config.success) throw new Error("Invalid test configuration");
 const settings = config.data;
 const projects = createProjectService(db), work = createWorkService(db);
+const notificationWorker = createNotificationRepository(pool);
+const inbox = createNotificationService(db);
 
 function actor(userId: string, hints: Invalidation[]) {
   const sessionId = randomUUID();
@@ -255,7 +259,138 @@ it("rolls back the comment write and skips publication when the audit insert fai
   await expect(service.mutate(owner, scope, { kind: "created", body: "Rollback text" }, ""))
     .rejects.toThrow(/audit_events_metadata/);
   expect(await db.taskComment.count({ where: scope })).toBe(0);
+  expect(await db.outboxEvent.count({ where: { organizationId: scope.organizationId, kind: "task_comment.created" } })).toBe(0);
   expect(hints).toEqual([]);
+});
+
+it("commits creator and assignee targets with the comment and audit, then delivers once", async () => {
+  const { scope, path, task, member, ownerMembership } = await setup();
+  const assignee = await member("member"), author = await member("member");
+  await work.updateTask(owner, scope.organizationId, scope.projectId, task.id, task.version,
+    { assigneeId: assignee.membership.id });
+  const created = (await author.mutate("post", path, { body: "Private synthetic body 😀" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { organizationId: scope.organizationId,
+    commentId: created.id, kind: "task_comment.created" } });
+  expect(JSON.stringify(event.payload)).not.toContain("Private synthetic body");
+  expect(event.payload).toEqual({ commentId: created.id, projectId: scope.projectId, taskId: task.id,
+    authorMemberId: author.membership.id });
+  expect(await db.auditEvent.count({ where: { subjectKey: created.id, action: "task_comment.created" } })).toBe(1);
+  const targets = await db.notificationTarget.findMany({ where: { sourceEventId: event.id } });
+  expect(targets.map(row => row.recipientId).sort()).toEqual([ownerMembership.id, assignee.membership.id].sort());
+  expect((await db.task.findUniqueOrThrow({ where: { id: task.id } })).version).toBe(task.version + 1);
+  const job = { organizationId: scope.organizationId, eventId: event.id, version: 1 as const };
+  expect(await Promise.all([notificationWorker.process(job), notificationWorker.process(job)]))
+    .toEqual(expect.arrayContaining(["completed", "already_completed"]));
+  expect(await db.notification.count({ where: { sourceEventId: event.id } })).toBe(2);
+  expect(await notificationWorker.process(job)).toBe("already_completed");
+});
+
+it("creates no self target and suppresses a deleted comment before delivery", async () => {
+  const { scope, path, ownerActor } = await setup();
+  const created = (await ownerActor.mutate("post", path, { body: "Temporary" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: created.id } });
+  expect(await db.notificationTarget.count({ where: { sourceEventId: event.id } })).toBe(0);
+  await ownerActor.mutate("delete", `${path}/${created.id}`, { expectedVersion: 1 }).expect(200);
+  expect(await db.outboxEvent.count({ where: { commentId: created.id } })).toBe(1);
+  expect(await notificationWorker.process({ organizationId: scope.organizationId, eventId: event.id, version: 1 }))
+    .toBe("completed");
+  expect(await db.notification.count({ where: { sourceEventId: event.id } })).toBe(0);
+});
+
+it("suppresses revoked recipients and moderated comments before delivery", async () => {
+  const { scope, path, member, ownerActor } = await setup();
+  const author = await member("member");
+  const created = (await author.mutate("post", path, { body: "Moderate me" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: created.id } });
+  await ownerActor.mutate("post", `${path}/${created.id}/moderation`,
+    { expectedVersion: 1, reason: "Synthetic reason" }).expect(200);
+  expect(JSON.stringify(event.payload)).not.toContain("Synthetic reason");
+  await notificationWorker.process({ organizationId: scope.organizationId, eventId: event.id, version: 1 });
+  expect(await db.notification.count({ where: { sourceEventId: event.id } })).toBe(0);
+});
+
+it.each(["grant", "membership", "account"] as const)("suppresses a targeted recipient after %s revocation", async kind => {
+  const { scope, path, task, member, ownerActor } = await setup();
+  const assignee = await member("member");
+  await work.updateTask(owner, scope.organizationId, scope.projectId, task.id, task.version,
+    { assigneeId: assignee.membership.id });
+  const comment = (await ownerActor.mutate("post", path, { body: "Revalidate" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: comment.id } });
+  expect(await db.notificationTarget.count({ where: { sourceEventId: event.id } })).toBe(1);
+  if (kind === "grant") await db.projectMembership.updateMany({ where: { organizationId: scope.organizationId,
+    projectId: scope.projectId, memberId: assignee.membership.id, endedAt: null }, data: { endedAt: new Date() } });
+  if (kind === "membership") await db.membership.update({ where: { id: assignee.membership.id },
+    data: { removedAt: new Date() } });
+  if (kind === "account") await db.user.update({ where: { id: assignee.membership.userId },
+    data: { disabledAt: new Date() } });
+  expect(await notificationWorker.process({ organizationId: scope.organizationId, eventId: event.id, version: 1 }))
+    .toBe("completed");
+  expect(await db.notification.count({ where: { sourceEventId: event.id } })).toBe(0);
+  expect((await db.notificationTarget.findFirstOrThrow({ where: { sourceEventId: event.id } })).state).toBe("suppressed");
+});
+
+it("retains only the original assignee target and supports inbox read and dismiss", async () => {
+  const { scope, path, task, member, ownerActor } = await setup();
+  const original = await member("member"), replacement = await member("member");
+  await work.updateTask(owner, scope.organizationId, scope.projectId, task.id, task.version,
+    { assigneeId: original.membership.id });
+  const comment = (await ownerActor.mutate("post", path, { body: "Assignment changed" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: comment.id } });
+  await work.updateTask(owner, scope.organizationId, scope.projectId, task.id, task.version + 1,
+    { assigneeId: replacement.membership.id });
+  await notificationWorker.process({ organizationId: scope.organizationId, eventId: event.id, version: 1 });
+  expect((await db.notification.findMany({ where: { sourceEventId: event.id } })).map(row => row.recipientId))
+    .toEqual([original.membership.id]);
+  expect((await inbox.unreadCount(original.membership.userId, scope.organizationId)).count).toBe(1);
+  const listed = await inbox.list(original.membership.userId, scope.organizationId, undefined, 20);
+  const item = listed.data.find(row => row.kind === "task_comment.created");
+  expect(item).toMatchObject({ projectId: scope.projectId, taskId: task.id });
+  if (!item) throw new Error("Missing comment notification");
+  await inbox.mark(original.membership.userId, scope.organizationId, item.id, "read");
+  expect((await inbox.unreadCount(original.membership.userId, scope.organizationId)).count).toBe(0);
+  await inbox.mark(original.membership.userId, scope.organizationId, item.id, "dismiss");
+  expect((await inbox.list(original.membership.userId, scope.organizationId, undefined, 20)).data).toEqual([]);
+});
+
+it("rejects foreign and cross-project comment event sources and targets", async () => {
+  const { scope, path, member, ownerActor } = await setup();
+  const author = await member("member");
+  const comment = (await ownerActor.mutate("post", path, { body: "Source scope" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: comment.id } });
+  const wrongProject = await projects.createProject(owner, scope.organizationId, `X-${randomUUID().slice(0, 8)}`,
+    "Other project", "setup");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    async function rejected(sql: string, args: unknown[], code: string) {
+      await client.query("SAVEPOINT rejected_event");
+      await expect(client.query(sql, args)).rejects.toMatchObject({ code });
+      await client.query("ROLLBACK TO SAVEPOINT rejected_event");
+    }
+    const insert = `INSERT INTO outbox_events(organization_id,comment_id,kind,payload)
+      VALUES($1,$2,'task_comment.created',$3::jsonb)`;
+    await rejected(insert, [foreignOrg, comment.id, JSON.stringify(event.payload)], "23514");
+    await rejected(insert, [scope.organizationId, comment.id,
+      JSON.stringify({ ...event.payload as object, projectId: wrongProject.id })], "23514");
+    await rejected(`INSERT INTO notification_targets(organization_id,source_event_id,recipient_id)
+      VALUES($1,$2,$3)`, [foreignOrg, event.id, author.membership.id], "23503");
+  } finally { await client.query("ROLLBACK"); client.release(); }
+});
+
+it("delivers a subtask comment through its scoped event source", async () => {
+  const { scope, task, taskInput, member, ownerMembership } = await setup();
+  const author = await member("member");
+  const subtask = await work.createTask(owner, scope.organizationId, scope.projectId,
+    { ...taskInput, parentId: task.id });
+  const subtaskPath = `/api/v1/organizations/${scope.organizationId}/projects/${scope.projectId}/tasks/${subtask.id}/comments`;
+  const comment = (await author.mutate("post", subtaskPath, { body: "Subtask comment" }).expect(201)).body.comment;
+  const event = await db.outboxEvent.findFirstOrThrow({ where: { commentId: comment.id } });
+  expect(event.payload).toMatchObject({ taskId: subtask.id, projectId: scope.projectId });
+  await notificationWorker.process({ organizationId: scope.organizationId, eventId: event.id, version: 1 });
+  expect((await db.notification.findMany({ where: { sourceEventId: event.id } })).map(row => row.recipientId))
+    .toEqual([ownerMembership.id]);
+  expect((await inbox.list(owner, scope.organizationId, undefined, 20)).data)
+    .toContainEqual(expect.objectContaining({ kind: "task_comment.created", taskId: subtask.id }));
 });
 
 it("enforces scoped foreign keys, lifecycle constraints and immutable author and deletion state in PostgreSQL", async () => {

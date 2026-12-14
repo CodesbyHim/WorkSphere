@@ -9,6 +9,7 @@ type Notification = { id: string; kind: string; createdAt: string; readAt: strin
 type Page = { data: Notification[]; nextCursor: string | null };
 const notificationLabels: Record<string, string> = {
   "task.status_changed": "Task status changed",
+  "task_comment.created": "New comment added to a task",
   "task.due_today": "Task due today",
   "task.overdue": "Task overdue",
 };

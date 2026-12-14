@@ -87,7 +87,7 @@ Task detail refetches after relevant hints and refreshes activity when the accep
 
 The inbox shows 20 rows per page. Task lists retain the earlier 20-row cap. During an SSE outage, views may be stale until reconnection or the next reconciliation. Rejected notification links are handled by the authorized task page.
 
-Task and subtask comments use a 25-row infinite query keyed by session generation, organization, project, task and page size. The UI deduplicates rows and retains requested pages during scoped realtime reconciliation. It shows plain text with preserved line breaks. Comment authors with current write access edit or delete their own active comments; owners can moderate another author. Auditors see only the timeline. Comment drafts and reviewed comment versions are separate from the task editor. A stale edit keeps its draft and requires explicit review of the latest authorized state. Comment notifications are not yet delivered.
+Task and subtask comments use a 25-row infinite query keyed by session generation, organization, project, task and page size. The UI deduplicates rows and retains requested pages during scoped realtime reconciliation. It shows plain text with preserved line breaks. Comment authors with current write access edit or delete their own active comments; owners can moderate another author. Auditors see only the timeline. Comment drafts and reviewed comment versions are separate from the task editor. A stale edit keeps its draft and requires explicit review of the latest authorized state. Eligible creators and assignees see a generic new-comment label in the existing inbox, with navigation to the authorized task or subtask and no body preview.
 
 ## Configuration
 

@@ -126,7 +126,7 @@ Access JWTs use pinned `jose` 6.2.18, HS256 only, a separate random 32-byte-or-l
 
 ## Implemented relationships
 
-This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all six migrations. Migration six adds [task comment storage and its scoped API](task-comments.md).
+This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all seven migrations. Migration six adds [task comment storage and its scoped API](task-comments.md), and migration seven adds its durable notification source.
 
 ```mermaid
 erDiagram
@@ -153,7 +153,7 @@ erDiagram
 
 Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
 
-Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members with explicit grants can update the status of their assigned tasks. Comments and uploads are pending. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Migration 4 provides durable notification targets. The notification worker processes those targets.
+Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members with explicit grants can update the status of their assigned tasks. Task comments are implemented; uploads are pending. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Migration 4 provides durable notification targets. The notification worker processes those targets.
 
 ## Milestones, tasks, activity and outbox (migration 3)
 
@@ -244,6 +244,8 @@ The isolated upgrade check deploys migrations 1–3, seeds synthetic records, sn
 The restricted test writer gains SELECT/INSERT/UPDATE on the two new tables but no DELETE. Opt-in services implement runtime authorization, recipient revalidation, service authentication, scoped result access, and queue fencing.
 
 ## Author, deploy and test a migration
+
+Migration seven, `20261213110000_comment_notifications`, is a forward-only extension. It gives `task_comments` a tenant-qualified unique key and `outbox_events` a nullable `comment_id` with a matching foreign key and unique `(organization_id,comment_id,kind)` event source. The source check permits exactly one of activity, reminder occurrence or comment, and the immutable-source trigger includes `comment_id`. An insert trigger checks the comment author, project and task identifiers in the minimal payload against the scoped comment. The notification kind check admits `task_comment.created`; its source trigger verifies the matching comment event. Existing event, target, notification and lifecycle identities remain intact. All seven migrations applied to disposable PostgreSQL; the persistent development ledger was not changed.
 
 Use a dedicated local PostgreSQL 17 cluster with fresh storage on a separate loopback port. Provision empty databases named `worksphere_verify`, `worksphere_shadow` and `worksphere_test`. For example, with an isolated PostgreSQL container named `worksphere-schema-check` and its local administrative login `postgres`, run the following once after it is ready.
 

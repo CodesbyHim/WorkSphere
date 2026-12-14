@@ -19,9 +19,7 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     }
     let closed = false;
     let checking = false;
-    let pendingAccess: Invalidation | undefined;
-    let pendingTeams: Invalidation | undefined;
-    let pendingMilestones: Invalidation | undefined;
+    const pending = new Map<string, Invalidation>();
     const activeMembership = async () => {
       await sessions.authenticate(token);
       return prisma.membership.findFirst({ where: { organizationId, userId: auth.identity.id,
@@ -31,9 +29,9 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
     const onMessage = (message: Invalidation) => {
       if (closed || message.organizationId !== organizationId) return;
       if (checking) {
-        if (message.type === "access.changed") pendingAccess = message;
-        if (message.type === "teams.changed") pendingTeams = message;
-        if (message.type === "milestones.changed") pendingMilestones = message;
+        const key = `${message.type}:${"projectId" in message ? message.projectId : ""}:${"taskId" in message ? message.taskId : ""}:${"recipientId" in message ? message.recipientId : ""}`;
+        if (message.type === "access.changed") { pending.clear(); pending.set(key, message); }
+        else if (pending.has(key) || pending.size < 32) pending.set(key, message);
         return;
       }
       checking = true;
@@ -60,11 +58,8 @@ export function createStreams(prisma: PrismaClient, sessions: Session, config: A
           write(`event: invalidate\ndata: ${JSON.stringify(message)}\n\n`);
         } catch { close(); } finally {
           checking = false;
-          const queued = pendingAccess ?? pendingTeams ?? pendingMilestones;
-          if (queued === pendingAccess) pendingAccess = undefined;
-          else if (queued === pendingTeams) pendingTeams = undefined;
-          else pendingMilestones = undefined;
-          if (queued) onMessage(queued);
+          const next = pending.entries().next().value;
+          if (next) { pending.delete(next[0]); onMessage(next[1]); }
         }
       })();
     };

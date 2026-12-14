@@ -5,6 +5,7 @@ export type ClaimedEvent = {
   organizationId: string;
   activityId: string | null;
   reminderOccurrenceId?: string | null;
+  commentId?: string | null;
   kind: string;
   payloadVersion: number;
   payload: unknown;
@@ -48,6 +49,7 @@ export function createOutboxRepository(pool: Pick<Pool, "query">) {
         FROM candidates WHERE event.id = candidates.id
         RETURNING event.id, organization_id AS "organizationId", activity_id AS "activityId",
           reminder_occurrence_id AS "reminderOccurrenceId",
+          comment_id AS "commentId",
           kind, payload_version AS "payloadVersion", payload, attempts, lease_token AS "leaseToken"
       `, [batchSize, leaseMs]);
       return result.rows;
