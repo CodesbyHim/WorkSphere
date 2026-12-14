@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, auth, type User } from "@/lib/auth-client";
 import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
-import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, withdrawAuditQueries } from "./workspace-query";
+import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
 
@@ -114,6 +114,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
       { href: `${organizationPath}/teams`, label: "Teams" },
     ] : []),
     ...(role === "owner" && !switching ? [
+      { href: `${organizationPath}/project-administration`, label: "Project administration" },
       { href: `${organizationPath}/audit`, label: "Audit history" },
       { href: `${organizationPath}/settings`, label: "Organization management" },
       { href: `${organizationPath}/members`, label: "Members" },
@@ -172,7 +173,11 @@ function AccessReconciliation({ organizationId, reconcile }: { organizationId: s
   useLiveHint(useCallback(hint => {
     if (!organizationId || hint.organizationId !== organizationId) return;
     if (hint.type === "reconcile") reconcile();
-    if (hint.type === "access.changed") void withdrawAuditQueries(client, session, organizationId);
+    if (hint.type === "access.changed") {
+      void withdrawAuditQueries(client, session, organizationId);
+      const queryKey = [...workspaceKeys.administration(session, organizationId), "projects"];
+      void client.cancelQueries({ queryKey }).then(() => client.resetQueries({ queryKey }));
+    }
     if (hint.type === "teams.changed") void invalidateTeamQueries(client, session, organizationId);
   }, [client, organizationId, reconcile, session]));
   return null;

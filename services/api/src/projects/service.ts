@@ -188,6 +188,24 @@ export function createProjectService(db: PrismaClient) {
       });
     },
     async createProject(user:string,org:string,projectKey:string,title:string,req:string) {try{return await db.$transaction(async tx=>{const a=await lockedActor(tx,user,org,undefined,"projects.create");const p=await tx.project.create({data:{organizationId:org,projectKey:key(projectKey),title:title.trim()},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});await tx.projectMembership.create({data:{organizationId:org,projectId:p.id,memberId:a.id}});await audit(tx,org,a.id,user,req,"project.created","project",p.id,{projectKey:p.projectKey,title:p.title,creatorGranted:true});return p;});}catch(e){if((e as {code?:string}).code==="P2002")throw conflict();throw e;}},
+    async administration(user: string, org: string, { after, limit, search }: DirectoryPage) {
+      const rows = await db.$transaction(async tx => {
+        const a = await actor(tx, user, org, "project_grants.manage");
+        const projects = await tx.project.findMany({
+          where: { organizationId: org, organization: visibleOrganization(user, "owner"),
+            id: { gt: after }, ...(search && { title: contains(search) }) },
+          orderBy: { id: "asc" }, take: limit + 1,
+          select: { id: true, title: true, archivedAt: true, memberships: {
+            where: { organizationId: org, memberId: a.id, endedAt: null, member: { removedAt: null, user: { disabledAt: null } } },
+            select: { memberId: true },
+          } },
+        });
+        return projects.map(({ memberships, ...p }) => ({ ...p, hasActiveGrant: memberships.length > 0 }));
+      }, { isolationLevel: "RepeatableRead" });
+      // Match audit readers: discard snapshots if current administrative authority was lost.
+      await actor(db, user, org, "project_grants.manage");
+      return rows;
+    },
     async listProjects(user:string,org:string,cursor?:string,limit=50) {const a=await actor(db,user,org);return db.project.findMany({where:{organizationId:org,archivedAt:null,memberships:{some:{organizationId:org,memberId:a.id,endedAt:null,member:{removedAt:null}}}},orderBy:{id:"asc"},take:limit+1,...(cursor?{skip:1,cursor:{id:cursor}}:{}),select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});},
     async getProject(user:string,org:string,id:string) {const a=await actor(db,user,org);const p=await db.project.findFirst({where:{organizationId:org,id,archivedAt:null,memberships:{some:{organizationId:org,memberId:a.id,endedAt:null,member:{removedAt:null}}}},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});if(!p)throw missing();return p;},
     async updateProject(user:string,org:string,id:string,changes:{title?:string;archived?:boolean},req:string) {return db.$transaction(async tx=>{await lock(tx,org);const {membership:a,project:p}=await authorizeProjectAccess(tx,user,org,id,changes.archived?"archive":"write");const row=await tx.project.update({where:{id:p.id},data:{...(changes.title?{title:changes.title.trim()}:{}),...(changes.archived?{archivedAt:new Date()}: {})},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true,archivedAt:true}});await audit(tx,org,a.id,user,req,changes.archived?"project.archived":"project.updated","project",id,{...(changes.title?{title:changes.title}:{}),...(changes.archived?{archived:true}:{})});return row;});},

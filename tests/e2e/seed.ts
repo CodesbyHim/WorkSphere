@@ -32,6 +32,11 @@ try {
     { organizationId: administration.id, userId: id(14), role: "auditor" },
     { organizationId: administration.id, userId: id(12), role: "member" },
   ] });
+  await db.project.createMany({ data: [
+    { id: id(850), organizationId: id(1), projectKey: "ACCESS-RECOVERY", title: "Access recovery fixture" },
+    { id: id(851), organizationId: id(1), projectKey: "ARCHIVED-RECOVERY", title: "Archived recovery fixture",
+      createdAt: new Date("2026-01-01"), archivedAt: new Date("2026-02-01") },
+  ] });
   const teamWorkspace = await db.organization.create({ data: {
     id: id(4), name: "Team workspace", slug: "team-workspace",
   } });

@@ -103,7 +103,7 @@ Existing append-only triggers reject ordinary audit UPDATE, DELETE and TRUNCATE.
 
 The frontend consumes `AuditPageResponse`, the exact action inventory and both routes through the existing authenticated proxy. It uses the session/viewer, organization, optional project, normalized exact action and page size in cache identity. Pages are withdrawn on logout/session replacement, tenant changes, demotion, membership loss and grant revocation; focus/reconnect and existing access invalidations reconcile active scope. Continuation resets when filters or scope change. 401/403/404 withdraw stale history and 400 resets an invalid cursor. Unavailable actors and unknown occurrences use safe generic presentation; stored subjects remain non-clickable historical text. No automatic write retry applies to these read-only collections.
 
-Advanced filtering/export, role dashboards, project recovery, platform operations, global disable workflows and consolidated 046D browser verification remain outside this implementation.
+Explicit owner self-grants use the existing project access event and safe projections; see [project administration and recovery](project-administration.md). Advanced filtering/export, role dashboards, platform operations, global disable workflows and consolidated browser verification remain separate work.
 
 ## Local verification
 
