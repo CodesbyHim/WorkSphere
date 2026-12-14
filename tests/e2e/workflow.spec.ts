@@ -247,7 +247,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
     await expect(page.getByRole("heading", { name: "Browser project", exact: true })).toBeVisible();
     await page.getByLabel("Milestone title", { exact: true }).fill("Browser milestone");
     await page.getByRole("button", { name: "Add milestone", exact: true }).click();
-    await expect(page.getByText("Browser milestone", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Browser milestone", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "New task", exact: true }).click();
     await page.getByRole("textbox", { name: "Title", exact: true }).fill("Browser task");
     await page.getByRole("textbox", { name: "Description", exact: true }).fill("Synthetic task notes");
