@@ -112,6 +112,11 @@ try {
     title: "Analytics open without due date", description: "", status: "TODO", priority: "MEDIUM",
     dueOn: null, milestoneId: null, assigneeId: null, parentId: null,
   });
+  await db.auditEvent.createMany({data:Array.from({length:55},(_,index)=>({
+    id:id(1_000+index),organizationId:id(1),actorKind:"member",actorMemberId:id(21),
+    action:"project.updated",subjectType:"project",subjectKey:id(61),requestId:`synthetic-audit-page-${index}`,
+    occurredAt:new Date(Date.now()+index),detail:{ignoredFixtureValue:"not projected"},
+  }))});
 } finally { await db.$disconnect(); }
 }
 void main();

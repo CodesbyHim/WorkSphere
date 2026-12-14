@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, auth, type User } from "@/lib/auth-client";
 import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
-import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider } from "./workspace-query";
+import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, withdrawAuditQueries } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
 
@@ -114,6 +114,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
       { href: `${organizationPath}/teams`, label: "Teams" },
     ] : []),
     ...(role === "owner" && !switching ? [
+      { href: `${organizationPath}/audit`, label: "Audit history" },
       { href: `${organizationPath}/settings`, label: "Organization management" },
       { href: `${organizationPath}/members`, label: "Members" },
       { href: `${organizationPath}/invitations`, label: "Invitations" },
@@ -171,6 +172,7 @@ function AccessReconciliation({ organizationId, reconcile }: { organizationId: s
   useLiveHint(useCallback(hint => {
     if (!organizationId || hint.organizationId !== organizationId) return;
     if (hint.type === "reconcile") reconcile();
+    if (hint.type === "access.changed") void withdrawAuditQueries(client, session, organizationId);
     if (hint.type === "teams.changed") void invalidateTeamQueries(client, session, organizationId);
   }, [client, organizationId, reconcile, session]));
   return null;

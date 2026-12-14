@@ -97,6 +97,14 @@ it("keeps platform administrators without memberships in platform context", asyn
   expect(screen.queryByText("Organization management")).toBeNull();
 });
 
+it("does not add audit navigation for managers or members", async () => {
+  const manager = { ...acme, membership: { ...acme.membership, role: "manager" as const } };
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([manager]) : page());
+  render(<WorkspaceShell user={user}><p>Dashboard</p></WorkspaceShell>);
+  await screen.findByText("Authorized projects");
+  expect(screen.queryByRole("link", { name: "Audit history" })).toBeNull();
+});
+
 it("accepts only an authorized organization preference when switching context", async () => {
   window.localStorage.setItem("worksphere.organization", "unavailable");
   apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([acme, beta]) : page());

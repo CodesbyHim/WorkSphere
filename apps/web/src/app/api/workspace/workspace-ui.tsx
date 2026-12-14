@@ -123,6 +123,7 @@ function ScopedProjectPage({ base, organizationId, projectId, role, membershipId
     </section>
     {role === "owner" && <ProjectAccess base={base} reload={() => { void projectQuery.refetch(); }} />}
     <AnalyticsPanel organizationId={organizationId} projectId={projectId} role={role} />
+    {(role === "owner" || role === "auditor") && <a className="inline-flex rounded-lg border border-stone-300 px-4 py-2 font-medium text-teal-900 hover:bg-stone-50" href={`${base}/audit`}>Project audit history</a>}
     <ProjectTasks base={base} role={role} membershipId={membershipId} />
     <WorkflowRules organizationId={organizationId} projectId={projectId} role={role} />
     <ProjectMilestones base={base} role={role} />

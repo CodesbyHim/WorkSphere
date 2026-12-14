@@ -1,6 +1,19 @@
 # Audit history API
 
-Express and PostgreSQL authorize and serve read-only audit history. The browser audit interface is pending. Task activity remains a separate API with its existing access rules.
+Express and PostgreSQL authorize and serve read-only audit history. The Next.js workspace provides organization history to current owners and project history to current owners or auditors with an explicit active grant. Task activity remains a separate interface with its existing access rules.
+
+## Frontend routes and navigation
+
+- `/api/workspace/organizations/:organizationId/audit` is linked from the owner workspace navigation. It reads the selected organization context and never requests project content to enrich events.
+- `/api/workspace/organizations/:organizationId/projects/:projectId/audit` is linked inside the existing project workspace for owners and auditors. The route first resolves the selected project through the normal authorized project detail endpoint, then reads only that project's audit collection.
+- Managers and members receive no audit navigation. Direct routes show an access-unavailable state. The platform administrator flag alone adds no tenant audit access.
+- Both routes are read-only and remain separate from task activity.
+
+Audit queries use the existing verified session query client. Their keys include user/session generation, organization, optional project, collection, normalized exact action and page size (50). TanStack Query retains loaded pages on ordinary refresh. Continuation uses only the backend signed cursor, resets when the query scope or action changes, and deduplicates by event ID. A failed continuation leaves existing rows visible with an explicit retry. An invalid/expired cursor resets the active query to its first page. The collection is not an immutable snapshot; inserts and late commits can affect traversal.
+
+Supported comment and milestone SSE invalidations reconcile visible audit pages. Existing `access.changed` notifications immediately cancel and evict audit queries for that organization, then active routes re-read current authority. Owner demotion also evicts organization audit history when directory reconciliation reports the role change. Project access revocations use the same organization invalidation because the existing event does not identify a project. Focus, reconnect and explicit refresh continue to use existing workspace reconciliation. Other audit-producing changes without a suitable existing SSE signal require explicit refresh; the UI does not claim a fully realtime feed.
+
+The renderer uses a fixed description map for the API's 26 supported actions, neutral fallback text for unknown actions, backend-provided actor labels, and only the explicitly projected role, access-count, accepted-version and changed-field summaries. Subject UUIDs are rendered as non-clickable, wrapping historical references. No raw metadata, comment content, moderation reason, profile lookup, unrestricted backend error, or `dangerouslySetInnerHTML` is used. Standard React escaping applies. The responsive list and full-width filter/load-more controls use keyboard-accessible native controls and wrapping identifiers.
 
 ## Contracts and access
 
@@ -88,9 +101,9 @@ Existing append-only triggers reject ordinary audit UPDATE, DELETE and TRUNCATE.
 
 ## Browser integration prerequisites
 
-The frontend can consume `AuditPageResponse`, the exact action inventory and these two routes through the existing authenticated proxy. Cache keys must include session/viewer, organization, optional project, filter and page size. Purge pages on logout/session replacement, tenant changes, demotion, membership loss and grant revocation; reconcile on focus/reconnect and existing access invalidations. Reset continuation when filters or page size change. Handle 401/403/404 by withdrawing stale history and 400 by resetting the cursor. Render unavailable actors and generic unknown occurrences; treat stored subjects as text unless current content authorization independently permits navigation. No automatic write retry is relevant to these read-only collections.
+The frontend consumes `AuditPageResponse`, the exact action inventory and both routes through the existing authenticated proxy. It uses the session/viewer, organization, optional project, normalized exact action and page size in cache identity. Pages are withdrawn on logout/session replacement, tenant changes, demotion, membership loss and grant revocation; focus/reconnect and existing access invalidations reconcile active scope. Continuation resets when filters or scope change. 401/403/404 withdraw stale history and 400 resets an invalid cursor. Unavailable actors and unknown occurrences use safe generic presentation; stored subjects remain non-clickable historical text. No automatic write retry applies to these read-only collections.
 
-Audit UI, advanced filtering/export, role dashboards, project recovery, platform operations, global disable workflows and consolidated browser verification remain outside this implementation.
+Advanced filtering/export, role dashboards, project recovery, platform operations, global disable workflows and consolidated 046D browser verification remain outside this implementation.
 
 ## Local verification
 

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/auth-client";
 import { organizationDirectory, organizationProjects } from "./organization-queries";
-import { invalidateWorkspaceQueries, isAccessError, reconcileWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
+import { invalidateWorkspaceQueries, isAccessError, reconcileWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
 
 export type WorkspaceRole = "owner" | "manager" | "member" | "auditor";
 export type Organization = { id: string; name: string; slug: string; createdAt: string };
@@ -106,6 +106,7 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
       if (!current) client.removeQueries({ queryKey: workspaceKeys.organization(session, previous.id) });
       else if (previous.membership?.role === "owner" && current.membership?.role !== "owner") {
         client.removeQueries({ queryKey: workspaceKeys.administration(session, previous.id) });
+        void withdrawAuditQueries(client, session, previous.id);
       }
     }
     previousDirectory.current = results;
