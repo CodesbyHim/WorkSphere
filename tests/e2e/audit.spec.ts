@@ -31,11 +31,19 @@ test("a granted auditor can browse project history but not organization history"
   await expect(page.getByRole("heading",{name:"Project settings updated"}).first()).toBeVisible();
 });
 
-test("manager and platform flag alone do not expose audit navigation or routes",async({page})=>{
-  await login(page,"shared");await expect(page.getByRole("link",{name:"Audit history",exact:true})).toHaveCount(0);
-  await page.goto(`${org}/audit`);await expect(page.getByRole("heading",{name:"Audit history unavailable"})).toBeVisible();
-  await page.getByRole("button",{name:"Sign out"}).click();await login(page,"platform-admin");
-  await expect(page.getByRole("link",{name:"Audit history",exact:true})).toHaveCount(0);
+test("manager and platform flag alone do not expose audit navigation or routes",async({browser})=>{
+  for(const name of ["shared","platform-admin"]){
+    const context=await browser.newContext();
+    try{
+      const page=await context.newPage();await login(page,name);
+      await expect(page.getByRole("link",{name:"Audit history",exact:true})).toHaveCount(0);
+      const response=await page.request.get(`/api/v1/organizations/${orgId}/audit-events`);
+      expect([403,404]).toContain(response.status());
+      if(name==="shared"){
+        await page.goto(`${org}/audit`);await expect(page.getByRole("heading",{name:"Audit history unavailable"})).toBeVisible();
+      }
+    }finally{await context.close();}
+  }
 });
 
 test("owner demotion withdraws open organization audit history after access reconciliation",async({page,context})=>{

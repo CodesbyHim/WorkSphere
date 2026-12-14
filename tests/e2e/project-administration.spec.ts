@@ -43,19 +43,23 @@ test("owner discovers inaccessible projects and explicitly recovers ordinary acc
   await expect(page.getByRole("heading", { name: "Project access granted" }).first()).toBeVisible();
   await expect(page.getByText(projectId, { exact: false }).first()).toBeVisible();
 });
-test("non-owners and platform flag alone have no project administration navigation or direct access", async ({ page }) => {
-  for (const name of ["shared", "auditor", "platform-admin"]) {
-    await login(page, name);
-    await page.goto(org);
-    await expect(page.getByRole("link", { name: "Project administration", exact: true })).toHaveCount(0);
-    const response = await page.request.get(`/api/v1/organizations/${orgId}/projects/administration`);
-    expect([403, 404]).toContain(response.status());
-    await page.goto(`${org}/project-administration`);
-    await expect(page.getByRole("heading", { name: "Project administration", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Grant myself access/ })).toHaveCount(0);
-    await page.getByRole("button", { name: "Sign out" }).click();
+test("non-owners and platform flag alone have no project administration navigation or direct access", async ({ browser }) => {
+  for (const name of ["shared", "assigned", "auditor", "platform-admin"]) {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await login(page, name);
+      await page.goto(org);
+      await expect(page.getByRole("link", { name: "Project administration", exact: true })).toHaveCount(0);
+      const response = await page.request.get(`/api/v1/organizations/${orgId}/projects/administration`);
+      expect([403, 404]).toContain(response.status());
+      await page.goto(`${org}/project-administration`);
+      await expect(page.getByRole("heading", { name: "Project administration", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Grant myself access/ })).toHaveCount(0);
+    } finally { await context.close(); }
   }
 });
+
 test("owner demotion withdraws an open project administration directory and its navigation", async ({ page, context }) => {
   await login(page, "transfer-owner");
   const admin = "/api/workspace/organizations/00000000-013b-4000-8000-000000000006";
