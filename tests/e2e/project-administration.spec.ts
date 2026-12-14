@@ -46,6 +46,7 @@ test("owner discovers inaccessible projects and explicitly recovers ordinary acc
 test("non-owners and platform flag alone have no project administration navigation or direct access", async ({ page }) => {
   for (const name of ["shared", "auditor", "platform-admin"]) {
     await login(page, name);
+    await page.goto(org);
     await expect(page.getByRole("link", { name: "Project administration", exact: true })).toHaveCount(0);
     const response = await page.request.get(`/api/v1/organizations/${orgId}/projects/administration`);
     expect([403, 404]).toContain(response.status());
@@ -57,7 +58,7 @@ test("non-owners and platform flag alone have no project administration navigati
 });
 test("owner demotion withdraws an open project administration directory and its navigation", async ({ page, context }) => {
   await login(page, "transfer-owner");
-  const admin = "/api/workspace/organizations/00000000-013b-4000-8000-000000000003";
+  const admin = "/api/workspace/organizations/00000000-013b-4000-8000-000000000006";
   await page.goto(`${admin}/members`);
   const directory = await context.newPage();
   try {

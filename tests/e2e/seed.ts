@@ -32,6 +32,14 @@ try {
     { organizationId: administration.id, userId: id(14), role: "auditor" },
     { organizationId: administration.id, userId: id(12), role: "member" },
   ] });
+  // Independent ownership-transfer tenants prevent cross-file demotion leakage.
+  for (const [number, name] of [[5, "Audit transfer fixture"], [6, "Recovery transfer fixture"]] as const) {
+    await db.organization.create({ data: { id: id(number), name, slug: `transfer-fixture-${number}` } });
+    await db.membership.createMany({ data: [
+      { organizationId: id(number), userId: transferOwner.id, role: "owner" },
+      { organizationId: id(number), userId: id(11), role: "owner" },
+    ] });
+  }
   // Platform identity remains independent from tenant membership and grants.
   await db.user.create({ data: {
     id: id(17), normalizedEmail: "platform-member@example.test", displayName: "Platform member", passwordHash,

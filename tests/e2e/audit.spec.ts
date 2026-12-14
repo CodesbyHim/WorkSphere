@@ -39,10 +39,10 @@ test("manager and platform flag alone do not expose audit navigation or routes",
 });
 
 test("owner demotion withdraws open organization audit history after access reconciliation",async({page,context})=>{
-  await login(page,"transfer-owner");await page.goto(`${workspace}/organizations/00000000-013b-4000-8000-000000000003/members`);
+  await login(page,"transfer-owner");await page.goto(`${workspace}/organizations/00000000-013b-4000-8000-000000000005/members`);
   const auditTab=await context.newPage();
-  const admin="/api/workspace/organizations/00000000-013b-4000-8000-000000000003";
-  const eventStream=auditTab.waitForResponse(response=>response.url().endsWith("/organizations/00000000-013b-4000-8000-000000000003/events")&&response.ok());
+  const admin="/api/workspace/organizations/00000000-013b-4000-8000-000000000005";
+  const eventStream=auditTab.waitForResponse(response=>response.url().endsWith("/organizations/00000000-013b-4000-8000-000000000005/events")&&response.ok());
   await auditTab.goto(`${admin}/audit`);await eventStream;await expect(auditTab.getByText("Organization audit history",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Transfer ownership to cobalt-owner"}).click();
   const dialog=page.getByRole("dialog",{name:"Transfer ownership"});await dialog.getByLabel("Current password").fill(process.env.E2E_PASSWORD!);
