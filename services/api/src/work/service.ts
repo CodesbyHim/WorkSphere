@@ -65,11 +65,14 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
         actor:actorMember&&!actorMember.removedAt&&!actorMember.user.disabledAt?{displayName:actorMember.user.displayName}:null,
         delta:Object.fromEntries(Object.entries(delta as Record<string,unknown>).filter(([key])=>allowed.has(key)))}));
     },
-    async createMilestone(user: string, org: string, project: string, title: string, dueOn: Date | null) {
+    async createMilestone(user: string, org: string, project: string, title: string, dueOn: Date | null, requestId = "milestone-service") {
       const milestone = await db.$transaction(async tx => {
         await lockOrganization(tx, org);
-        const { project: p } = await writeAccess(tx, user, org, project);
-        return tx.milestone.create({ data: { organizationId: org, projectId: p.id, title, dueOn }, select: milestoneFields });
+        const { project: p, membership } = await writeAccess(tx, user, org, project);
+        const row = await tx.milestone.create({ data: { organizationId: org, projectId: p.id, title, dueOn }, select: milestoneFields });
+        await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
+          requestId, action: "milestone.created", subjectType: "milestone", subjectKey: row.id, detail: { projectId: p.id } } });
+        return row;
       });
       publish?.({ version: 1, type: "milestones.changed", organizationId: org, projectId: project });
       return milestone;
@@ -89,15 +92,19 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       if (!row) throw missing();
       return row;
     },
-    async updateMilestone(user: string, org: string, project: string, id: string, changes: { title?: string; dueOn?: Date | null }) {
+    async updateMilestone(user: string, org: string, project: string, id: string, changes: { title?: string; dueOn?: Date | null }, requestId = "milestone-service") {
       const milestone = await db.$transaction(async tx => {
         await lockOrganization(tx, org);
-        const { project: p } = await writeAccess(tx, user, org, project);
+        const { project: p, membership } = await writeAccess(tx, user, org, project);
         const old = await tx.milestone.findFirst({
           where: { organizationId: org, projectId: p.id, id, archivedAt: null }, select: { id: true },
         });
         if (!old) throw missing();
-        return tx.milestone.update({ where: { id: old.id }, data: changes, select: milestoneFields });
+        const row = await tx.milestone.update({ where: { id: old.id }, data: changes, select: milestoneFields });
+        await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
+          requestId, action: "milestone.updated", subjectType: "milestone", subjectKey: row.id,
+          detail: { projectId: p.id, changedFields: Object.keys(changes).filter(key => key === "title" || key === "dueOn") } } });
+        return row;
       });
       publish?.({ version: 1, type: "milestones.changed", organizationId: org, projectId: project });
       return milestone;
