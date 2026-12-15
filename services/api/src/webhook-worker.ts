@@ -38,6 +38,7 @@ async function main() {
       await sleep(30_000, undefined, { signal: stop.signal }).catch(() => {});
     }
   })();
+  await worker.waitUntilReady();
   console.log("WEBHOOK_WORKER_STARTED");
   try { await worker.run(); }
   finally {

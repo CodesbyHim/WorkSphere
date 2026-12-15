@@ -37,6 +37,7 @@ async function main() {
   process.on("SIGTERM", shutdown);
   if (process.platform === "win32") process.on("SIGBREAK", shutdown);
 
+  await pool.query("SELECT 1");
   console.log("OUTBOX_DISPATCHER_STARTED");
   try {
     await dispatcher.run(stop.signal);

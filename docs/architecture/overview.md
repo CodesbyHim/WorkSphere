@@ -89,7 +89,7 @@ flowchart LR
 | Redis | Rate-limit buckets, queue delivery, and best-effort live hints. Recovery of unfinished work uses PostgreSQL. |
 | `services/analytics` | FastAPI calculates metrics from scoped inputs. The CLI processes supplied exports independently of the HTTP service and PostgreSQL. |
 
-Local Compose separates the web-facing and infrastructure bridges. Public TLS and reverse proxy configuration, provider email and webhooks, private object storage, and application report jobs remain future work.
+Local Compose separates the web-facing and infrastructure bridges. Mailpit/RustFS support local email and private object storage; Resend and private S3-compatible storage (verified with Supabase; R2 supported but not hosted-verified) provide external adapters. Signed Resend callbacks use the dedicated webhook worker. Public production TLS/reverse proxy deployment, monitoring, backup/restore and release evidence remain future work.
 
 ## One task update
 
