@@ -12,6 +12,7 @@ import { WorkTaskList, workLink } from "./project-task-collections";
 import { useProjectWorkKey, useProjectWorkLive, useWorkReference, type Milestone } from "./project-work-queries";
 import { reconcileWorkspaceQueries, isAccessError } from "./workspace-query";
 import { TaskComments } from "./task-comments";
+import { TaskAttachments } from "./task-attachments";
 
 type Membership = OrganizationAccess["membership"];
 type Draft = { baseline: Task; values: TaskValues };
@@ -294,6 +295,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       empty="No subtasks yet." action={mode === "all" &&
         <a className={workLink} href={`/api/workspace/${path}/subtasks/new`}>New subtask</a>} />}
     <TaskComments organizationId={organizationId} projectId={projectId} taskId={taskId} membership={membership} />
+    <TaskAttachments base={base} taskId={taskId} membership={membership} />
     <TaskActivity key={`${path}:${task.version}`} path={path} />
   </div>;
 }

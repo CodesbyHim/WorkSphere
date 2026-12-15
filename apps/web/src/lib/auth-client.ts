@@ -175,6 +175,51 @@ export async function apiRequest<T>(path: string, method: Method = "GET", body?:
   }
 }
 
+export async function apiUpload<T>(path: string, file: File, filename: string, contentType: string,
+  options: { signal?: AbortSignal } = {}): Promise<T> {
+  if (signingOut) throw new ApiError(401, "SESSION_ENDED");
+  assertWorkspaceSession();
+  const started = generation;
+  const csrf = workspaceSession ? workspaceSession.csrf : csrfToken();
+  const { signal } = options;
+  const requestSignal = signal ? AbortSignal.any([sessionRequests.signal, signal]) : sessionRequests.signal;
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/${path}`, {
+      method: "POST", credentials: "include", cache: "no-store",
+      headers: { Accept: "application/json", "Content-Type": "application/octet-stream",
+        "X-Attachment-Filename": filename, "X-Attachment-Media-Type": contentType,
+        ...(csrf ? { "X-CSRF-Token": csrf } : {}) },
+      body: file, signal: AbortSignal.any([requestSignal, AbortSignal.timeout(30_000)]),
+    });
+  } catch {
+    assertGeneration(started);
+    assertWorkspaceSession();
+    signal?.throwIfAborted();
+    throw new ApiError(0, "NETWORK_ERROR");
+  }
+  assertGeneration(started);
+  assertWorkspaceSession();
+  signal?.throwIfAborted();
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const error = payload?.error;
+    const failure = new ApiError(response.status, typeof error?.code === "string" ? error.code : "API_ERROR",
+      typeof error?.requestId === "string" ? error.requestId : response.headers.get("x-request-id") ?? undefined);
+    if (failure.status === 401 && failure.code !== "SESSION_ENDED") {
+      try { await refresh(started, csrf); }
+      catch (refreshError) {
+        assertGeneration(started); assertWorkspaceSession(); signal?.throwIfAborted();
+        if (refreshError instanceof ApiError && refreshError.status === 401) announceSessionChange("expired");
+        throw refreshError;
+      }
+      assertGeneration(started); assertWorkspaceSession(); signal?.throwIfAborted();
+    }
+    throw failure;
+  }
+  return response.json() as Promise<T>;
+}
+
 export const auth = {
   login: async (email: string, password: string) => {
     const started = generation;
