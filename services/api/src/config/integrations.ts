@@ -21,7 +21,7 @@ const base = z.object({
   INVITATION_VERIFICATION_MODE: z.enum(["legacy", "email"]).default("legacy"),
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
-  OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2"]).default("disabled"),
+  OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2", "supabase"]).default("disabled"),
   OBJECT_STORAGE_ENDPOINT: url(/^https?$/).optional(),
   OBJECT_STORAGE_REGION: z.string().trim().min(1).max(64).optional(),
   OBJECT_STORAGE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
@@ -79,7 +79,7 @@ const base = z.object({
       !config.OBJECT_STORAGE_BUCKET || !config.OBJECT_STORAGE_ACCESS_KEY_ID || !config.OBJECT_STORAGE_SECRET_ACCESS_KEY)) {
     ctx.addIssue({ code: "custom", path: ["OBJECT_STORAGE_ENDPOINT"], message: "Endpoint, region, bucket and credentials are required for object storage." });
   }
-  if (config.OBJECT_STORAGE_PROVIDER === "r2" && config.OBJECT_STORAGE_ENDPOINT && !/^https:\/\//.test(config.OBJECT_STORAGE_ENDPOINT)) {
+  if (["r2", "supabase"].includes(config.OBJECT_STORAGE_PROVIDER) && config.OBJECT_STORAGE_ENDPOINT && !/^https:\/\//.test(config.OBJECT_STORAGE_ENDPOINT)) {
     ctx.addIssue({ code: "custom", path: ["OBJECT_STORAGE_ENDPOINT"], message: "Hosted object storage requires HTTPS." });
   }
   if (config.NODE_ENV === "production") {
@@ -89,8 +89,8 @@ const base = z.object({
     if (config.EMAIL_PROVIDER === "mailpit" || config.OBJECT_STORAGE_PROVIDER === "rustfs") {
       ctx.addIssue({ code: "custom", path: ["EMAIL_PROVIDER"], message: "Development-only providers are forbidden in production." });
     }
-    if (config.INTEGRATIONS_ENABLED && (config.EMAIL_PROVIDER !== "resend" || config.OBJECT_STORAGE_PROVIDER !== "r2" || config.INVITATION_VERIFICATION_MODE !== "email")) {
-      ctx.addIssue({ code: "custom", path: ["INTEGRATIONS_ENABLED"], message: "Production integrations require Resend, R2 and email invitation verification." });
+    if (config.INTEGRATIONS_ENABLED && (config.EMAIL_PROVIDER !== "resend" || !["r2", "supabase"].includes(config.OBJECT_STORAGE_PROVIDER) || config.INVITATION_VERIFICATION_MODE !== "email")) {
+      ctx.addIssue({ code: "custom", path: ["INTEGRATIONS_ENABLED"], message: "Production integrations require Resend, hosted S3 storage and email invitation verification." });
     }
     if (enabled && config.FRONTEND_ORIGIN && !config.FRONTEND_ORIGIN.startsWith("https://")) {
       ctx.addIssue({ code: "custom", path: ["FRONTEND_ORIGIN"], message: "Production frontend origin must use HTTPS." });

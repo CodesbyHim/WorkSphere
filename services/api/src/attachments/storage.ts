@@ -28,7 +28,8 @@ export function createObjectStorage(config: IntegrationEnvironment): ObjectStora
   return {
     async put(key, path, metadata) {
       await bounded(async signal => { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: createReadStream(path),
-        ContentLength: metadata.size, ContentType: metadata.contentType, ChecksumSHA256: Buffer.from(metadata.checksum, "hex").toString("base64"),
+        ContentLength: metadata.size, ContentType: metadata.contentType,
+        ...(config.OBJECT_STORAGE_PROVIDER === "supabase" ? {} : { ChecksumSHA256: Buffer.from(metadata.checksum, "hex").toString("base64") }),
         Metadata: { sha256: metadata.checksum } }), { abortSignal: signal }); });
     },
     async head(key) {

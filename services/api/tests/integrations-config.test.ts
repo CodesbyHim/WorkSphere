@@ -18,6 +18,10 @@ const production = {
   OBJECT_STORAGE_ENDPOINT: "https://account.r2.cloudflarestorage.com", OBJECT_STORAGE_BUCKET: "worksphere",
   OBJECT_STORAGE_ACCESS_KEY_ID: "synthetic-r2-access", OBJECT_STORAGE_SECRET_ACCESS_KEY: "synthetic-r2-secret-placeholder",
 };
+const productionSupabase = {
+  ...production, OBJECT_STORAGE_PROVIDER: "supabase",
+  OBJECT_STORAGE_ENDPOINT: "https://project-ref.storage.supabase.co/storage/v1/s3",
+};
 const invalidConfigurations: Array<[string, Record<string, string | undefined>]> = [
   ["frontend origin with a path", { ...local, FRONTEND_ORIGIN: "http://127.0.0.1:3000/untrusted" }],
   ["email mode without a provider", { INVITATION_VERIFICATION_MODE: "email" }],
@@ -29,6 +33,7 @@ const invalidConfigurations: Array<[string, Record<string, string | undefined>]>
   ["manual production provisioning", { ...production, AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true" }],
   ["production Mailpit", { ...production, EMAIL_PROVIDER: "mailpit", RESEND_API_KEY: undefined, RESEND_WEBHOOK_SIGNING_SECRET: undefined }],
   ["insecure production storage", { ...production, OBJECT_STORAGE_ENDPOINT: "http://insecure.example.com" }],
+  ["insecure production Supabase storage", { ...productionSupabase, OBJECT_STORAGE_ENDPOINT: "http://project-ref.storage.supabase.co/storage/v1/s3" }],
   ["untrusted email origin", { ...local, AUTH_TRUSTED_ORIGIN: "http://127.0.0.1:3001" }],
   ["insecure production auth origin", { ...production, AUTH_TRUSTED_ORIGIN: "http://app.example.com" }],
   ["oversize attachment setting", { ...local, ATTACHMENT_MAX_BYTES: "10485761" }],
@@ -48,6 +53,10 @@ describe("integration environment", () => {
 
   it("accepts complete secure production settings", () => {
     expect(parseIntegrationEnvironment(production).success).toBe(true);
+  });
+
+  it("accepts Supabase hosted S3 storage for production integrations", () => {
+    expect(parseIntegrationEnvironment(productionSupabase).success).toBe(true);
   });
 
   it("allows production to keep all integrations disabled without requiring new integration settings", () => {
