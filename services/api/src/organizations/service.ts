@@ -25,7 +25,18 @@ const invitationFields = {
   createdAt: true, expiresAt: true, resolvedAt: true, verificationMode: true,
   inviter: { select: { id: true, role: true, removedAt: true, user: { select: { displayName: true, disabledAt: true } } } },
 } satisfies Prisma.InvitationSelect;
+const invitationDirectoryFields = {
+  ...invitationFields,
+  emailDeliveries: { select: { state: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 1 },
+} satisfies Prisma.InvitationSelect;
 type Invitation = Prisma.InvitationGetPayload<{ select: typeof invitationFields }>;
+
+function emailDeliveryStatus(state?: string) {
+  if (!state) return null;
+  if (state === "pending" || state === "sending") return "queued";
+  if (state === "unknown") return "uncertain";
+  return state;
+}
 
 function invitationState(row: Invitation, now: Date) {
   if (row.state !== "pending") return row.state;
@@ -266,10 +277,11 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       const rows = await db.invitation.findMany({
         where: { organizationId: id, id: cursor ? { gt: cursor } : undefined,
           organization: { archivedAt: null, memberships: { some: { userId, role: "owner", removedAt: null, user: { disabledAt: null } } } } },
-        orderBy: { id: "asc" }, take: limit + 1, select: invitationFields,
+        orderBy: { id: "asc" }, take: limit + 1, select: invitationDirectoryFields,
       });
       const now = await databaseTime(db);
-      return rows.map(row => invitationView(row, now));
+      return rows.map(row => ({ ...invitationView(row, now),
+        emailDeliveryStatus: emailDeliveryStatus(row.emailDeliveries[0]?.state) }));
     },
     async invite(userId: string, id: string, email: string, role: string, reqId: string, checkLimit?: () => Promise<void>) {
       if (!isInvitableRole(role)) throw new DomainError(400, "INVALID_BODY", "Invitation role is invalid.");

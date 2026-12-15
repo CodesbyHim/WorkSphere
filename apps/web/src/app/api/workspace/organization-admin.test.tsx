@@ -243,3 +243,43 @@ it("reconciles an uncertain invitation write without repeating it or revealing a
   expect(apiRequest.mock.calls.filter(([, method]) => method === "POST")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Copy invitation link" })).toBeNull();
 });
+
+it("handles email invitations without expecting or exposing a bearer token and keeps management owner-only", async () => {
+  const invitation = { id: "invite-email-1", normalizedEmail: "email-recipient@example.test", offeredRole: "member",
+    sponsor: { displayName: "Owner", membershipId: "m-1" }, state: "pending", emailDeliveryStatus: "delivered", createdAt: joinedAt, expiresAt: joinedAt };
+  const currentOrganization = { ...organization, membership: { ...organization.membership, role: owner ? "owner" : "manager" } };
+  apiRequest.mockImplementation(async (path: string, method?: string) => {
+    if (path.startsWith("organizations?")) return page([currentOrganization]);
+    if (path === "organizations/org-1") return { organization: currentOrganization };
+    if (method === "POST") return { invitation, invitationOrigin: "https://workspace.example.test" };
+    if (path.includes("/invitations?")) return page([invitation]);
+    return page([]);
+  });
+  renderWorkspace(<OrganizationInvitations organizationId={organization.id} />);
+  await screen.findByRole("button", { name: "Create invitation" });
+  fireEvent.change(screen.getByLabelText("Recipient email"), { target: { value: "email-recipient@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create invitation" }));
+  expect(await screen.findByText(/Invitation created\. The recipient should receive an email/)).toBeTruthy();
+  expect(await screen.findByText("Delivered")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy invitation link" })).toBeNull();
+});
+
+it("renders sanitized delivery outcomes and the legacy no-delivery state", async () => {
+  const statuses = ["queued", "submitted", "delivered", "failed", "bounced", "uncertain", "cancelled", "compacted", null] as const;
+  const rows = statuses.map((emailDeliveryStatus, index) => ({ id: `invite-${index}`, normalizedEmail: `person${index}@example.test`,
+    offeredRole: "member", state: "pending", emailDeliveryStatus, sponsor: { displayName: "Owner", membershipId: "m-1" },
+    createdAt: joinedAt, expiresAt: joinedAt }));
+  const fallback = apiRequest.getMockImplementation()!;
+  apiRequest.mockImplementation((path: string, ...args) => path.includes("/invitations?") ? page(rows) : fallback(path, ...args));
+  renderWorkspace(<OrganizationInvitations organizationId={organization.id} />);
+  for (const label of ["Email queued", "Accepted by provider", "Delivered", "Failed", "Bounced", "Outcome uncertain", "Cancelled", "History compacted", "No email delivery record"]) {
+    expect(await screen.findByText(label)).toBeTruthy();
+  }
+});
+
+it("does not expose invitation management to a non-owner", async () => {
+  owner = false;
+  renderWorkspace(<OrganizationInvitations organizationId={organization.id} />);
+  expect(await screen.findByText("Organization administration is available to current owners.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Create invitation" })).toBeNull();
+});

@@ -18,6 +18,7 @@ export type OrganizationInvitation = {
   normalizedEmail: string;
   offeredRole: WorkspaceRole;
   state: "pending" | "accepted" | "revoked" | "expired";
+  emailDeliveryStatus: "queued" | "submitted" | "delivered" | "failed" | "bounced" | "uncertain" | "cancelled" | "compacted" | null;
   sponsor: { membershipId: string; displayName: string };
   createdAt: string;
   expiresAt: string;
