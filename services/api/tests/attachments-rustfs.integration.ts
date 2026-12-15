@@ -1,5 +1,4 @@
 import { createHmac, createHash, randomBytes, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import express from "express";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -21,6 +20,7 @@ import { createObjectStorage } from "../src/attachments/storage.js";
 import { createAttachmentCleanup } from "../src/attachments/cleanup.js";
 import { outboxJobId, outboxJobName, attachmentQueueName } from "../src/outbox/contract.js";
 import { Queue } from "bullmq";
+import { startWorker, stopWorker } from "./worker-process.js";
 
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, max: 8 }) });
@@ -185,20 +185,20 @@ it("restarts the actual cleanup worker process and safely redelivers a completed
   const { event, job } = await cleanupJob(item.id);
   const queue = new Queue(attachmentQueueName, { connection: { host: "127.0.0.1", port: Number(process.env.TEST_REDIS_PORT),
     password: process.env.TEST_REDIS_PASSWORD } });
-  const start = () => spawn(process.execPath, ["--import", "tsx", "src/attachment-worker.ts"],
-    { cwd: process.cwd(), env: process.env, stdio: "ignore" });
-  let child = start();
+  const start = () => startWorker("src/attachment-worker.ts", process.cwd(), process.env, "ATTACHMENT_WORKER_STARTED");
+  let child = await start();
   try {
     const queued = await queue.add(outboxJobName, job.data, { jobId: job.id, attempts: 1 });
     for (let n = 0; n < 100; n++) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error("Attachment worker exited before completion");
       if ((await db.outboxEvent.findUniqueOrThrow({ where: { id: event.id } })).state === "completed") break;
       await pause(100);
     }
     expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: event.id } })).state).toBe("completed");
-    child.kill(); child = start();
+    await stopWorker(child); child = await start();
     await queued.retry("completed");
     for (let n = 0; n < 100; n++) { if (await queued.getState() === "completed") break; await pause(100); }
     expect(await queued.getState()).toBe("completed");
     expect(await keys()).not.toContain(item.row.objectKey);
-  } finally { child.kill(); await queue.remove(job.id).catch(() => {}); await queue.close(); }
+  } finally { await stopWorker(child); await queue.remove(job.id).catch(() => {}); await queue.close(); }
 }, 30_000);

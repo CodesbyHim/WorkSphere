@@ -1,5 +1,4 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -23,6 +22,7 @@ import { dispatcherEnvironment } from "../src/outbox/config.js";
 import { createOutboxQueue } from "../src/outbox/queue.js";
 import { createOutboxRepository } from "../src/outbox/repository.js";
 import { createDispatcher } from "../src/outbox/dispatcher.js";
+import { startWorker, stopWorker } from "./worker-process.js";
 
 const url = localDatabase(process.env.TEST_DATABASE_URL, ["worksphere_test"]);
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, max: 8 }) });
@@ -257,7 +257,14 @@ it("dispatches callback outbox work to the dedicated queue and survives redelive
   const data = { organizationId: orgId, eventId: outbox.id, version: 1 as const };
   try {
     const dispatcher = createDispatcher(redisConfig, createOutboxRepository(pool), mainQueue, () => {}, emailQueue, webhookQueue);
-    await dispatcher.tick(new AbortController().signal);
+    // Earlier files can leave eligible work. Drain the bounded snapshot so this event reaches the dispatcher.
+    const eligible = await pool.query<{ count: string }>(`SELECT COUNT(*) AS count FROM outbox_events
+      WHERE (state IN ('pending','dispatched') AND next_attempt_at <= statement_timestamp())
+         OR (state='leased' AND lease_until <= statement_timestamp())`);
+    for (let i = 0; i < Math.ceil(Number(eligible.rows[0].count) / redisConfig.OUTBOX_BATCH_SIZE); i++) {
+      await dispatcher.tick(new AbortController().signal);
+      if (await bull.getJob(outboxJobId(data))) break;
+    }
     expect(await bull.getJob(outboxJobId(data))).toBeDefined();
     await webhooks.process({ name: outboxJobName, id: outboxJobId(data), data });
     await createWebhookRepository(pool, config).process({ name: outboxJobName, id: outboxJobId(data), data });
@@ -283,22 +290,22 @@ it("recovers callback processing across worker process restart and completed-job
     INVITATION_TOKEN_ENCRYPTION_KEYS: config.INVITATION_TOKEN_ENCRYPTION_KEYS,
     INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: config.INVITATION_TOKEN_ENCRYPTION_KEY_VERSION,
     RESEND_API_KEY: config.RESEND_API_KEY, RESEND_WEBHOOK_SIGNING_SECRET: secret };
-  const start = () => spawn(process.execPath, ["--import", "tsx", "services/api/src/webhook-worker.ts"],
-    { cwd: resolve(import.meta.dirname, "../../.."), env: environment, stdio: "ignore" });
+  const start = () => startWorker("services/api/src/webhook-worker.ts", resolve(import.meta.dirname, "../../.."),
+    environment, "WEBHOOK_WORKER_STARTED");
   async function waitForCompletion() {
     for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error("Callback worker exited before completion");
       if ((await prisma.outboxEvent.findUniqueOrThrow({ where: { id: outbox.id } })).state === "completed") return;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error("Callback worker did not complete the job");
   }
-  let child = start();
+  let child = await start();
   try {
     await bull.add(outboxJobName, data, { jobId: outboxJobId(data), attempts: 1 });
     await waitForCompletion();
-    child.kill("SIGTERM");
-    await new Promise(resolve => child.once("exit", resolve));
-    child = start();
+    await stopWorker(child);
+    child = await start();
     const job = await bull.getJob(outboxJobId(data));
     await job!.retry("completed");
     for (let i = 0; i < 100; i++) {
@@ -309,7 +316,7 @@ it("recovers callback processing across worker process restart and completed-job
     expect((await prisma.emailDelivery.findUniqueOrThrow({ where: { id: offer.delivery.id } })).state).toBe("delivered");
     expect(await prisma.emailWebhookEvent.count({ where: { eventIdDigest: digest } })).toBe(1);
   } finally {
-    child.kill("SIGTERM");
+    await stopWorker(child);
     await bull.remove(outboxJobId(data)).catch(() => {});
     await bull.close();
   }
