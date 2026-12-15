@@ -53,6 +53,7 @@ export function createDependencies(config: ApiEnvironment) {
   }
   return {
     checks,
+    pool,
     prisma,
     redis,
     ensureRedisReady: redisLifecycle.ensureReady,

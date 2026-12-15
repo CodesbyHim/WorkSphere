@@ -24,6 +24,10 @@
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "start:dispatcher": "node --env-file-if-exists=../../.env dist/dispatcher.js",
     "start:notification-worker": "node --env-file-if-exists=../../.env dist/notification-worker.js",
+    "start:email-worker": "node --env-file-if-exists=../../.env dist/email-worker.js",
+    "start:webhook-worker": "node --env-file-if-exists=../../.env dist/webhook-worker.js",
+    "start:attachment-worker": "node --env-file-if-exists=../../.env dist/attachment-worker.js",
+    "email:rotate-secrets": "node --env-file-if-exists=../../.env dist/email-worker.js --rotate-secrets",
     "start:reminder-scheduler": "node --env-file-if-exists=../../.env dist/reminder-scheduler.js",
     "start:analytics-scheduler": "node --env-file-if-exists=../../.env dist/analytics-scheduler.js",
     "start:analytics-dispatcher": "node --env-file-if-exists=../../.env dist/analytics-dispatcher.js",
@@ -33,6 +37,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1190.0",
+    "@aws-sdk/s3-request-presigner": "3.1190.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "argon2": "0.45.2",
@@ -40,7 +46,9 @@
     "express": "5.3.0",
     "ioredis": "6.1.1",
     "jose": "6.2.18",
+    "nodemailer": "10.6.7",
     "pg": "8.23.1",
+    "svix": "1.99.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

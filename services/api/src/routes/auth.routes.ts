@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import type { Redis } from "ioredis";
+import type { Pool } from "pg";
 import { z } from "zod";
 import type { createSessionService } from "../identity/sessions.js";
 import { AuthenticationError } from "../identity/credentials.js";
@@ -11,6 +12,7 @@ import { requireAuthentication } from "../middleware/authorization.js";
 import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
 import { createOrganizationService, DomainError } from "../organizations/service.js";
 import { invitationProvisioning } from "../organizations/invitation-contract.js";
+import type { IntegrationEnvironment } from "../config/integrations.js";
 
 export type PublishAccessChange = (event: { version: 1; type: "access.changed"; organizationId: string }) => void;
 
@@ -20,6 +22,8 @@ export interface AuthDependencies {
   ensureRedisReady: () => Promise<void>;
   config: ApiEnvironment;
   prisma?: PrismaClient;
+  pool?: Pool;
+  integrations?: IntegrationEnvironment;
 }
 const loginBody = z.object({ email: z.string().max(320), password: z.string() }).strict();
 const cookie = (req: Request, name: string) => req.get("cookie")?.split(";").map((part) => part.trim())
@@ -31,7 +35,7 @@ const equal = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, prisma }: AuthDependencies,
+export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, prisma, integrations }: AuthDependencies,
   publish?: PublishAccessChange) {
   const router = Router();
   const secure = config.NODE_ENV === "production";
@@ -70,7 +74,8 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
   };
   const requireAuth = requireAuthentication(sessions);
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  const organizations = prisma && createOrganizationService(prisma);
+  const organizations = prisma && createOrganizationService(prisma, integrations);
+  const emailProvisioning = Boolean(organizations && integrations?.INVITATION_VERIFICATION_MODE === "email" && integrations.EMAIL_PROVIDER !== "disabled");
   const manualProvisioning = Boolean(organizations && config.AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING === "true" &&
     (config.NODE_ENV === "development" || config.NODE_ENV === "test"));
   const provisionLimit = async (key: string, max: number) => {
@@ -83,7 +88,7 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     res.json({ manualProvisioning });
   });
   router.post("/invitations/provision", async (req, res, next) => {
-    if (!manualProvisioning || !organizations) {
+    if ((!manualProvisioning && !emailProvisioning) || !organizations) {
       fail(res, 404, "NOT_FOUND", "Account setup is unavailable."); return;
     }
     if (!guard(req, res)) return;
@@ -108,7 +113,7 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
         const recipient = createHmac("sha256", Buffer.from(config.AUTH_JWT_SECRET, "base64url")).update(email).digest("hex");
         await provisionLimit(`recipient:${recipient}`, 6);
         await provisionLimit("hash", 30);
-      });
+      }, manualProvisioning);
       publish?.({ version: 1, type: "access.changed", organizationId: membership.organizationId });
       res.status(201).json({ provisioned: true });
     } catch (error) {

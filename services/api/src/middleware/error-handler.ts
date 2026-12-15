@@ -37,14 +37,16 @@ const internalError = {
   message: "An unexpected error occurred.",
 };
 
-export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, next) => {
   if (res.headersSent) {
     next(new Error("Response could not be completed."));
     return;
   }
 
   const type = typeof error === "object" && error && "type" in error ? error.type : undefined;
-  const details = (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
+  const details = type === "entity.too.large" && req.path.startsWith("/api/v1/webhooks/resend")
+    ? { status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 32 KB limit." }
+    : (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
 
   res.status(details.status).json({
     dependencies: details.code === "NOT_READY" ? res.locals.dependencies : undefined,

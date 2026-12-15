@@ -1,5 +1,7 @@
 # WorkSphere
 
+Local invitation mail and secure recipient onboarding setup are documented in [invitation email](docs/architecture/invitation-email.md). Mailpit delivery is opt-in and uses no external provider account.
+
 WorkSphere is a multi-tenant project management and workflow automation platform. Each organization has its own workspace, members, projects, and work history.
 
 ## Current capabilities

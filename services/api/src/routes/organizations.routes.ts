@@ -13,9 +13,9 @@ import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js
 import type { AuthDependencies, PublishAccessChange } from "./auth.routes.js";
 
 export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnType<typeof createSessionService>, config: ApiEnvironment,
-  { redis, ensureRedisReady }: Pick<AuthDependencies, "redis" | "ensureRedisReady">,
+  { redis, ensureRedisReady, integrations }: Pick<AuthDependencies, "redis" | "ensureRedisReady" | "integrations">,
   publish?: PublishAccessChange) {
-  const router = Router(); const service = createOrganizationService(prisma); const auth = requireAuthentication(sessions);
+  const router = Router(); const service = createOrganizationService(prisma, integrations); const auth = requireAuthentication(sessions);
   const name = z.string().trim().min(1).max(120).refine(value => !value.includes("\0"));
   const params = z.object({ organizationId: z.string().uuid() });
   const body = <T>(schema: z.ZodType<T>, req: Request, res: Response): T | null => {
@@ -133,7 +133,9 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
       await invitationLimit(res, `issue:account:${digestAttemptKey(actorId)}`, 20);
       await invitationLimit(res, `issue:tenant:${digestAttemptKey(organizationId)}`, 30);
     });
-    return { ...result, invitationOrigin: new URL(config.AUTH_TRUSTED_ORIGIN).origin };
+    const { token, ...response } = result;
+    return { ...response, ...(config.NODE_ENV !== "production" && token ? { token } : {}),
+      invitationOrigin: new URL(config.AUTH_TRUSTED_ORIGIN).origin };
   }, 201));
   router.delete("/:organizationId/invitations/:invitationId", run(async (req, res) => ({ invitation: await service.revoke(user(res), orgId(req), uuidParam(req, "invitationId"), requestId(res)) })));
   router.post("/invitations/accept", run(async (req, res) => {
