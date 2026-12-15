@@ -20,6 +20,8 @@ function resolvePort(name, fallback) {
 }
 const postgresPort = resolvePort("E2E_POSTGRES_PORT", 55434);
 const redisPort = resolvePort("E2E_REDIS_PORT", 55381);
+const rustfsPort = resolvePort("E2E_RUSTFS_PORT", 19000);
+const rustfsImage = "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
 if (postgresPort === redisPort || [3400, 4400, 8000].includes(postgresPort) || [3400, 4400, 8000].includes(redisPort)) {
   throw new Error("E2E database and Redis ports must be distinct from each other and the web, API, and analytics ports (3400, 4400, 8000)");
 }
@@ -99,10 +101,61 @@ try {
     if (integrationFile && !/^tests\/[a-z0-9-]+\.integration\.ts$/.test(integrationFile)) {
       throw new Error("Invalid integration test file");
     }
+    if (integrationFile === "tests/attachments-rustfs.integration.ts") {
+      await new Promise((done, fail) => {
+        const probe = createServer();
+        probe.once("error", () => fail(new Error(`Dedicated RustFS port unavailable: ${rustfsPort}`)));
+        probe.listen(rustfsPort, "127.0.0.1", () => probe.close(done));
+      });
+      const access = `test${randomBytes(12).toString("hex")}`;
+      const secret = randomBytes(32).toString("hex");
+      const rustfs = `worksphere-e2e-rustfs-${suffix}`;
+      env.OBJECT_STORAGE_PROVIDER = "rustfs";
+      env.OBJECT_STORAGE_ENDPOINT = `http://127.0.0.1:${rustfsPort}`;
+      env.OBJECT_STORAGE_REGION = "us-east-1";
+      env.OBJECT_STORAGE_BUCKET = `worksphere-test-${suffix}`;
+      env.OBJECT_STORAGE_ACCESS_KEY_ID = access;
+      env.OBJECT_STORAGE_SECRET_ACCESS_KEY = secret;
+      docker(["create", "--name", rustfs, "-p", `127.0.0.1:${rustfsPort}:9000`,
+        "-e", `RUSTFS_ACCESS_KEY=${access}`, "-e", `RUSTFS_SECRET_KEY=${secret}`,
+        "-e", "RUSTFS_CONSOLE_ENABLE=false", rustfsImage, "/data"]);
+      containers.push(rustfs); docker(["start", rustfs]);
+      let storageReady = false;
+      for (let attempt = 0; attempt < 90; attempt++) {
+        try { if ((await fetch(`${env.OBJECT_STORAGE_ENDPOINT}/health/ready`, { signal: AbortSignal.timeout(1000) })).ok) {
+          storageReady = true; break;
+        } } catch { /* startup */ }
+        await pause(500);
+      }
+      if (!storageReady) throw new Error("Isolated RustFS did not become ready");
+    }
     const analyticsOnly = process.argv.includes("--analytics-only");
     const analyticsName = process.argv.find(argument => argument.startsWith("--analytics-name="))?.slice("--analytics-name=".length);
     const reminderOnly = process.argv.includes("--reminder-only");
     const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
+    if (!analyticsOnly && !reminderOnly && (!integrationFile || integrationFile === "tests/email.integration.ts")) {
+      const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
+      const httpPort = resolvePort("E2E_MAILPIT_HTTP_PORT", 55825);
+      for (const port of [smtpPort, httpPort]) {
+        await new Promise((done, fail) => {
+          const probe = createServer();
+          probe.once("error", () => fail(new Error(`Dedicated Mailpit port unavailable: ${port}`)));
+          probe.listen(port, "127.0.0.1", () => probe.close(done));
+        });
+      }
+      env.TEST_MAILPIT_SMTP_PORT = String(smtpPort);
+      env.TEST_MAILPIT_HTTP_PORT = String(httpPort);
+      const mailpit = `worksphere-e2e-mailpit-${suffix}`;
+      docker(["create", "--name", mailpit, "-p", `127.0.0.1:${smtpPort}:1025`, "-p", `127.0.0.1:${httpPort}:8025`,
+        "axllent/mailpit:v1.29.2@sha256:030f06031ce5c60913ac9363da1ab0d4be6fd2a78147dd0e1ca0fcac665d6b34", "--smtp-disable-rdns", "--disable-version-check"]);
+      containers.push(mailpit); docker(["start", mailpit]);
+      let mailReady = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        try { if ((await fetch(`http://127.0.0.1:${httpPort}/api/v1/messages`, { signal: AbortSignal.timeout(1000) })).ok) { mailReady = true; break; } } catch { /* startup */ }
+        await pause(500);
+      }
+      if (!mailReady) throw new Error("Isolated Mailpit did not become ready");
+    }
     await node([
       resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
       "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", `--pool=${integrationPool}`,
