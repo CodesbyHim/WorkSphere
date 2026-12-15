@@ -45,6 +45,8 @@ const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POST
   ANALYTICS_DISPATCHER_POLL_MS: "100", ANALYTICS_HTTP_TIMEOUT_MS: "5000" };
 env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
 env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
+env.E2E_BROWSER_INTEGRATIONS = browserIntegrations ? "1" : "0";
+env.E2E_HOSTED_INVITATION = hostedInvitation ? "1" : "0";
 function docker(args, input) {
   const result = spawnSync("docker", args, { env, input, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`Docker operation failed: ${args[0]}: ${(result.stderr || result.error?.message || "unknown error").replaceAll(password, "[redacted]")}`);
@@ -163,7 +165,8 @@ try {
     if (integrationFile && !/^tests\/[a-z0-9-]+\.integration\.ts$/.test(integrationFile)) {
       throw new Error("Invalid integration test file");
     }
-    if (integrationFile === "tests/attachments-rustfs.integration.ts") {
+    if ((!integrationFile && !process.argv.includes("--analytics-only") && !process.argv.includes("--reminder-only")) ||
+        integrationFile === "tests/attachments-rustfs.integration.ts") {
       await new Promise((done, fail) => {
         const probe = createServer();
         probe.once("error", () => fail(new Error(`Dedicated RustFS port unavailable: ${rustfsPort}`)));
@@ -195,6 +198,7 @@ try {
     const analyticsName = process.argv.find(argument => argument.startsWith("--analytics-name="))?.slice("--analytics-name=".length);
     const reminderOnly = process.argv.includes("--reminder-only");
     const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
+    env.TEST_SUPABASE_INTEGRATION = integrationFile === "tests/attachments-supabase.integration.ts" ? "1" : "0";
     if (!analyticsOnly && !reminderOnly && (!integrationFile || integrationFile === "tests/email.integration.ts")) {
       const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
       const httpPort = resolvePort("E2E_MAILPIT_HTTP_PORT", 55825);

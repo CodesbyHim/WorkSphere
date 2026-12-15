@@ -132,6 +132,22 @@ jobs:
           done
           docker logs worksphere-ci-redis
           exit 1
+      - name: Start disposable RustFS
+        run: |
+          docker run --detach --name worksphere-ci-rustfs \
+            --publish 127.0.0.1:9000:9000 \
+            --env RUSTFS_ACCESS_KEY=ci-local-access-key \
+            --env RUSTFS_SECRET_KEY=ci-local-secret-key-placeholder \
+            --env RUSTFS_CONSOLE_ENABLE=false \
+            rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c /data
+          for attempt in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:9000/health/ready > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs worksphere-ci-rustfs
+          exit 1
       - run: npm run lint:api
       - run: npm run typecheck:api
       - run: npm run test:api
@@ -150,7 +166,16 @@ jobs:
           TEST_REDIS_PASSWORD: ci-redis-password
           TEST_MAILPIT_SMTP_PORT: 1025
           TEST_MAILPIT_HTTP_PORT: 8025
+          OBJECT_STORAGE_PROVIDER: rustfs
+          OBJECT_STORAGE_ENDPOINT: http://127.0.0.1:9000
+          OBJECT_STORAGE_REGION: us-east-1
+          OBJECT_STORAGE_BUCKET: worksphere-ci-test
+          OBJECT_STORAGE_ACCESS_KEY_ID: ci-local-access-key
+          OBJECT_STORAGE_SECRET_ACCESS_KEY: ci-local-secret-key-placeholder
         run: npm run test:db --workspace=@worksphere/api -- --no-file-parallelism
+      - name: Remove CI RustFS
+        if: always()
+        run: docker rm --force --volumes worksphere-ci-rustfs || true
       - name: Remove CI Redis
         if: always()
         run: docker rm --force worksphere-ci-redis || true
