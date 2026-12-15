@@ -16,11 +16,10 @@ function failure(cause: unknown, action: Action) {
     if (action === "login" && cause.status === 401) return "Email or password is incorrect.";
     if (action === "provision" && cause.status === 400) return "Check your display name and password.";
     if (action === "accept" && cause.status === 401) return "Check your session and try again.";
-    if (action === "accept" && [404, 409].includes(cause.status)) {
-      return "This invitation could not be accepted with the current account. Check your workspace access or ask the owner for a new invitation.";
-    }
-    if (action === "provision" && cause.status === 409) {
-      return "This invitation could not set up an account. If you already have an account, sign in to continue.";
+    if ((action === "accept" || action === "provision") && [404, 409].includes(cause.status)) {
+      return action === "provision"
+        ? "This invitation is invalid, expired, revoked, already used, or belongs to an existing account. Sign in with the invited email or ask the owner for a new invitation."
+        : "This invitation is invalid, expired, revoked, already used, or does not match this account. Ask the owner for a new invitation if needed.";
     }
   }
   return action === "accept" || action === "provision"
@@ -35,7 +34,6 @@ export function InvitationContinuation() {
   const [checking, setChecking] = useState(true);
   const [sessionError, setSessionError] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [manualProvisioning, setManualProvisioning] = useState(false);
   const [setup, setSetup] = useState(false);
   const [provisioned, setProvisioned] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,8 +94,6 @@ export function InvitationContinuation() {
       if (!pending.current && !sessionChecking.current) void checkSession(controller.signal);
     };
     void checkSession(controller.signal);
-    void auth.invitationCapabilities(controller.signal)
-      .then(value => setManualProvisioning(value.manualProvisioning === true)).catch(() => undefined);
     window.addEventListener("worksphere-session-ended", check);
     return () => {
       controller.abort();
@@ -117,12 +113,19 @@ export function InvitationContinuation() {
       if (action === "login" || action === "provision") {
         const identity = identityInput.current?.value.trim() ?? "";
         const password = passwordInput.current?.value ?? "";
+        const confirmation = action === "provision" ? document.getElementById("invitation-password-confirmation") as HTMLInputElement | null : null;
+        const repeatedPassword = confirmation?.value ?? "";
         if (passwordInput.current) passwordInput.current.value = "";
+        if (confirmation) confirmation.value = "";
         if (action === "login") {
           const signedIn = await auth.login(identity, password);
           if (!signal.aborted) setUser(signedIn);
         } else {
           const length = Array.from(password).length;
+          if (password !== repeatedPassword) {
+            setError("Passwords do not match.");
+            return;
+          }
           if (!identity || identity.length > 120 || length < 15 || length > 128) {
             setError("Enter a display name and a password of 15 to 128 characters.");
             return;
@@ -179,7 +182,7 @@ export function InvitationContinuation() {
             <button type="button" className={linkStyle} disabled={busy} onClick={() => void perform("logout")}>Sign out to switch accounts</button>
           </div>
         </> : <>
-          <p>{setup ? "Use this invitation to set up your account in this environment." : "Sign in with the account that matches your invitation."}</p>
+          <p>{setup ? "Set up an account using the email address on this invitation." : "Sign in with the account that matches your invitation."}</p>
           <form key={setup ? "setup" : "sign-in"} method="post" className="space-y-4" onSubmit={event => void perform(setup ? "provision" : "login", event)}>
             <div>
               <label htmlFor="invitation-identity">{setup ? "Display name" : "Email"}</label>
@@ -193,10 +196,15 @@ export function InvitationContinuation() {
                 autoComplete={setup ? "new-password" : "current-password"} maxLength={256} />
               {setup && <p id="invitation-password-help" className="mt-1 text-sm text-stone-700">Use 15 to 128 characters.</p>}
             </div>
+            {setup && <div>
+              <label htmlFor="invitation-password-confirmation">Confirm password</label>
+              <input id="invitation-password-confirmation" required disabled={busy} type="password" className={input}
+                autoComplete="new-password" maxLength={256} />
+            </div>}
             <button type="submit" className={button} disabled={busy}>{setup ? "Set up account" : "Sign in"}</button>
           </form>
-          {manualProvisioning && <button type="button" className={linkStyle} disabled={busy}
-            onClick={() => { setError(""); setSetup(value => !value); }}>{setup ? "Use an existing account" : "Set up a new account"}</button>}
+          <button type="button" className={linkStyle} disabled={busy}
+            onClick={() => { setError(""); setSetup(value => !value); }}>{setup ? "Use an existing account" : "Set up a new account"}</button>
         </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </section>
