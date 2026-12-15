@@ -21,6 +21,9 @@ function resolvePort(name, fallback) {
 const postgresPort = resolvePort("E2E_POSTGRES_PORT", 55434);
 const redisPort = resolvePort("E2E_REDIS_PORT", 55381);
 const rustfsPort = resolvePort("E2E_RUSTFS_PORT", 19000);
+const browserIntegrations = process.argv.includes("--browser-integrations");
+const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
+const httpPort = resolvePort("E2E_MAILPIT_HTTP_PORT", 55825);
 const rustfsImage = "rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c";
 if (postgresPort === redisPort || [3400, 4400, 8000].includes(postgresPort) || [3400, 4400, 8000].includes(redisPort)) {
   throw new Error("E2E database and Redis ports must be distinct from each other and the web, API, and analytics ports (3400, 4400, 8000)");
@@ -80,6 +83,35 @@ try {
   docker(["start", pg]);
   docker(["create", "--name", redis, "-p", `127.0.0.1:${redisPort}:6379`, "redis:7.4.12-alpine", "redis-server", "--requirepass", password]); containers.push(redis);
   docker(["start", redis]);
+  if (browserIntegrations) {
+    const access = `test${randomBytes(12).toString("hex")}`, secret = randomBytes(32).toString("hex");
+    const rustfs = `worksphere-e2e-rustfs-${suffix}`, mailpit = `worksphere-e2e-mailpit-${suffix}`;
+    env.OBJECT_STORAGE_PROVIDER = "rustfs"; env.OBJECT_STORAGE_ENDPOINT = `http://127.0.0.1:${rustfsPort}`;
+    env.OBJECT_STORAGE_REGION = "us-east-1"; env.OBJECT_STORAGE_BUCKET = `worksphere-test-${suffix}`;
+    env.OBJECT_STORAGE_ACCESS_KEY_ID = access; env.OBJECT_STORAGE_SECRET_ACCESS_KEY = secret;
+    env.EMAIL_PROVIDER = "mailpit"; env.EMAIL_FROM = "worksphere@example.test";
+    env.FRONTEND_ORIGIN = "http://127.0.0.1:3400";
+    env.MAILPIT_HOST = "127.0.0.1"; env.MAILPIT_PORT = String(smtpPort);
+    env.INVITATION_VERIFICATION_MODE = "email"; env.INVITATION_TOKEN_ENCRYPTION_KEY_VERSION = "browser_v1";
+    env.INVITATION_TOKEN_ENCRYPTION_KEYS = JSON.stringify({ browser_v1: randomBytes(32).toString("base64url") });
+    for (const port of [rustfsPort, smtpPort, httpPort]) await new Promise((done, fail) => {
+      const probe = createServer(); probe.once("error", () => fail(new Error(`Dedicated integration port unavailable: ${port}`)));
+      probe.listen(port, "127.0.0.1", () => probe.close(done));
+    });
+    docker(["create", "--name", rustfs, "-p", `127.0.0.1:${rustfsPort}:9000`, "-e", `RUSTFS_ACCESS_KEY=${access}`,
+      "-e", `RUSTFS_SECRET_KEY=${secret}`, "-e", "RUSTFS_CONSOLE_ENABLE=false", rustfsImage, "/data"]);
+    containers.push(rustfs); docker(["start", rustfs]);
+    docker(["create", "--name", mailpit, "-p", `127.0.0.1:${smtpPort}:1025`, "-p", `127.0.0.1:${httpPort}:8025`,
+      "axllent/mailpit:v1.29.2@sha256:030f06031ce5c60913ac9363da1ab0d4be6fd2a78147dd0e1ca0fcac665d6b34", "--smtp-disable-rdns", "--disable-version-check"]);
+    containers.push(mailpit); docker(["start", mailpit]);
+    env.E2E_MAILPIT_HTTP_URL = `http://127.0.0.1:${httpPort}`;
+    for (let i=0;i<90;i++) { try { if ((await fetch(`${env.OBJECT_STORAGE_ENDPOINT}/health/ready`)).ok) break; } catch {} await pause(500); }
+    for (let i=0;i<60;i++) { try { if ((await fetch(`${env.E2E_MAILPIT_HTTP_URL}/api/v1/messages`)).ok) break; } catch {} await pause(500); }
+    const { S3Client, CreateBucketCommand } = await import("@aws-sdk/client-s3");
+    const s3 = new S3Client({ region: env.OBJECT_STORAGE_REGION, endpoint: env.OBJECT_STORAGE_ENDPOINT, forcePathStyle: true,
+      credentials: { accessKeyId: access, secretAccessKey: secret } });
+    await s3.send(new CreateBucketCommand({ Bucket: env.OBJECT_STORAGE_BUCKET })); s3.destroy();
+  }
   let databaseReady = false;
   for (let i = 0; i < 60; i++) {
     try { docker(["exec", pg, "pg_isready", "-U", "postgres", "-d", "worksphere_test"]); databaseReady = true; break; } catch { await pause(500); }
@@ -176,6 +208,7 @@ try {
     await ready("http://127.0.0.1:4400/health", api);
     node(["--import", "tsx", "services/api/src/dispatcher.ts"], root, true);
     node(["--import", "tsx", "services/api/src/notification-worker.ts"], root, true);
+    if (browserIntegrations) node(["--import", "tsx", "services/api/src/email-worker.ts"], root, true);
     node(["--import", "tsx", "services/api/src/analytics-dispatcher.ts"], root, true);
     node(["--import", "tsx", "services/api/src/analytics-worker.ts"], root, true);
     // Run the production build produced by npm run build:web.
@@ -184,10 +217,11 @@ try {
     if (process.argv.includes("--stream")) await node(["tests/e2e/stream.mjs"]);
     else {
       const e2eFile = process.argv.find(argument => argument.startsWith("--e2e-file="))?.slice("--e2e-file=".length);
+      const e2eFiles = process.argv.find(argument => argument.startsWith("--e2e-files="))?.slice("--e2e-files=".length);
       const e2eName = process.argv.find(argument => argument.startsWith("--e2e-name="))?.slice("--e2e-name=".length);
       await node([
         require.resolve("@playwright/test/cli"), "test",
-        ...(e2eFile ? [`tests/e2e/${e2eFile}`] : []),
+        ...(e2eFiles ? e2eFiles.split(",").map(file => `tests/e2e/${file}`) : e2eFile ? [`tests/e2e/${e2eFile}`] : []),
         ...(e2eName ? ["--grep", e2eName] : []),
       ]);
     }
