@@ -35,13 +35,16 @@ test("manager and platform flag alone do not expose audit navigation or routes",
   for(const name of ["shared","platform-admin"]){
     const context=await browser.newContext();
     try{
-      const page=await context.newPage();await login(page,name);
+      const page=await context.newPage();await login(page,name);await page.goto(org);
+      await expect(page.getByText(`${name}@example.test`,{exact:true})).toBeVisible();
+      if(name==="platform-admin") await expect(page.getByText("This organization is no longer available.")).toBeVisible();
+      else await expect(page.getByLabel("Current organization").locator("option:checked")).toHaveText("Fixture cobalt · manager");
       await expect(page.getByRole("link",{name:"Audit history",exact:true})).toHaveCount(0);
       const response=await page.request.get(`/api/v1/organizations/${orgId}/audit-events`);
       expect([403,404]).toContain(response.status());
-      if(name==="shared"){
-        await page.goto(`${org}/audit`);await expect(page.getByRole("heading",{name:"Audit history unavailable"})).toBeVisible();
-      }
+      await page.goto(`${org}/audit`);
+      if(name==="shared") await expect(page.getByRole("heading",{name:"Audit history unavailable"})).toBeVisible();
+      else await expect(page.getByText("This organization is no longer available.")).toBeVisible();
     }finally{await context.close();}
   }
 });
