@@ -5,6 +5,7 @@ from importlib.metadata import version
 import uvicorn
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
@@ -28,7 +29,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     configuration = settings if settings is not None else Settings()
     app = FastAPI(
-        title=SERVICE_NAME, version=version("worksphere-analytics"), lifespan=lifespan
+        title=SERVICE_NAME,
+        version=version("worksphere-analytics"),
+        description=(
+            "Internal, service-to-service analytics API. Keep this service on "
+            "the private infrastructure network; Swagger and OpenAPI are "
+            "intended for internal engineering use."
+        ),
+        lifespan=lifespan,
     )
     app.state.settings = configuration
     app.state.ready = False
@@ -37,6 +45,98 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_error)
     app.include_router(health_router)
     app.include_router(analytics_router)
+
+    def custom_openapi() -> dict:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        components = schema.setdefault("components", {})
+        components.setdefault("securitySchemes", {})["InternalBearer"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "Internal service token",
+            "description": "Credential supplied through ANALYTICS_INTERNAL_SECRET. Never include its value in documentation or collections.",
+        }
+        from app.api.routes.analytics import MetricsRequest
+
+        definitions = MetricsRequest.model_json_schema().get("$defs", {})
+        components.setdefault("schemas", {}).update(definitions)
+        components.setdefault("schemas", {})["SafeErrorResponse"] = {
+            "type": "object",
+            "required": ["error"],
+            "properties": {
+                "error": {
+                    "type": "object",
+                    "required": ["code", "message", "requestId"],
+                    "properties": {
+                        "code": {"type": "string"},
+                        "message": {"type": "string"},
+                        "requestId": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                }
+            },
+            "additionalProperties": False,
+        }
+        for path_item in schema["paths"].values():
+            for operation in path_item.values():
+                if not isinstance(operation, dict) or "responses" not in operation:
+                    continue
+                parameters = operation.setdefault("parameters", [])
+                if not any(
+                    parameter.get("name") == "X-Request-Id" for parameter in parameters
+                ):
+                    parameters.append(
+                        {
+                            "name": "X-Request-Id",
+                            "in": "header",
+                            "required": False,
+                            "description": "Optional correlation ID (1–64 safe characters). Invalid or repeated values are replaced and returned in the response header.",
+                            "schema": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                                "maxLength": 64,
+                            },
+                        }
+                    )
+                for status, response in operation["responses"].items():
+                    response.setdefault("headers", {})["X-Request-Id"] = {
+                        "description": "Correlation ID returned for this request.",
+                        "schema": {"type": "string"},
+                    }
+                    if status in {"401", "404", "405", "413", "422", "500", "503"}:
+                        error_code, error_message = {
+                            "401": ("HTTP_ERROR", "Request failed."),
+                            "404": ("NOT_FOUND", "Route not found."),
+                            "405": ("METHOD_NOT_ALLOWED", "Method not allowed."),
+                            "413": ("HTTP_ERROR", "Request failed."),
+                            "422": ("INVALID_REQUEST", "Request validation failed."),
+                            "500": ("INTERNAL_ERROR", "An unexpected error occurred."),
+                            "503": ("NOT_READY", "Analytics is not ready."),
+                        }[status]
+                        response["content"] = {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SafeErrorResponse"
+                                },
+                                "example": {
+                                    "error": {
+                                        "code": error_code,
+                                        "message": error_message,
+                                        "requestId": "request-123",
+                                    }
+                                },
+                            }
+                        }
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi
 
     @app.get("/api/v1", tags=["Service information"])
     async def identify() -> dict[str, str]:

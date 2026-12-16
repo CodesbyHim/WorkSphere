@@ -1,0 +1,59 @@
+{
+  "info": {
+    "name": "WorkSphere Internal Analytics API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Credential-free synthetic request example for the private FastAPI analytics service. Set baseUrl and enter the internal bearer credential only in a local unsynced Postman environment."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "organizationId",
+      "value": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "key": "projectId",
+      "value": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "key": "internalBearer",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Project metrics (synthetic example)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{internalBearer}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Request-Id",
+            "value": "postman-analytics-example"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"version\": 1,\n  \"organizationId\": \"{{organizationId}}\",\n  \"projectId\": \"{{projectId}}\",\n  \"asOf\": \"2027-01-15T12:00:00Z\",\n  \"tasks\": [\n    {\n      \"status\": \"DONE\",\n      \"dueOn\": \"2027-01-15\",\n      \"completedAt\": \"2027-01-15T09:00:00Z\",\n      \"firstInProgressAt\": \"2027-01-14T09:00:00Z\",\n      \"assigneeId\": \"00000000-0000-4000-8000-000000000003\"\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/api/v1/project-metrics",
+        "description": "Maximum request body: 2,000,000 bytes. Maximum tasks: 5,000. The request is streamed, validated, and processed with bounded input memory."
+      },
+      "response": []
+    }
+  ]
+}

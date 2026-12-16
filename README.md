@@ -262,6 +262,8 @@ $analyticsPython = ".\services\analytics\.venv\Scripts\python.exe"
 
 The local API listens on `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or fetch the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). Press `Ctrl+C` to stop Uvicorn.
 
+FastAPI Swagger and OpenAPI are intended for internal engineering use. In deployment, keep the service on the private infrastructure network. The metrics operation documents its bearer scheme, streamed JSON request, 2,000,000-byte body limit, 5,000-task limit, correlation header, response, and safe errors. Import `docs/api/worksphere-analytics.postman_collection.json` for a synthetic request; set its credential variable only in a local unsynced environment.
+
 The service reads `.env` from the current directory, so start it from the repository root to use the shared configuration. To override `ANALYTICS_HOST` or `ANALYTICS_PORT`, edit the root `.env`, copying `.env.example` only if the file is missing. The host accepts IPv4 or IPv6 addresses and the port accepts integers from 1 through 65535. Values already set in the shell take precedence.
 
 | Endpoint | Response |

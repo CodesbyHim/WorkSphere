@@ -2,6 +2,10 @@
 
 The authoritative contract is [services/api/openapi.json](../../services/api/openapi.json). It describes the union of registered routes; `x-registration` records dependency conditions. Runtime configurations can expose fewer operations.
 
+The internal FastAPI contract is generated at `/openapi.json` and rendered at `/docs`. Keep analytics on its private infrastructure network; these documentation endpoints are for internal engineering use. The project metrics operation documents its manually streamed JSON request, bearer authentication, 2,000,000-byte body limit, 5,000-task limit, correlation header, safe errors, version, and synthetic examples. Runtime parsing remains bounded and streaming; OpenAPI metadata does not cause automatic body buffering.
+
+Import [worksphere-analytics.postman_collection.json](worksphere-analytics.postman_collection.json) for a synthetic FastAPI request. Set `baseUrl`; enter the internal bearer credential only in a local unsynced environment. The collection contains no credential values.
+
 Set `API_DOCS_ENABLED=true` in the API process configuration to serve `/docs` and `/openapi.json`. Both are disabled by default, including production. Swagger assets are installed locally. The UI is read-only: browser cookie and Origin restrictions prevent reliable interactive authentication. Use the application or Postman for authenticated requests. No authentication or tenant guards are relaxed.
 
 Import `worksphere.postman_collection.json` and `local.postman_environment.json` into Postman. Set `baseUrl`, exact `trustedOrigin`, and resource IDs. Enter credentials only in your local environment and never export populated environments. Enable the cookie jar; login sets `ws_access`, `ws_refresh` and `ws_csrf`. The collection reads `ws_csrf` into the CSRF header before requests. Refresh atomically rotates credentials. Logout revokes the session. Use one hostname consistently so cookie paths match. Access cookies expire after 15 minutes; production cookies require HTTPS.

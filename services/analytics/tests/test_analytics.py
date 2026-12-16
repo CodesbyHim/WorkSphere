@@ -146,6 +146,52 @@ async def test_metrics_http_contract_and_deterministic_values(
     assert body["delivery"]["lateCount"] == 1
 
 
+async def test_openapi_documents_streamed_contract_without_changing_runtime(
+    client: AsyncClient,
+) -> None:
+    schema = (await client.get("/openapi.json")).json()
+    operation = schema["paths"]["/api/v1/project-metrics"]["post"]
+    assert operation["security"] == [{"InternalBearer": []}]
+    assert not any(
+        p["name"].lower() == "authorization" for p in operation["parameters"]
+    )
+    assert (
+        schema["components"]["securitySchemes"]["InternalBearer"]["scheme"] == "bearer"
+    )
+    body_schema = operation["requestBody"]["content"]["application/json"]["schema"]
+    assert body_schema["properties"]["tasks"]["maxItems"] == 5000
+    assert operation["requestBody"]["x-max-body-bytes"] == 2_000_000
+    assert "X-Request-Id" in [p["name"] for p in operation["parameters"]]
+    assert {"200", "401", "413", "422", "500"} <= operation["responses"].keys()
+    error_schema = schema["components"]["schemas"]["SafeErrorResponse"]
+    assert set(error_schema["properties"]["error"]["required"]) == {
+        "code",
+        "message",
+        "requestId",
+    }
+    assert operation["responses"]["422"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/SafeErrorResponse"
+    }
+    assert (
+        operation["responses"]["401"]["content"]["application/json"]["example"][
+            "error"
+        ]["code"]
+        == "HTTP_ERROR"
+    )
+    assert (
+        schema["paths"]["/ready"]["get"]["responses"]["503"]["content"][
+            "application/json"
+        ]["example"]["error"]["code"]
+        == "NOT_READY"
+    )
+    assert (
+        "health"
+        in operation["responses"]["200"]["content"]["application/json"]["example"]
+    )
+    assert schema["info"]["version"] == "0.1.0"
+    assert "Internal" in schema["info"]["description"]
+
+
 async def test_rejects_unknown_fields_and_unsupported_version(
     client: AsyncClient,
 ) -> None:

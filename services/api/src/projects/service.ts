@@ -1,3 +1,4 @@
+import { teamFields, personFields, findScopedTeam, findScopedTeamId, findScopedProject } from "./repository.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { hasOrganizationPermission } from "../authorization/policy.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
@@ -5,13 +6,10 @@ import { authorizeProjectAccess } from "../authorization/project.js";
 import { ProjectError } from "./errors.js";
 
 type DirectoryPage = { after?: string; limit: number; search: string };
-const teamFields = {
-  id: true, organizationId: true, name: true, createdAt: true,
-  _count: { select: { memberships: { where: { member: { removedAt: null } } } } },
-} satisfies Prisma.TeamSelect;
+
 const toTeam = ({ _count, ...team }: Prisma.TeamGetPayload<{ select: typeof teamFields }>) =>
   ({ ...team, rosterCount: _count.memberships });
-const personFields = { displayName: true, disabledAt: true } as const;
+
 
 function visibleOrganization(userId: string, role?: "owner"): Prisma.OrganizationWhereInput {
   return { archivedAt: null, memberships: { some: { userId, role, removedAt: null, user: { disabledAt: null } } } };
@@ -47,16 +45,16 @@ export function createProjectService(db: PrismaClient) {
     return actor(tx, user, org, permission);
   }
   async function team(tx: Db, organizationId: string, id: string, organization?: Prisma.OrganizationWhereInput) {
-    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null, organization }, select: teamFields });
+    const row = await findScopedTeam(tx, organizationId, id, organization);
     if (!row) throw missing();
     return toTeam(row);
   }
   async function requireTeam(tx: Db, organizationId: string, id: string) {
-    const row = await tx.team.findFirst({ where: { organizationId, id, archivedAt: null }, select: { id: true } });
+    const row = await findScopedTeamId(tx, organizationId, id);
     if (!row) throw missing();
   }
   async function project(tx: Db, org: string, id: string) {
-    const p = await tx.project.findFirst({ where: { organizationId: org, id, archivedAt: null }, select: { id: true, organizationId: true } });
+    const p = await findScopedProject(tx, org, id);
     if (!p) throw missing(); return p;
   }
   async function audit(tx: Prisma.TransactionClient, org: string, member: string, user: string, req: string, action: string, type: string, id: string, detail: object = {}) {

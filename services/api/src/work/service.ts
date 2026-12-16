@@ -1,20 +1,22 @@
+import { insertMilestone, updateMilestoneRow, compareAndUpdateTask } from "./repository.js";
+import { taskSummary, findScopedTask, findScopedTaskId, milestoneDirectory, findScopedMilestone, findScopedMilestoneId, findProjectTask, requireScopedTask } from "./repository.js";
 import type { Prisma, PrismaClient, TaskPriority, TaskStatus } from "../generated/prisma/client.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
 import { authorizeProjectAccess } from "../authorization/project.js";
 import type { Invalidation } from "../realtime/transport.js";
 import { ProjectError } from "../projects/errors.js";
+import { listTasks } from "./repository.js";
+import type { TaskFilters } from "./repository.js";
+export type { TaskFilters } from "./repository.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 const missing = () => new ProjectError(404, "NOT_FOUND", "Resource not found.");
-const taskFields = { id:true, organizationId:true, projectId:true, title:true, description:true, status:true, priority:true, version:true, dueOn:true, completedAt:true, parentId:true, milestoneId:true, assigneeId:true, createdAt:true, updatedAt:true } as const;
 
-const taskSummary = { ...taskFields, assignee: { select: { member: { select: {
-  user: { select: { displayName: true } },
-} } } } } as const;
 
-const milestoneFields = { id: true, organizationId: true, projectId: true, title: true, dueOn: true, archivedAt: true } as const;
 
-export type TaskFilters = { status?:TaskStatus; priority?:TaskPriority; assigneeId?:string|null; milestoneId?:string|null; overdue?:boolean; parentId?:string|null };
+
+
+
 export type TaskChanges = { title?:string; description?:string; status?:TaskStatus; priority?:TaskPriority; dueOn?:Date|null; milestoneId?:string|null; assigneeId?:string|null };
 const conflict = () => new ProjectError(409, "CONFLICT", "Task has changed. Reload it and reconcile your draft.");
 export function createWorkService(db: PrismaClient, publish?: (event: Invalidation) => void) {
@@ -29,7 +31,7 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
   async function readAccess(tx:Db,user:string,org:string,project:string) { return authorizeProjectAccess(tx,user,org,project,"read"); }
   async function editAccess(tx:Db,user:string,org:string,project:string,id:string,changes:TaskChanges) {
     const {membership}=await readAccess(tx,user,org,project);
-    const task=await tx.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskSummary});
+    const task=await findScopedTask(tx, org, project, id);
     if(!task)throw missing();
     if(membership.role==="auditor" || (membership.role==="member" &&
       (task.assigneeId!==membership.id || Object.keys(changes).some(key=>key!=="status")))) {
@@ -52,7 +54,7 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
   return {
     async listActivity(user:string,org:string,project:string,id:string,cursor:string|undefined,limit:number) {
       await readAccess(db,user,org,project);
-      if(!await db.task.findFirst({where:{organizationId:org,projectId:project,id,archivedAt:null},select:{id:true}}))throw missing();
+      if(!await findScopedTaskId(db, org, project, id))throw missing();
       const where={organizationId:org,projectId:project,taskId:id};
       // Resolve cursors within the authorized task; never use an unrelated global row.
       const anchor=cursor?await db.activity.findFirst({where:{...where,id:cursor},select:{occurredAt:true,id:true}}):null;
@@ -69,7 +71,7 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       const milestone = await db.$transaction(async tx => {
         await lockOrganization(tx, org);
         const { project: p, membership } = await writeAccess(tx, user, org, project);
-        const row = await tx.milestone.create({ data: { organizationId: org, projectId: p.id, title, dueOn }, select: milestoneFields });
+        const row = await insertMilestone(tx, org, p.id, title, dueOn);
         await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
           requestId, action: "milestone.created", subjectType: "milestone", subjectKey: row.id, detail: { projectId: p.id } } });
         return row;
@@ -79,16 +81,11 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
     },
     async listMilestones(user: string, org: string, project: string, after: string | undefined, limit: number) {
       const { project: p } = await readAccess(db, user, org, project);
-      return db.milestone.findMany({
-        where: { organizationId: org, projectId: p.id, archivedAt: null, id: after ? { gt: after } : undefined },
-        orderBy: { id: "asc" }, take: limit + 1, select: milestoneFields,
-      });
+      return milestoneDirectory(db, org, p, after, limit);
     },
     async getMilestone(user: string, org: string, project: string, id: string) {
       const { project: p } = await readAccess(db, user, org, project);
-      const row = await db.milestone.findFirst({
-        where: { organizationId: org, projectId: p.id, id, archivedAt: null }, select: milestoneFields,
-      });
+      const row = await findScopedMilestone(db, org, p, id);
       if (!row) throw missing();
       return row;
     },
@@ -96,11 +93,9 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       const milestone = await db.$transaction(async tx => {
         await lockOrganization(tx, org);
         const { project: p, membership } = await writeAccess(tx, user, org, project);
-        const old = await tx.milestone.findFirst({
-          where: { organizationId: org, projectId: p.id, id, archivedAt: null }, select: { id: true },
-        });
+        const old = await findScopedMilestoneId(tx, org, p, id);
         if (!old) throw missing();
-        const row = await tx.milestone.update({ where: { id: old.id }, data: changes, select: milestoneFields });
+        const row = await updateMilestoneRow(tx, old.id, changes);
         await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
           requestId, action: "milestone.updated", subjectType: "milestone", subjectKey: row.id,
           detail: { projectId: p.id, changedFields: Object.keys(changes).filter(key => key === "title" || key === "dueOn") } } });
@@ -124,22 +119,11 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
     }); publish?.({version:1,type:"tasks.changed",organizationId:org,projectId:project,taskId:created.id});return created; },
     async listTasks(user: string, org: string, project: string, after: string | undefined, limit: number, filters: TaskFilters) {
       const { project: p } = await readAccess(db, user, org, project);
-      const today = new Date();
-      today.setUTCHours(0, 0, 0, 0);
-      const where: Prisma.TaskWhereInput = {
-        organizationId: org, projectId: p.id, archivedAt: null, id: after ? { gt: after } : undefined,
-        status: filters.status, priority: filters.priority, assigneeId: filters.assigneeId,
-        milestoneId: filters.milestoneId, parentId: filters.parentId,
-        ...(filters.overdue === true ? { dueOn: { lt: today }, completedAt: null }
-          : filters.overdue === false ? { OR: [{ dueOn: null }, { dueOn: { gte: today } }, { completedAt: { not: null } }] } : {}),
-      };
-      return db.task.findMany({ where, orderBy: { id: "asc" }, take: limit + 1, select: taskSummary });
+      return listTasks(db, { organizationId: org, projectId: p.id, after, limit, filters, select: taskSummary });
     },
     async getTask(user: string, org: string, project: string, id: string) {
       const { project: p } = await readAccess(db, user, org, project);
-      const row = await db.task.findFirst({
-        where: { organizationId: org, projectId: p.id, id, archivedAt: null }, select: taskSummary,
-      });
+      const row = await findProjectTask(db, org, p, id);
       if (!row) throw missing();
       return row;
     },
@@ -164,9 +148,9 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       }
       if(changes.status!==undefined && changes.status!==old.status){data.completedAt=changes.status==="DONE"?new Date():null;delta.completedAt={old:old.completedAt?.toISOString()??null,new:data.completedAt?.toISOString()??null};}
       if(!Object.keys(delta).length)return old;
-      const updated=await tx.task.updateMany({where:{organizationId:org,projectId:project,id,archivedAt:null,version:expectedVersion},data:{...data,version:{increment:1},updatedAt:new Date()}});
+      const updated=await compareAndUpdateTask(tx, org, project, id, expectedVersion, data);
       if(updated.count!==1)throw conflict();
-      const row=await tx.task.findFirstOrThrow({where:{organizationId:org,projectId:project,id,archivedAt:null},select:taskSummary});
+      const row=await requireScopedTask(tx, org, project, id);
       const source=await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
       if(old.status!==row.status && row.assigneeId){
         const matching=await tx.workflowRule.findFirst({where:{organizationId:org,projectId:project,fromStatus:old.status,toStatus:row.status,enabled:true,recipientPolicy:"assignee"},select:{id:true}});
