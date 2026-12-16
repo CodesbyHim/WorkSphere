@@ -126,11 +126,11 @@ it("revokes new downloads while an issued URL retains its short access window", 
 
 it("denies expired storage signatures", async () => {
   const { row } = await upload();
-  const link = await getSignedUrl(s3, new GetObjectCommand({ Bucket: config.OBJECT_STORAGE_BUCKET, Key: row.objectKey }),
-    { expiresIn: 1 });
-  expect((await fetch(link)).status).toBe(200);
-  await pause(2200);
-  expect((await fetch(link)).status).toBe(403);
+  const command = new GetObjectCommand({ Bucket: config.OBJECT_STORAGE_BUCKET, Key: row.objectKey });
+  const valid = await getSignedUrl(s3, command, { expiresIn: 300 });
+  expect((await fetch(valid)).status).toBe(200);
+  const expired = await getSignedUrl(s3, command, { expiresIn: 60, signingDate: new Date(Date.now() - 120_000) });
+  expect((await fetch(expired)).status).toBe(403);
 });
 
 it("deletes real objects durably, tolerates duplicate jobs and preserves active objects", async () => {
