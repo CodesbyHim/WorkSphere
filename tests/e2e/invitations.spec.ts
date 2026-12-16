@@ -118,6 +118,7 @@ test("an explicitly enabled test invitation sets up an account before normal sig
     const password = randomUUID() + "-synthetic";
     await recipient.getByLabel("Display name").fill("Browser invite recipient");
     await recipient.getByLabel("Password", { exact: true }).fill(password);
+    await recipient.getByLabel(/Confirm password/i).fill(password);
     await recipient.getByRole("button", { name: "Set up account" }).click();
     await expect(recipient.getByText(/Your account is ready/)).toBeVisible();
     expect((await recipientContext.cookies()).some(cookie => cookie.name.startsWith("ws_"))).toBe(false);

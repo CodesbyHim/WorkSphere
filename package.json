@@ -18,6 +18,7 @@
     "build:api": "npm run build --workspace=@worksphere/api",
     "start:api": "npm run start --workspace=@worksphere/api",
     "start:dispatcher": "npm run start:dispatcher --workspace=@worksphere/api",
+    "start:email-worker": "npm run start:email-worker --workspace=@worksphere/api",
     "start:analytics-scheduler": "npm run start:analytics-scheduler --workspace=@worksphere/api",
     "start:analytics-dispatcher": "npm run start:analytics-dispatcher --workspace=@worksphere/api",
     "start:analytics-worker": "npm run start:analytics-worker --workspace=@worksphere/api",

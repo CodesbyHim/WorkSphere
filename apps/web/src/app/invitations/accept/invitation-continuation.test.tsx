@@ -51,6 +51,7 @@ it("offers setup only when enabled and clears the password as soon as setup is s
   const input = screen.getByLabelText<HTMLInputElement>("Password");
   const password = "synthetic-invitation-password";
   fireEvent.change(input, { target: { value: password } });
+  fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: password } });
   fireEvent.click(screen.getByRole("button", { name: "Set up account" }));
   expect(input.value).toBe("");
   await screen.findByText(/Your account is ready/);
@@ -60,8 +61,24 @@ it("offers setup only when enabled and clears the password as soon as setup is s
   expect(localStorage.length + sessionStorage.length).toBe(0);
 });
 
-it("offers sign-in without setup under the default policy", async () => {
+it("allows setup for an emailed recipient and requires a matching confirmation", async () => {
   render(<InvitationContinuation />);
-  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Set up a new account" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Set up a new account" }));
+  fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Invite recipient" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-invitation-password" } });
+  fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "different-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up account" }));
+  expect(await screen.findByText("Passwords do not match.")).toBeTruthy();
+  expect(mocks.auth.provisionInvitation).not.toHaveBeenCalled();
+});
+
+it("explains invalid, expired, revoked, and used invitations returned by the API", async () => {
+  mocks.auth.provisionInvitation.mockRejectedValue(new ApiError(409, "INVITATION_UNAVAILABLE"));
+  render(<InvitationContinuation />);
+  fireEvent.click(await screen.findByRole("button", { name: "Set up a new account" }));
+  fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Invite recipient" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-invitation-password" } });
+  fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "synthetic-invitation-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up account" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/invalid, expired, revoked, already used/);
 });

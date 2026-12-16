@@ -12,7 +12,7 @@ export interface OutboxQueue {
   close(): Promise<void>;
 }
 
-export function createOutboxQueue(config: DispatcherEnvironment): OutboxQueue {
+export function createOutboxQueue(config: DispatcherEnvironment, queueName = outboxQueueName): OutboxQueue {
   const redis = new Redis({
     host: config.REDIS_HOST,
     port: config.REDIS_PORT,
@@ -40,7 +40,7 @@ export function createOutboxQueue(config: DispatcherEnvironment): OutboxQueue {
       }
     }
     if (!queue) {
-      const candidate = new Queue<OutboxJobPayload>(outboxQueueName, {
+      const candidate = new Queue<OutboxJobPayload>(queueName, {
         connection: redis, skipMetasUpdate: true,
       });
       candidate.on("error", () => {});

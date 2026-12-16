@@ -50,10 +50,19 @@ test("non-owners and platform flag alone have no project administration navigati
       const page = await context.newPage();
       await login(page, name);
       await page.goto(org);
+      await expect(page.getByText(`${name}@example.test`, { exact: true })).toBeVisible();
+      if (name === "platform-admin") {
+        await expect(page.getByText("This organization is no longer available.")).toBeVisible();
+      } else {
+        const role = name === "shared" ? "manager" : name === "assigned" ? "member" : "auditor";
+        await expect(page.getByLabel("Current organization").locator("option:checked")).toHaveText(`Fixture cobalt · ${role}`);
+      }
       await expect(page.getByRole("link", { name: "Project administration", exact: true })).toHaveCount(0);
       const response = await page.request.get(`/api/v1/organizations/${orgId}/projects/administration`);
       expect([403, 404]).toContain(response.status());
       await page.goto(`${org}/project-administration`);
+      if (name === "platform-admin") await expect(page.getByText("This organization is no longer available.")).toBeVisible();
+      else await expect(page.getByText("Organization administration is available to current owners.")).toBeVisible();
       await expect(page.getByRole("heading", { name: "Project administration", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /Grant myself access/ })).toHaveCount(0);
     } finally { await context.close(); }

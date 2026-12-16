@@ -91,3 +91,40 @@ it("forwards an SSE body, headers and client cancellation without an ordinary ti
   controller.abort();
   expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
 });
+
+it("streams bounded attachment bytes and forwards only the attachment metadata headers", async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ attachment: { id: "file-1" } }), {
+    status: 201, headers: { "Content-Type": "application/json" },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  const payload = new Uint8Array([0, 1, 255, 10]);
+  const request = new NextRequest("http://localhost:3000/api/v1/organizations/org/projects/project/tasks/task/attachments", {
+    method: "POST", headers: { host: "localhost:3000", origin: "http://localhost:3000", cookie: "ws_access=synthetic",
+      "x-csrf-token": "proof", "content-type": "application/octet-stream", "x-attachment-filename": "report.csv",
+      "x-attachment-media-type": "text/csv" }, body: payload,
+  });
+  const response = await POST(request, { params: Promise.resolve({ path: ["organizations", "org", "projects", "project", "tasks", "task", "attachments"] }) });
+  expect(response.status).toBe(201);
+  const init = fetcher.mock.calls[0][1] as RequestInit & { duplex?: string };
+  expect(init.duplex).toBe("half");
+  expect(init.headers).toMatchObject({});
+  const forwardedHeaders = init.headers as Headers;
+  expect(forwardedHeaders.get("x-attachment-filename")).toBe("report.csv");
+  expect(forwardedHeaders.get("x-attachment-media-type")).toBe("text/csv");
+  expect(forwardedHeaders.get("cookie")).toBe("ws_access=synthetic");
+  expect([...new Uint8Array(await new Response(init.body).arrayBuffer())]).toEqual([...payload]);
+});
+
+it("rejects declared oversized attachment uploads before contacting the API", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("./[...path]/route");
+  const request = new NextRequest("http://localhost:3000/api/v1/organizations/org/projects/project/tasks/task/attachments", {
+    method: "POST", headers: { host: "localhost:3000", origin: "http://localhost:3000", "content-length": "10485761",
+      "content-type": "application/octet-stream" }, body: new Uint8Array([1]),
+  });
+  const response = await POST(request, { params: Promise.resolve({ path: ["organizations", "org", "projects", "project", "tasks", "task", "attachments"] }) });
+  expect(response.status).toBe(413);
+  expect(fetcher).not.toHaveBeenCalled();
+});

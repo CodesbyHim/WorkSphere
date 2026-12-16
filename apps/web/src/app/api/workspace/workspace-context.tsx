@@ -62,7 +62,9 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
   const [preferredId, setPreferredId] = useState(preferredOrganization);
   const directory = useQuery({ ...organizationDirectory(session), enabled: !paused });
   const results = isAccessError(directory.error) ? noOrganizations : directory.data ?? noOrganizations;
-  const selected = results.find(({ id }) => id === (routeId ?? preferredId)) ?? results[0];
+  const selected = routeId
+    ? results.find(({ id }) => id === routeId)
+    : results.find(({ id }) => id === preferredId) ?? results[0];
   const selectedId = selected?.id ?? "";
   if (selectedId && selectedId !== preferredId) setPreferredId(selectedId);
   const projects = useQuery({ ...organizationProjects(session, selectedId), enabled: !paused && Boolean(selectedId) });

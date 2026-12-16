@@ -3,6 +3,7 @@ import { dispatcherEnvironment } from "./outbox/config.js";
 import { createDispatcher } from "./outbox/dispatcher.js";
 import { createOutboxQueue } from "./outbox/queue.js";
 import { createOutboxRepository } from "./outbox/repository.js";
+import { emailQueueName, webhookQueueName, attachmentQueueName } from "./outbox/contract.js";
 
 async function main() {
   const parsed = dispatcherEnvironment.safeParse(process.env);
@@ -16,8 +17,11 @@ async function main() {
   const config = parsed.data;
   const pool = createPostgresPool(config, 2);
   const queue = createOutboxQueue(config);
+  const emailQueue = createOutboxQueue(config, emailQueueName);
+  const webhookQueue = createOutboxQueue(config, webhookQueueName);
+  const attachmentQueue = createOutboxQueue(config, attachmentQueueName);
   const dispatcher = createDispatcher(config, createOutboxRepository(pool), queue,
-    (code, eventId) => console.warn(code, eventId ?? ""));
+    (code, eventId) => console.warn(code, eventId ?? ""), emailQueue, webhookQueue, attachmentQueue);
   const stop = new AbortController();
   let deadline: NodeJS.Timeout | undefined;
 
@@ -33,11 +37,12 @@ async function main() {
   process.on("SIGTERM", shutdown);
   if (process.platform === "win32") process.on("SIGBREAK", shutdown);
 
+  await pool.query("SELECT 1");
   console.log("OUTBOX_DISPATCHER_STARTED");
   try {
     await dispatcher.run(stop.signal);
   } finally {
-    const results = await Promise.allSettled([queue.close(), pool.end()]);
+    const results = await Promise.allSettled([queue.close(), emailQueue.close(), webhookQueue.close(), attachmentQueue.close(), pool.end()]);
     clearTimeout(deadline);
     if (results.some(result => result.status === "rejected")) {
       console.error("OUTBOX_CLEANUP_FAILED");

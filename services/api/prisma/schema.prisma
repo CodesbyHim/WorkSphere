@@ -64,6 +64,9 @@ model Organization {
   workflowRules WorkflowRule[]
   notificationTargets NotificationTarget[]
   notifications Notification[]
+  emailDeliveries EmailDelivery[]
+  emailWebhookEvents EmailWebhookEvent[]
+  taskAttachments TaskAttachment[]
 
   @@map("organizations")
 }
@@ -88,6 +91,7 @@ model Membership {
   deletedComments TaskComment[] @relation("CommentDeleter")
 
   notificationTargets NotificationTarget[]
+  taskAttachments TaskAttachment[]
 
   @@unique([organizationId, userId])
   @@unique([organizationId, id])
@@ -105,13 +109,17 @@ model Invitation {
   acceptedMemberId String?      @map("accepted_member_id") @db.Uuid
   tokenDigest      Bytes        @unique @map("token_digest")
   state            String       @default("pending")
+  verificationMode String      @default("legacy") @map("verification_mode")
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt        DateTime     @map("expires_at") @db.Timestamptz(3)
   resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz(3)
   organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   inviter          Membership   @relation("Sponsor", fields: [organizationId, inviterId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   acceptedMember   Membership?  @relation("AcceptedMember", fields: [organizationId, acceptedMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  emailDeliveries EmailDelivery[]
+  deliverySecrets InvitationDeliverySecret[]
 
+  @@unique([organizationId, id], map: "invitations_organization_id_id_key")
   @@index([organizationId, state, expiresAt])
   @@map("invitations")
 }
@@ -272,6 +280,7 @@ model Task {
   activity Activity[]
   reminderOccurrences ReminderOccurrence[]
   comments TaskComment[]
+  attachments TaskAttachment[]
   @@unique([organizationId, projectId, id])
   @@index([organizationId, projectId, status, updatedAt, id])
   @@index([organizationId, assigneeId, dueOn, id])
@@ -332,6 +341,9 @@ model OutboxEvent {
   activityId String? @map("activity_id") @db.Uuid
   reminderOccurrenceId String? @map("reminder_occurrence_id") @db.Uuid
   commentId String? @map("comment_id") @db.Uuid
+  emailDeliveryId String? @map("email_delivery_id") @db.Uuid
+  emailWebhookEventId String? @map("email_webhook_event_id") @db.Uuid
+  attachmentId String? @map("attachment_id") @db.Uuid
   kind String
   payloadVersion Int @default(1) @map("payload_version")
   payload Json @default("{}")
@@ -347,12 +359,120 @@ model OutboxEvent {
   activity Activity? @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   reminderOccurrence ReminderOccurrence? @relation(fields: [organizationId, reminderOccurrenceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_reminder_occurrence_fkey")
   comment TaskComment? @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_comment_fkey")
+  emailDelivery EmailDelivery? @relation(fields: [organizationId, emailDeliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_email_delivery_fkey")
+  emailWebhookEvent EmailWebhookEvent? @relation(fields: [organizationId, emailWebhookEventId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_webhook_event_fkey")
+  attachment TaskAttachment? @relation(fields: [organizationId, attachmentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_attachment_fkey")
   notificationTargets NotificationTarget[]
   @@unique([organizationId, id])
   @@unique([organizationId, activityId, kind])
   @@unique([organizationId, reminderOccurrenceId, kind], map: "outbox_events_reminder_occurrence_kind_key")
   @@unique([organizationId, commentId, kind], map: "outbox_events_comment_kind_key")
+  @@unique([organizationId, emailDeliveryId, kind], map: "outbox_events_email_delivery_kind_key")
+  @@unique([organizationId, emailWebhookEventId, kind], map: "outbox_events_webhook_event_kind_key")
+  @@unique([organizationId, attachmentId, kind], map: "outbox_events_attachment_kind_key")
   @@map("outbox_events")
+}
+
+model EmailDelivery {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  invitationId String @map("invitation_id") @db.Uuid
+  kind String @default("invitation")
+  templateVersion Int @default(1) @map("template_version")
+  state String @default("pending")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken String? @map("lease_token") @db.Uuid
+  provider String @default("resend")
+  providerMessageId String? @map("provider_message_id")
+  idempotencyKey String @unique @map("idempotency_key")
+  submittedAt DateTime? @map("submitted_at") @db.Timestamptz(3)
+  deliveredAt DateTime? @map("delivered_at") @db.Timestamptz(3)
+  bouncedAt DateTime? @map("bounced_at") @db.Timestamptz(3)
+  lastProviderEventAt DateTime? @map("last_provider_event_at") @db.Timestamptz(3)
+  errorCode String? @map("error_code")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  terminalAt DateTime? @map("terminal_at") @db.Timestamptz(3)
+  compactedAt DateTime? @map("compacted_at") @db.Timestamptz(3)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitation Invitation @relation(fields: [organizationId, invitationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  deliverySecret InvitationDeliverySecret?
+  webhookEvents EmailWebhookEvent[]
+  outboxEvents OutboxEvent[]
+  @@unique([organizationId, id])
+  @@unique([organizationId, id, invitationId], map: "email_deliveries_organization_id_id_invitation_id_key")
+  @@index([organizationId, invitationId, createdAt])
+  // Partial due-state and provider-message indexes are maintained in SQL.
+  @@map("email_deliveries")
+}
+
+model InvitationDeliverySecret {
+  organizationId String @map("organization_id") @db.Uuid
+  invitationId String @map("invitation_id") @db.Uuid
+  deliveryId String @unique @map("delivery_id") @db.Uuid
+  ciphertext Bytes
+  nonce Bytes
+  keyVersion String @map("key_version")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  invitation Invitation @relation(fields: [organizationId, invitationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  delivery EmailDelivery @relation(fields: [organizationId, deliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@id([organizationId, deliveryId])
+  @@map("invitation_delivery_secrets")
+}
+
+model EmailWebhookEvent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String? @map("organization_id") @db.Uuid
+  provider String @default("resend")
+  eventIdDigest String @map("event_id_digest")
+  eventType String? @map("event_type")
+  providerMessageId String? @map("provider_message_id")
+  providerCreatedAt DateTime? @map("provider_created_at") @db.Timestamptz(3)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  deliveryId String? @map("delivery_id") @db.Uuid
+  state String @default("unmatched")
+  errorCode String? @map("error_code")
+  compactedAt DateTime? @map("compacted_at") @db.Timestamptz(3)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  delivery EmailDelivery? @relation(fields: [organizationId, deliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  outboxEvents OutboxEvent[]
+  @@unique([organizationId, id])
+  @@unique([provider, eventIdDigest])
+  @@index([providerMessageId, state, receivedAt])
+  @@index([deliveryId, providerCreatedAt])
+  @@map("email_webhook_events")
+}
+
+model TaskAttachment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  projectId String @map("project_id") @db.Uuid
+  taskId String @map("task_id") @db.Uuid
+  creatorMembershipId String @map("creator_membership_id") @db.Uuid
+  objectKey String @unique @map("object_key")
+  filename String
+  declaredMediaType String @map("declared_media_type")
+  detectedMediaType String? @map("detected_media_type")
+  sizeBytes BigInt @map("size_bytes")
+  sha256 String?
+  state String @default("pending")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(3)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  failureCode String? @map("failure_code")
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  task Task @relation(fields: [organizationId, projectId, taskId], references: [organizationId, projectId, id], onDelete: Restrict, onUpdate: Restrict)
+  creator Membership @relation(fields: [organizationId, creatorMembershipId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  outboxEvents OutboxEvent[]
+  @@unique([organizationId, id])
+  @@index([organizationId, projectId, taskId, createdAt, id])
+  // Partial cleanup index is maintained in SQL.
+  @@map("task_attachments")
 }
 
 // SQL migration 5 enforces UTC occurrence time, source and lifecycle checks.

@@ -11,6 +11,10 @@ import { organizationInvitations, type OrganizationInvitation } from "./organiza
 import { invalidateWorkspaceQueries, isAccessError, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
 
 const roles = ["manager", "member", "auditor"] as const;
+const deliveryLabels = {
+  queued: "Email queued", submitted: "Accepted by provider", delivered: "Delivered",
+  failed: "Failed", bounced: "Bounced", uncertain: "Outcome uncertain", cancelled: "Cancelled", compacted: "History compacted",
+} as const;
 const invitationForm = z.object({
   email: z.string().trim().max(320).regex(/^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u, "Enter a valid email address."),
   role: z.enum(roles),
@@ -96,16 +100,20 @@ function InvitationDirectory({ organizationId, name }: { organizationId: string;
     const path = `organizations/${organizationId}/invitations`;
     try {
       if (method === "POST") {
-        const issued = await apiRequest<{ token: string; invitationOrigin: string }>(path, "POST", fields, { signal });
-        const url = new URL("/invitations/accept", issued.invitationOrigin);
-        if (!/^[A-Za-z0-9_-]{43}$/.test(issued.token) || !["https:", "http:"].includes(url.protocol) ||
-            url.username || url.password) throw new Error("Invalid invitation response");
-        url.hash = issued.token;
-        link.current = url.href;
-        setCopyState("ready");
-        expiration.current = setTimeout(dismissLink, 5 * 60_000);
+        const issued = await apiRequest<{ token?: string; invitationOrigin: string }>(path, "POST", fields, { signal });
+        if (issued.token !== undefined) {
+          const url = new URL("/invitations/accept", issued.invitationOrigin);
+          if (!/^[A-Za-z0-9_-]{43}$/.test(issued.token) || !["https:", "http:"].includes(url.protocol) ||
+              url.username || url.password) throw new Error("Invalid invitation response");
+          url.hash = issued.token;
+          link.current = url.href;
+          setCopyState("ready");
+          expiration.current = setTimeout(dismissLink, 5 * 60_000);
+          setNotice("Invitation created. Copy the link now. You cannot retrieve it later.");
+        } else {
+          setNotice("Invitation created. The recipient should receive an email. Email delivery status is not available here; revoke and reissue if needed.");
+        }
         form.reset();
-        setNotice("Invitation created. Copy the link now. You cannot retrieve it later.");
         setPages([null]);
       } else {
         await apiRequest(`${path}/${row?.id}`, "DELETE", undefined, { signal });
@@ -191,7 +199,9 @@ function InvitationDirectory({ organizationId, name }: { organizationId: string;
           <td className="p-3">{row.sponsor.displayName}</td>
           <td className="p-3"><time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time></td>
           <td className="p-3"><time dateTime={row.expiresAt}>{new Date(row.expiresAt).toLocaleString()}</time></td>
-          <td className="p-3 capitalize">{row.state}</td>
+          <td className="p-3"><span className="capitalize">{row.state}</span>
+            <span className="block text-xs text-stone-600">{row.emailDeliveryStatus
+              ? deliveryLabels[row.emailDeliveryStatus] : "No email delivery record"}</span></td>
           <td className="p-3">{row.state === "pending" &&
             <button type="button" className={adminButton} disabled={busy} aria-label={`Revoke invitation for ${row.normalizedEmail}`}
               onClick={() => void write("DELETE", undefined, row)}>Revoke</button>}</td>

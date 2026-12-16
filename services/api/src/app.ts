@@ -8,6 +8,8 @@ import { createRoutes } from "./routes/index.js";
 import type { AuthDependencies } from "./routes/auth.routes.js";
 import type { createInvalidationTransport } from "./realtime/transport.js";
 import type { createStreams } from "./realtime/streams.js";
+import { createResendWebhookRoutes } from "./routes/resend-webhook.routes.js";
+import { createAttachmentRoutes } from "./routes/attachments.routes.js";
 
 export function createApp(checks: DependencyChecks, isReady: () => boolean = () => true, auth?: AuthDependencies,
   realtime?: { transport: ReturnType<typeof createInvalidationTransport>; streams: ReturnType<typeof createStreams> }) {
@@ -21,6 +23,12 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
     next();
   });
   if (auth) app.use("/api/v1", browserCors(auth.config.AUTH_TRUSTED_ORIGIN));
+  if (auth?.prisma && auth.integrations?.EMAIL_PROVIDER === "resend" && auth.integrations.RESEND_WEBHOOK_SIGNING_SECRET) {
+    app.use("/api/v1/webhooks/resend", express.raw({ type: "application/json", limit: "32kb", inflate: false }),
+      createResendWebhookRoutes(auth.prisma, auth.redis, auth.ensureRedisReady, auth.integrations.RESEND_WEBHOOK_SIGNING_SECRET!));
+  }
+  if (auth?.prisma && auth.pool && auth.integrations) app.use("/api/v1",
+    createAttachmentRoutes(auth.prisma, auth.pool, auth.sessions, auth.config, auth.integrations));
   app.use(express.json({ limit: "100kb" }));
   app.use(createRoutes(checks, isReady, auth, realtime));
   app.use(notFound);

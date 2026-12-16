@@ -176,13 +176,13 @@ it("transfers ownership atomically and records the matching audit event", async 
 it("creates hashed invitations and accepts only for the matching identity once", async () => {
   const org = await createOrg(); const invitee = await addUser();
   const result = await makeInvite(org.id, invitee.normalizedEmail);
-  expect(Buffer.from(result.token, "base64url")).toHaveLength(32);
+  expect(Buffer.from(result.token!, "base64url")).toHaveLength(32);
   const row = await prisma.invitation.findUniqueOrThrow({ where: { id: result.invitation.id } });
-  expect(Buffer.from(row.tokenDigest)).toEqual(createHash("sha256").update(result.token).digest());
-  expect(JSON.stringify(row)).not.toContain(result.token);
-  await expect(service.accept(users.owner, result.token, "wrong-identity")).rejects.toMatchObject({ status: 404 });
-  await expect(service.accept(invitee.id, result.token, "accept-integration")).resolves.toMatchObject({ organizationId: org.id, role: "member" });
-  await expect(service.accept(invitee.id, result.token, "duplicate-accept")).rejects.toMatchObject({ status: 409 });
+  expect(Buffer.from(row.tokenDigest)).toEqual(createHash("sha256").update(result.token!).digest());
+  expect(JSON.stringify(row)).not.toContain(result.token!);
+  await expect(service.accept(users.owner, result.token!, "wrong-identity")).rejects.toMatchObject({ status: 404 });
+  await expect(service.accept(invitee.id, result.token!, "accept-integration")).resolves.toMatchObject({ organizationId: org.id, role: "member" });
+  await expect(service.accept(invitee.id, result.token!, "duplicate-accept")).rejects.toMatchObject({ status: 409 });
   expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: "invitation.accepted", requestId: "accept-integration" } })).toBe(1);
 });
 
@@ -191,7 +191,7 @@ it("preserves the role and pending invitation when an invitee is already active"
   const invitee = await addUser();
   const offer = await makeInvite(org.id, invitee.normalizedEmail);
   const member = await addMember(org.id, invitee.id, "owner");
-  await expect(service.accept(invitee.id, offer.token, "active-invitee")).rejects.toMatchObject({ status: 409 });
+  await expect(service.accept(invitee.id, offer.token!, "active-invitee")).rejects.toMatchObject({ status: 409 });
   expect(await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).toMatchObject({ role: "owner", removedAt: null });
   expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } }))
     .toMatchObject({ state: "pending", acceptedMemberId: null, resolvedAt: null });
@@ -212,10 +212,10 @@ it("rejects expired and revoked invitations", async () => {
   const org = await createOrg(); const expiredUser = await addUser();
   const expired = await makeInvite(org.id, expiredUser.normalizedEmail);
   await prisma.$executeRaw`UPDATE invitations SET created_at = now() - interval '2 days', expires_at = now() - interval '1 day' WHERE id = ${expired.invitation.id}::uuid`;
-  await expect(service.accept(expiredUser.id, expired.token, "expired" )).rejects.toMatchObject({ status: 409 });
+  await expect(service.accept(expiredUser.id, expired.token!, "expired" )).rejects.toMatchObject({ status: 409 });
   const revokedUser = await addUser(); const revoked = await makeInvite(org.id, revokedUser.normalizedEmail);
   await service.revoke(users.owner, org.id, revoked.invitation.id, "revoke-integration");
-  await expect(service.accept(revokedUser.id, revoked.token, "revoked" )).rejects.toMatchObject({ status: 409 });
+  await expect(service.accept(revokedUser.id, revoked.token!, "revoked" )).rejects.toMatchObject({ status: 409 });
 });
 
 it("lists effective states, protects tenant scope and retires expired offers only when replaced", async () => {
@@ -258,6 +258,48 @@ it("lists effective states, protects tenant scope and retires expired offers onl
   await read(`${base}?limit=1&cursor=${organizations.willow}`).expect(400);
 });
 
+it("returns sanitized authorized delivery outcomes and handles legacy invitations without delivery rows", async () => {
+  const org = await createOrg();
+  const base = `/api/v1/organizations/${org.id}/invitations`;
+  const expected = new Map([
+    ["pending", "queued"], ["submitted", "submitted"], ["delivered", "delivered"],
+    ["failed", "failed"], ["bounced", "bounced"], ["unknown", "uncertain"], ["cancelled", "cancelled"],
+  ]);
+  const deliveryRows: Array<{ invitationId: string; email: string; state: string }> = [];
+  for (const [state, status] of expected) {
+    const email = `${state}-${randomUUID()}@example.test`;
+    const invitation = await makeInvite(org.id, email);
+    const delivery = await prisma.emailDelivery.create({ data: {
+      organizationId: org.id, invitationId: invitation.invitation.id, provider: "resend",
+      idempotencyKey: `status-${randomUUID()}`,
+    } });
+    if (state !== "pending") {
+      const now = new Date();
+      const values = state === "submitted" ? { state, submittedAt: now, providerMessageId: `message-${delivery.id}` }
+        : state === "delivered" ? { state, submittedAt: now, deliveredAt: now, terminalAt: now, providerMessageId: `message-${delivery.id}` }
+          : state === "bounced" ? { state, submittedAt: now, bouncedAt: now, terminalAt: now, providerMessageId: `message-${delivery.id}` }
+            : { state, terminalAt: now };
+      await prisma.emailDelivery.update({ where: { id: delivery.id }, data: values });
+    }
+    deliveryRows.push({ invitationId: invitation.invitation.id, email, state: status });
+  }
+  const legacy = await makeInvite(org.id, `legacy-${randomUUID()}@example.test`);
+  const response = await read(base).expect(200);
+  const entries = response.body.data as Array<Record<string, unknown>>;
+  for (const expectedRow of deliveryRows) {
+    const row = entries.find(item => item.id === expectedRow.invitationId)!;
+    expect(row.emailDeliveryStatus).toBe(expectedRow.state);
+    expect(Object.keys(row).sort()).toEqual(["createdAt", "emailDeliveryStatus", "expiresAt", "id", "normalizedEmail", "offeredRole", "resolvedAt", "sponsor", "state"].sort());
+  }
+  expect(entries.find(item => item.id === legacy.invitation.id)?.emailDeliveryStatus).toBeNull();
+  expect(response.text).not.toMatch(/provider|errorCode|tokenDigest|ciphertext|idempotencyKey/i);
+  const member = await addUser();
+  await addMember(org.id, member.id);
+  actingUser = member.id;
+  try { await read(base).expect(403); }
+  finally { actingUser = users.owner; }
+});
+
 it("projects invalid sponsor and legacy owner-role offers as revoked without rewriting them", async () => {
   const { org, actor, target } = await transferFixture("owner");
   const invitee = await addUser();
@@ -265,12 +307,12 @@ it("projects invalid sponsor and legacy owner-role offers as revoked without rew
   await prisma.user.update({ where: { id: actor.userId }, data: { disabledAt: new Date() } });
   const directory = await service.invitations(target.userId, org.id);
   expect(directory[0]).toMatchObject({ state: "revoked", resolvedAt: null });
-  await expect(service.accept(invitee.id, offer.token, "legacy-sponsor")).rejects.toMatchObject({ status: 409 });
-  await provisionRequest(provisionApp(), offer.token).expect(409);
+  await expect(service.accept(invitee.id, offer.token!, "legacy-sponsor")).rejects.toMatchObject({ status: 409 });
+  await provisionRequest(provisionApp(), offer.token!).expect(409);
   expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } })).toMatchObject({ state: "pending" });
   const replacement = await service.invite(target.userId, org.id, invitee.normalizedEmail, "manager", "replace-sponsor");
   await prisma.invitation.update({ where: { id: replacement.invitation.id }, data: { offeredRole: "owner" } });
-  await expect(service.accept(invitee.id, replacement.token, "legacy-owner")).rejects.toMatchObject({ status: 409 });
+  await expect(service.accept(invitee.id, replacement.token!, "legacy-owner")).rejects.toMatchObject({ status: 409 });
   expect((await service.invitations(target.userId, org.id)).every(row => row.state === "revoked")).toBe(true);
 });
 
@@ -285,7 +327,7 @@ it("restores membership without restoring project grants or team rosters", async
   await prisma.teamMembership.create({ data: { organizationId: org.id, teamId: team.id, memberId: former.id } });
   await service.remove(users.owner, org.id, former.id, review(former), "restore-fixture");
   const offer = await makeInvite(org.id, user.normalizedEmail, "auditor");
-  await expect(service.accept(user.id, offer.token, "restore-fixture")).resolves.toMatchObject({ membershipId: former.id, role: "auditor" });
+  await expect(service.accept(user.id, offer.token!, "restore-fixture")).resolves.toMatchObject({ membershipId: former.id, role: "auditor" });
   expect(await prisma.projectMembership.count({ where: { organizationId: org.id, memberId: former.id, endedAt: null } })).toBe(0);
   expect(await prisma.teamMembership.count({ where: { organizationId: org.id, memberId: former.id } })).toBe(0);
   expect(await prisma.auditEvent.findFirst({ where: { subjectKey: offer.invitation.id, action: "invitation.accepted" } }))
@@ -298,7 +340,7 @@ it("provisions a hashed credential, consumes the offer once and issues no sessio
   const offer = await makeInvite(org.id, email, "manager");
   const application = provisionApp();
   published.length = 0;
-  const response = await provisionRequest(application, offer.token).expect(201, { provisioned: true });
+  const response = await provisionRequest(application, offer.token!).expect(201, { provisioned: true });
   expect(response.headers["set-cookie"]).toBeUndefined();
   expect(published).toEqual([{ version: 1, type: "access.changed", organizationId: org.id }]);
   const identity = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
@@ -309,12 +351,12 @@ it("provisions a hashed credential, consumes the offer once and issues no sessio
   expect(membership.role).toBe("manager");
   expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } }))
     .toMatchObject({ state: "accepted", acceptedMemberId: membership.id });
-  const replay = await provisionRequest(application, offer.token).expect(409);
+  const replay = await provisionRequest(application, offer.token!).expect(409);
   expect(replay.body.error.code).toBe("INVITATION_UNAVAILABLE");
   const events = await prisma.auditEvent.findMany({ where: { OR: [{ subjectKey: identity.id }, { subjectKey: offer.invitation.id }] } });
   expect(events.map(event => event.action).sort()).toEqual(["invitation.accepted", "invitation.created", "user.created"]);
   const projection = JSON.stringify([events, replay.body]);
-  expect([email, newPassword, offer.token, identity.passwordHash].some(value => projection.includes(value))).toBe(false);
+  expect([email, newPassword, offer.token!, identity.passwordHash].some(value => projection.includes(value))).toBe(false);
 });
 
 it("preserves existing and disabled accounts and rejects active refresh credentials without rotating them", async () => {
@@ -325,19 +367,19 @@ it("preserves existing and disabled accounts and rejects active refresh credenti
   await prisma.user.update({ where: { id: disabled.id }, data: { disabledAt: new Date() } });
   const existingOffer = await makeInvite(org.id, existing.normalizedEmail);
   const disabledOffer = await makeInvite(org.id, disabled.normalizedEmail);
-  await provisionRequest(application, existingOffer.token).expect(409);
-  await provisionRequest(application, disabledOffer.token).expect(409);
+  await provisionRequest(application, existingOffer.token!).expect(409);
+  await provisionRequest(application, disabledOffer.token!).expect(409);
   expect(await prisma.user.findUniqueOrThrow({ where: { id: existing.id } })).toMatchObject({ passwordHash: verifier, displayName: "Existing" });
   expect(await prisma.user.findUniqueOrThrow({ where: { id: disabled.id } })).toMatchObject({ passwordHash: "!" });
   const sessions = createSessionService(prisma, secret);
   const session = await sessions.login(existing.normalizedEmail, password, "setup-session-guard");
   const freshOffer = await makeInvite(org.id, `${randomUUID()}@example.test`);
-  const active = await provisionRequest(application, freshOffer.token)
+  const active = await provisionRequest(application, freshOffer.token!)
     .set("Cookie", `ws_refresh=${session.refreshToken}`).expect(409);
   expect(active.body.error.code).toBe("SESSION_ACTIVE");
   expect(await prisma.refreshToken.count({ where: { sessionId: session.sessionId, usedAt: null } })).toBe(1);
   expect(await prisma.invitation.count({ where: { id: { in: [existingOffer.invitation.id, disabledOffer.invitation.id, freshOffer.invitation.id] }, state: "pending" } })).toBe(3);
-  await expect(service.accept(existing.id, existingOffer.token, "existing-setup-fallback")).resolves.toMatchObject({ organizationId: org.id });
+  await expect(service.accept(existing.id, existingOffer.token!, "existing-setup-fallback")).resolves.toMatchObject({ organizationId: org.id });
 });
 
 it("rolls back a losing cross-tenant account insert and allows signed-in acceptance of that offer", async () => {
@@ -347,14 +389,14 @@ it("rolls back a losing cross-tenant account insert and allows signed-in accepta
   const a = await makeInvite(first.id, email.toUpperCase(), "manager");
   const b = await makeInvite(second.id, email, "auditor");
   const application = provisionApp();
-  const results = await Promise.all([provisionRequest(application, a.token), provisionRequest(application, b.token)]);
+  const results = await Promise.all([provisionRequest(application, a.token!), provisionRequest(application, b.token!)]);
   expect(results.map(result => result.status).sort()).toEqual([201, 409]);
   const user = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
   const losing = results[0].status === 409 ? a : b;
   expect(await prisma.invitation.findUniqueOrThrow({ where: { id: losing.invitation.id } })).toMatchObject({ state: "pending" });
   expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(1);
   expect(await prisma.auditEvent.count({ where: { action: "user.created", subjectKey: user.id } })).toBe(1);
-  await service.accept(user.id, losing.token, "cross-tenant-fallback");
+  await service.accept(user.id, losing.token!, "cross-tenant-fallback");
   expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(2);
 });
 
@@ -362,22 +404,22 @@ it("rolls back redemption effects on an audit failure and limits before password
   const org = await createOrg();
   const email = `${randomUUID()}@example.test`;
   const offer = await makeInvite(org.id, email);
-  await expect(service.provision(provisionInput(offer.token), "", async () => undefined)).rejects.toThrow();
+  await expect(service.provision(provisionInput(offer.token!), "", async () => undefined, true)).rejects.toThrow();
   expect(await prisma.user.count({ where: { normalizedEmail: email } })).toBe(0);
   expect(await prisma.membership.count({ where: { organizationId: org.id } })).toBe(1);
   expect(await prisma.invitation.findUniqueOrThrow({ where: { id: offer.invitation.id } })).toMatchObject({ state: "pending" });
   expect(await prisma.auditEvent.count({ where: { subjectKey: offer.invitation.id, action: "invitation.accepted" } })).toBe(0);
-  const tokenKey = `auth:invitation:provision:token:${digestAttemptKey(offer.token)}`;
+  const tokenKey = `auth:invitation:provision:token:${digestAttemptKey(offer.token!)}`;
   await redis.set(tokenKey, "6", "EX", 60);
-  const limited = await provisionRequest(provisionApp(), offer.token).set("X-Forwarded-For", "198.51.100.9").expect(429);
+  const limited = await provisionRequest(provisionApp(), offer.token!).set("X-Forwarded-For", "198.51.100.9").expect(429);
   expect(limited.headers["retry-after"]).toBe("60");
   expect(await redis.exists(`auth:invitation:provision:peer:${digestAttemptKey("198.51.100.9")}`)).toBe(0);
   const failing = createApp(checks, () => true, {
     ...dependencies, config: { ...dependencies.config, NODE_ENV: "test", AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "true" },
     ensureRedisReady: async () => { throw new Error("Synthetic Redis outage"); },
   });
-  await provisionRequest(failing, offer.token).expect(503);
-  await mutation("post", "/api/v1/organizations/invitations/accept", failing).send({ token: offer.token }).expect(503);
+  await provisionRequest(failing, offer.token!).expect(503);
+  await mutation("post", "/api/v1/organizations/invitations/accept", failing).send({ token: offer.token! }).expect(503);
   await mutation("post", `/api/v1/organizations/${org.id}/invitations`, failing)
     .send({ email, role: "member" }).expect(503);
   expect(await prisma.user.count({ where: { normalizedEmail: email } })).toBe(0);
@@ -389,7 +431,7 @@ it("serializes revocation and ownership loss against redemption", async () => {
   const offer = await service.invite(actor.userId, org.id, invitee.normalizedEmail, "member", "revocation-race");
   const race = await Promise.allSettled([
     service.revoke(actor.userId, org.id, offer.invitation.id, "revocation-race"),
-    service.accept(invitee.id, offer.token, "revocation-race"),
+    service.accept(invitee.id, offer.token!, "revocation-race"),
   ]);
   expect(race.filter(result => result.status === "fulfilled")).toHaveLength(1);
   const newEmail = `${randomUUID()}@example.test`;
@@ -398,10 +440,10 @@ it("serializes revocation and ownership loss against redemption", async () => {
   let reachedLimit!: () => void;
   const hashingGate = new Promise<void>(resolve => { releaseHash = resolve; });
   const preflightComplete = new Promise<void>(resolve => { reachedLimit = resolve; });
-  const redeem = service.provision(provisionInput(second.token), "sponsor-race", async () => {
+  const redeem = service.provision(provisionInput(second.token!), "sponsor-race", async () => {
     reachedLimit();
     await hashingGate;
-  });
+  }, true);
   await preflightComplete;
   try { await service.transfer(actor.userId, session.id, org.id, target.id, expected, password, "sponsor-race"); }
   finally { releaseHash(); }
@@ -412,7 +454,7 @@ it("serializes revocation and ownership loss against redemption", async () => {
 
 it("serializes simultaneous acceptance so a token is consumed once", async () => {
   const org = await createOrg(); const invitee = await addUser(); const invite = await makeInvite(org.id, invitee.normalizedEmail);
-  const outcomes = await Promise.allSettled([service.accept(invitee.id, invite.token, "parallel-accept"), service.accept(invitee.id, invite.token, "parallel-accept")]);
+  const outcomes = await Promise.allSettled([service.accept(invitee.id, invite.token!, "parallel-accept"), service.accept(invitee.id, invite.token!, "parallel-accept")]);
   expect(outcomes.filter(x => x.status === "fulfilled")).toHaveLength(1);
   expect(outcomes.filter(x => x.status === "rejected")).toHaveLength(1);
   expect(await prisma.membership.count({ where: { organizationId: org.id, userId: invitee.id, removedAt: null } })).toBe(1);
@@ -626,7 +668,7 @@ it("rate-limits transfer, checks credentials and both reviews, and publishes onl
     expect(audits.map(audit => audit.action).sort()).toEqual(["invitation.revoked", "organization.ownership_transferred"]);
     expect(JSON.stringify(audits)).not.toContain(password);
     expect(await prisma.invitation.findUniqueOrThrow({ where: { id: invite.invitation.id } })).toMatchObject({ state: "revoked" });
-    await expect(service.accept(invitee.id, invite.token, "revoked-sponsorship")).rejects.toMatchObject({ status: 409 });
+    await expect(service.accept(invitee.id, invite.token!, "revoked-sponsorship")).rejects.toMatchObject({ status: 409 });
   } finally { actingUser = users.owner; sessionId = originalSession; }
 });
 

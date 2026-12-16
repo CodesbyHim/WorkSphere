@@ -14,6 +14,9 @@ export function createDispatcher(
   repository: OutboxRepository,
   queue: OutboxQueue,
   log: (code: string, eventId?: string) => void,
+  emailQueue?: OutboxQueue,
+  webhookQueue?: OutboxQueue,
+  attachmentQueue?: OutboxQueue,
 ) {
   const maxAttempts = config.OUTBOX_MAX_ATTEMPTS;
   const reconcileMs = config.OUTBOX_RECONCILE_MS;
@@ -25,12 +28,16 @@ export function createDispatcher(
 
     const invalid = eventContractError(event);
     if (invalid) return fail(invalid);
+    const destination = event.kind === "email.delivery_requested" ? emailQueue :
+      event.kind === "email.provider_event_received" ? webhookQueue :
+      event.kind === "attachment.delete_requested" ? attachmentQueue : queue;
+    if (!destination) return fail("EVENT_CONTRACT_UNSUPPORTED");
     const payload = outboxJobPayload.parse({
       organizationId: event.organizationId, eventId: event.id, version: 1,
     });
     let status: QueueStatus;
     try {
-      status = await queue.inspect(payload);
+      status = await destination.inspect(payload);
     } catch {
       const charge = event.attempts < maxAttempts;
       if (event.attempts + Number(charge) >= maxAttempts) return fail("QUEUE_UNAVAILABLE", charge);
@@ -49,7 +56,7 @@ export function createDispatcher(
     if (event.attempts >= maxAttempts) return fail("DISPATCH_ATTEMPTS_EXHAUSTED");
     if (!await repository.reserveDelivery(event, maxAttempts)) return;
     try {
-      await queue.deliver(payload, status);
+      await destination.deliver(payload, status);
     } catch {
       // The queue may have accepted the write. Even at the attempt limit,
       // let the next lease observe the stable ID before deciding the outcome.

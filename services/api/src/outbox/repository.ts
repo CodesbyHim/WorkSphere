@@ -6,6 +6,9 @@ export type ClaimedEvent = {
   activityId: string | null;
   reminderOccurrenceId?: string | null;
   commentId?: string | null;
+  emailDeliveryId?: string | null;
+  emailWebhookEventId?: string | null;
+  attachmentId?: string | null;
   kind: string;
   payloadVersion: number;
   payload: unknown;
@@ -50,6 +53,9 @@ export function createOutboxRepository(pool: Pick<Pool, "query">) {
         RETURNING event.id, organization_id AS "organizationId", activity_id AS "activityId",
           reminder_occurrence_id AS "reminderOccurrenceId",
           comment_id AS "commentId",
+          email_delivery_id AS "emailDeliveryId",
+          email_webhook_event_id AS "emailWebhookEventId",
+          attachment_id AS "attachmentId",
           kind, payload_version AS "payloadVersion", payload, attempts, lease_token AS "leaseToken"
       `, [batchSize, leaseMs]);
       return result.rows;

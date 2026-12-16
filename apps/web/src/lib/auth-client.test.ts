@@ -22,6 +22,20 @@ describe("browser API client", () => {
     }));
   });
 
+  it("streams attachment bytes through the authenticated same-origin client with CSRF proof", async () => {
+    const fetcher = vi.fn().mockResolvedValue(ok({ attachment: { id: "file-1" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const { apiUpload } = await import("./auth-client");
+    const file = new File([new Uint8Array([0, 255, 10])], "data.csv", { type: "text/csv" });
+    await expect(apiUpload("organizations/o/projects/p/tasks/t/attachments", file, file.name, "text/csv"))
+      .resolves.toEqual({ attachment: { id: "file-1" } });
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/organizations/o/projects/p/tasks/t/attachments", expect.objectContaining({
+      method: "POST", body: file, credentials: "include", cache: "no-store",
+      headers: expect.objectContaining({ "Content-Type": "application/octet-stream", "X-CSRF-Token": "proof",
+        "X-Attachment-Filename": "data.csv", "X-Attachment-Media-Type": "text/csv" }),
+    }));
+  });
+
   it("preserves invalid credential status and request ID", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(error(401)));
     const { auth } = await import("./auth-client");

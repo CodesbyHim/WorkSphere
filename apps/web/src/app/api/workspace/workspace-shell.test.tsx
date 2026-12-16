@@ -134,6 +134,21 @@ it("accepts only an authorized organization preference when switching context", 
   expect(window.localStorage.getItem("worksphere.organization")).toBe("org-2");
 });
 
+it("does not show another organization's owner navigation on an unauthorized route", async () => {
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([acme]) : page());
+  window.history.replaceState(null, "", "/api/workspace/organizations/org-unavailable");
+  try {
+    render(<WorkspaceShell user={user}><p>Private organization detail</p></WorkspaceShell>);
+    expect(await screen.findByText("This organization is no longer available.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Project administration" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Audit history" })).toBeNull();
+    expect((screen.getByLabelText("Current organization") as HTMLSelectElement).value).toBe("");
+    expect(screen.queryByText("Private organization detail")).toBeNull();
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 it("loads later organization pages and applies an authorized preference from the final page", async () => {
   const firstPage = Array.from({ length: 100 }, (_, index) => ({ ...acme, id: `org-${index + 3}` }));
   window.localStorage.setItem("worksphere.organization", beta.id);
