@@ -146,7 +146,7 @@ it("retries provider failure after a bounded delay and handles a missing object"
   expect((await db.taskAttachment.findUniqueOrThrow({ where: { id: item.id } })).state).toBe("deleting");
   await worker.process(item.job);
   expect(attempts).toBe(1);
-  await pool.query("UPDATE outbox_events SET next_attempt_at=clock_timestamp() WHERE id=$1", [item.event.id]);
+  await pool.query("UPDATE outbox_events SET next_attempt_at=created_at WHERE id=$1", [item.event.id]);
   objects.delete(item.row.objectKey);
   await createAttachmentCleanup(pool, storage).process(item.job);
   expect((await db.taskAttachment.findUniqueOrThrow({ where: { id: item.id } })).state).toBe("deleted");
@@ -207,8 +207,14 @@ it("dispatches cleanup through the dedicated durable queue", async () => {
     password: config.REDIS_PASSWORD } });
   const data = { organizationId: org, eventId: event.id, version: 1 as const };
   try {
-    await createDispatcher(config, createOutboxRepository(pool), normal, () => {}, email, webhook, attachment)
-      .tick(new AbortController().signal);
+    const dispatcher = createDispatcher(config, createOutboxRepository(pool), normal, () => {}, email, webhook, attachment);
+    const eligible = await pool.query<{ count: string }>(`SELECT COUNT(*) AS count FROM outbox_events
+      WHERE (state IN ('pending','dispatched') AND next_attempt_at <= statement_timestamp())
+         OR (state='leased' AND lease_until <= statement_timestamp())`);
+    for (let i = 0; i < Math.ceil(Number(eligible.rows[0].count) / config.OUTBOX_BATCH_SIZE); i++) {
+      await dispatcher.tick(new AbortController().signal);
+      if (await bull.getJob(outboxJobId(data))) break;
+    }
     expect(await bull.getJob(outboxJobId(data))).toBeDefined();
   } finally {
     await bull.remove(outboxJobId(data)).catch(() => {});

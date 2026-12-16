@@ -113,10 +113,19 @@ it("caps each organization at 50 occurrences and drains remaining work on the ne
   const retained=await pool.query<{id:string}>(`INSERT INTO organizations(name,slug)
     SELECT 'Scheduler scan fixture', 'scheduler-scan-' || gen_random_uuid() FROM generate_series(1,120) RETURNING id`);
   scanOrganizations.push(...retained.rows.map(row=>row.id));
-  const active=await pool.query<{count:number}>("SELECT count(*)::int count FROM organizations WHERE archived_at IS NULL");
   // This case measures the per-tenant occurrence cap, independently of tenant pagination.
   // The one-organization scan test above covers cursor progress separately.
-  const batch=createReminderScheduler(pool,{...config,REMINDER_ORGANIZATION_BATCH_SIZE:active.rows[0].count},
+  const scopedPool={connect:async()=>{
+    const client=await pool.connect();
+    return {query:(sql:string,params?:unknown[])=>{
+      if(sql.includes("SELECT id FROM organizations WHERE archived_at IS NULL")) {
+        return client.query(sql.replace("WHERE archived_at IS NULL", "WHERE archived_at IS NULL AND id=ANY($3::uuid[])"),
+          [...(params??[]),[org,"00000000-013b-4000-8000-000000000002"]]);
+      }
+      return client.query(sql,params);
+    },release:()=>client.release()};
+  }};
+  const batch=createReminderScheduler(scopedPool as never,{...config,REMINDER_ORGANIZATION_BATCH_SIZE:2},
     ()=>new Date("2027-06-01T09:00:00Z"));
   expect(await batch.tick()).toBe(51);
   expect((await pool.query<{count:number}>(`SELECT count(*)::int count FROM reminder_occurrences o
