@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import type { ApiEnvironment } from "../config/env.js";
+import { operationalLog } from "../observability.js";
 
 type PostgresConfig = Pick<ApiEnvironment, "POSTGRES_HOST" | "POSTGRES_PORT" |
   "POSTGRES_DB" | "POSTGRES_USER" | "POSTGRES_PASSWORD">;
@@ -17,6 +18,6 @@ export function createPostgresPool(config: PostgresConfig, max = 5): Pool {
     query_timeout: 1_000,
     idleTimeoutMillis: 10_000,
   });
-  pool.on("error", () => console.warn("Idle PostgreSQL connection lost."));
+  pool.on("error", () => operationalLog("dependency.unavailable","warn",{component:"postgres",dependency:"postgres",outcome:"failure",errorCode:"POSTGRES_UNAVAILABLE"}));
   return pool;
 }

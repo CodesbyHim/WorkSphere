@@ -48,6 +48,8 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, next
     ? { status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 32 KB limit." }
     : (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
 
+  res.locals.errorCode = details.code;
+
   res.status(details.status).json({
     dependencies: details.code === "NOT_READY" ? res.locals.dependencies : undefined,
     error: {

@@ -94,6 +94,23 @@ describe("API routes", () => {
     });
   });
 
+  it("records bounded structured request metrics without request payloads", async () => {
+    const writes: string[] = [];
+    const original = process.stdout.write;
+    process.stdout.write = ((chunk: string | Uint8Array) => { writes.push(String(chunk)); return true; }) as typeof process.stdout.write;
+    try {
+      await request(app).post("/api/v1").set("X-Request-Id", "metric-check")
+        .set("Content-Type", "application/json").send({ password: "synthetic-secret" }).expect(404);
+    } finally { process.stdout.write = original; }
+    const entries = writes.map(line => JSON.parse(line) as Record<string, unknown>);
+    const event = entries.find(entry => entry.event === "http.request");
+    expect(event).toMatchObject({ severity: "warn", service: "api", component: "http", requestId: "metric-check",
+      status: 404, outcome: "failure", metric: "http_requests_total", metricValue: 1, failureMetricValue: 1 });
+    expect(event?.timestamp).toEqual(expect.any(String));
+    expect(event?.durationMs).toEqual(expect.any(Number));
+    expect(writes.join(" ")).not.toContain("synthetic-secret");
+  });
+
   it.each(["invalid id", "a".repeat(65)])("replaces an invalid request ID", async (id) => {
     const response = await request(app).get("/health").set("X-Request-Id", id).expect(200);
 

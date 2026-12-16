@@ -66,6 +66,7 @@ it("defaults and bounds both recovery ledgers", async () => {
 
 it("rejects a caller without operator role and leaves state and audit unchanged", async () => {
   const id = await failedJob();
+  await expect(recovery.summary()).rejects.toMatchObject({ code: "OPERATOR_ROLE_REQUIRED" });
   await expect(recovery.recover("analytics", id, "INC-102"))
     .rejects.toMatchObject({ code: "OPERATOR_ROLE_REQUIRED" });
   await expect(pool.query(`UPDATE analytics_jobs SET state='pending',attempts=0,
@@ -99,6 +100,52 @@ it("serializes concurrent recoveries and preserves attempts and atomic audit", a
   await pool.query(`UPDATE analytics_jobs SET state='failed',attempts=8,completed_at=clock_timestamp(),error_code='TEST_FAILURE' WHERE id=$1`, [id]);
   await expect(recovery.recover("analytics", id, "INC-105"))
     .rejects.toMatchObject({ code: "RECOVERY_BUDGET_EXHAUSTED" });
+});
+
+it("summarizes real queue states without changing rows", async () => {
+  const activity = (await pool.query<{ id: string }>(
+    "SELECT id FROM activity WHERE organization_id=$1 LIMIT 1", [org],
+  )).rows[0];
+  expect(activity).toBeDefined();
+  for (const [index, state] of ["pending", "dispatched", "leased", "failed"].entries()) {
+    await pool.query(`INSERT INTO outbox_events
+      (organization_id,activity_id,kind,payload,state,lease_until,lease_token,completed_at,error_code)
+      VALUES ($1,$2,$3,'{}'::jsonb,$4,
+        CASE WHEN $4='leased' THEN clock_timestamp()+interval '1 minute' END,
+        CASE WHEN $4='leased' THEN gen_random_uuid() END,
+        CASE WHEN $4='failed' THEN clock_timestamp() END,
+        CASE WHEN $4='failed' THEN 'SUMMARY_TEST_FAILURE' END)`,
+    [org, activity!.id, `summary-test-${randomUUID()}`, state]);
+    await pool.query(`INSERT INTO analytics_jobs
+      (organization_id,project_id,snapshot_date,request_source,state,attempts,lease_until,lease_token,completed_at,error_code)
+      VALUES ($1,$2,CURRENT_DATE+$3::integer,'scheduled',$4,
+        CASE WHEN $4='failed' THEN 8 ELSE 0 END,
+        CASE WHEN $4='leased' THEN clock_timestamp()+interval '1 minute' END,
+        CASE WHEN $4='leased' THEN gen_random_uuid() END,
+        CASE WHEN $4='failed' THEN clock_timestamp() END,
+        CASE WHEN $4='failed' THEN 'SUMMARY_TEST_FAILURE' END)`,
+    [org, project, 10_000 + index, state]);
+  }
+
+  const before = {
+    outbox: await pool.query("SELECT id,state FROM outbox_events WHERE kind LIKE 'summary-test-%' ORDER BY id"),
+    analytics: await pool.query("SELECT id,state FROM analytics_jobs WHERE snapshot_date>=CURRENT_DATE+10000 ORDER BY id"),
+  };
+  const summary = await recovery.summary();
+  for (const [table, expected] of [["outbox_events", summary.counts.outbox_events],
+    ["analytics_jobs", summary.counts.analytics_jobs]] as const) {
+    const exact = await pool.query<{ state: string; count: string }>(
+      `SELECT state,count(*)::text AS count FROM ${table} GROUP BY state`,
+    );
+    for (const state of ["pending", "dispatched", "leased", "failed"]) {
+      const actual = Number(exact.rows.find(row => row.state === state)?.count ?? 0);
+      expect(expected[state]).toEqual({ count: actual, capped: false });
+    }
+  }
+  expect((await pool.query("SELECT id,state FROM outbox_events WHERE kind LIKE 'summary-test-%' ORDER BY id")).rows)
+    .toEqual(before.outbox.rows);
+  expect((await pool.query("SELECT id,state FROM analytics_jobs WHERE snapshot_date>=CURRENT_DATE+10000 ORDER BY id")).rows)
+    .toEqual(before.analytics.rows);
 });
 
 it("retries a retained failed BullMQ job under the same stable ID", async () => {

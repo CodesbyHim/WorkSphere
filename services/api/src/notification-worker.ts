@@ -4,6 +4,7 @@ import { createNotificationRepository } from "./outbox/notification-repository.j
 import { publishNotificationInvalidations } from "./outbox/notification-invalidation.js";
 import { createNotificationWorker } from "./outbox/notification-worker.js";
 import { createInvalidationTransport } from "./realtime/transport.js";
+import { operationalLog } from "./observability.js";
 
 async function main() {
   const config = notificationWorkerEnvironment.safeParse(process.env);
@@ -22,17 +23,19 @@ async function main() {
     if (outcome === "completed") {
       // PostgreSQL has committed before any best-effort signal is sent.
       void publishNotificationInvalidations(pool, transport, job)
-        .catch(() => console.warn("NOTIFICATION_INVALIDATION_UNAVAILABLE"));
+        .catch(() => operationalLog("NOTIFICATION_INVALIDATION_UNAVAILABLE","warn",{component:"notification-worker",outcome:"failure"}));
     }
     return outcome;
   } },
-    (code, eventId) => console.warn(code, eventId ?? ""));
+    (code, eventId) => operationalLog(code, code.includes("COMPLETED") ? "info" : "warn", {
+      component:"notification-worker",outcome:code.includes("COMPLETED") ? "success" : "terminal_or_failure",eventId,
+    }));
   let closing: Promise<void> | undefined;
 
   function shutdown() {
     closing ??= (async () => {
       const deadline = setTimeout(() => {
-        console.error("NOTIFICATION_SHUTDOWN_DEADLINE");
+        operationalLog("worker.shutdown.deadline","error",{component:"notification-worker",errorCode:"SHUTDOWN_DEADLINE"});
         process.exit(1);
       }, 10_000).unref();
       try {
@@ -45,7 +48,7 @@ async function main() {
           clearTimeout(deadline);
         }
       }
-      console.log("NOTIFICATION_WORKER_STOPPED");
+      operationalLog("worker.stopped","info",{component:"notification-worker"});
     })();
     void closing.catch(() => {});
   }
@@ -53,7 +56,7 @@ async function main() {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
   if (process.platform === "win32") process.on("SIGBREAK", shutdown);
-  worker.once("ready", () => console.log("NOTIFICATION_WORKER_STARTED"));
+  worker.once("ready", () => operationalLog("worker.started","info",{component:"notification-worker"}));
   try {
     await worker.run();
   } finally {

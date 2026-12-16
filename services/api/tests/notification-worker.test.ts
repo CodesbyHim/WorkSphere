@@ -36,8 +36,10 @@ it("reports a retryable database failure using a sanitized code", async () => {
 
 it.each(["completed", "already_completed", "already_failed"] as const)("acknowledges %s durable outcomes", async outcome => {
   const process = vi.fn().mockResolvedValue(outcome);
-  await expect(createNotificationProcessor({ process }, vi.fn())(job)).resolves.toBeUndefined();
+  const log = vi.fn();
+  await expect(createNotificationProcessor({ process }, log)(job)).resolves.toBeUndefined();
   expect(process).toHaveBeenCalledWith(data);
+  expect(log).toHaveBeenCalledWith(`NOTIFICATION_EVENT_${outcome === "completed" ? "COMPLETED" : outcome === "already_completed" ? "ALREADY_COMPLETED" : "ALREADY_FAILED"}`, data.eventId);
 });
 
 it.each(["missing", "EVENT_CONTRACT_UNSUPPORTED", "EVENT_PAYLOAD_INVALID", "EVENT_SCOPE_INVALID",

@@ -2,13 +2,14 @@ import { createPostgresPool } from "./dependencies/postgres.js";
 import { analyticsWorkerEnvironment } from "./outbox/config.js";
 import { createAnalyticsRepository } from "./analytics/repository.js";
 import { createAnalyticsWorker } from "./analytics/worker.js";
+import { operationalLog } from "./observability.js";
 
 async function main(){
  const parsed=analyticsWorkerEnvironment.safeParse(process.env);
  if(!parsed.success){console.error("Invalid analytics worker environment.");process.exitCode=1;return;}
  const config=parsed.data,pool=createPostgresPool(config,config.ANALYTICS_WORKER_CONCURRENCY);
  const repository=createAnalyticsRepository(pool,config);
- const worker=createAnalyticsWorker(config,repository,(code,jobId)=>console.warn(code,jobId??""));
+ const worker=createAnalyticsWorker(config,repository,(code,jobId,fields)=>operationalLog(code,code==="ANALYTICS_JOB_COMPLETED"?"info":"warn",{component:"analytics-worker",outcome:code==="ANALYTICS_JOB_COMPLETED"?"success":"failure",jobId,...fields}));
  let closing:Promise<void>|undefined;
  let deadline:NodeJS.Timeout|undefined;
  const shutdown=()=>{closing??=(async()=>{

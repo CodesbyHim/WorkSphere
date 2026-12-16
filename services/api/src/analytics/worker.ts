@@ -77,9 +77,10 @@ async function boundedBody(response: Response, signal: AbortSignal) {
 export function createAnalyticsProcessor(
   repository: ReturnType<typeof createAnalyticsRepository>,
   config: AnalyticsWorkerEnvironment,
-  log: (code: string, jobId?: string) => void = () => {},
+  log: (code: string, jobId?: string, fields?: { durationMs?: number }) => void = () => {},
 ) {
   return async (job: { name: string; id?: string; data: unknown }) => {
+    const startedAt = process.hrtime.bigint();
     const payload = parseAnalyticsJob(job);
     if (!payload) {
       log("ANALYTICS_QUEUE_JOB_INVALID");
@@ -192,13 +193,15 @@ export function createAnalyticsProcessor(
       log("ANALYTICS_STALE_LEASE", payload.analyticsJobId);
       throw new Error("ANALYTICS_STALE_LEASE");
     }
+    log("ANALYTICS_JOB_COMPLETED", payload.analyticsJobId,
+      { durationMs: Number(process.hrtime.bigint() - startedAt) / 1_000_000 });
   };
 }
 
 export function createAnalyticsWorker(
   config: AnalyticsWorkerEnvironment,
   repository: ReturnType<typeof createAnalyticsRepository>,
-  log: (code: string, jobId?: string) => void = () => {},
+  log: (code: string, jobId?: string, fields?: { durationMs?: number }) => void = () => {},
 ) {
   const worker = new Worker(analyticsQueueName, createAnalyticsProcessor(repository, config, log), {
     autorun: false,

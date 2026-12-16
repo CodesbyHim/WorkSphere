@@ -21,6 +21,13 @@ const familyKinds: Record<Exclude<Family, "analytics">, string[]> = {
 };
 const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const reasonPattern = /^[A-Za-z0-9][A-Za-z0-9 ._:/#-]{2,119}$/;
+const SUMMARY_LIMIT = 1_000;
+const summaryStates = [
+  { state: "pending", order: "ORDER BY next_attempt_at,id" },
+  { state: "dispatched", order: "ORDER BY next_attempt_at,id" },
+  { state: "leased", order: "ORDER BY lease_until,id" },
+  { state: "failed", order: "" },
+] as const;
 
 async function operator(db: PoolClient) {
   const result = await db.query<{ allowed: boolean }>(`
@@ -96,7 +103,45 @@ export function createRecoveryService(pool: Pool) {
     } catch (error) { await db.query("ROLLBACK").catch(() => {}); throw error; }
     finally { db.release(); }
   }
+  async function readOnlyTransaction<T>(work: (db: PoolClient) => Promise<T>): Promise<T> {
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN READ ONLY");
+      await db.query("SET LOCAL transaction_timeout='8s'");
+      await db.query("SET LOCAL statement_timeout='2s'");
+      const result = await work(db);
+      await db.query("COMMIT");
+      return result;
+    } catch (error) { await db.query("ROLLBACK").catch(() => {}); throw error; }
+    finally { db.release(); }
+  }
   return {
+    async summary() {
+      return readOnlyTransaction(async db => {
+        await operator(db);
+        async function counts(table: "outbox_events" | "analytics_jobs") {
+          const samples = summaryStates.map(({ state, order }) =>
+            `(SELECT '${state}'::text AS state FROM ${table} WHERE state='${state}' ${order} LIMIT ${SUMMARY_LIMIT + 1})`
+          ).join(" UNION ALL ");
+          const result = await db.query<{ state: string; count: string }>(
+            `SELECT state,count(*)::text AS count FROM (${samples}) sampled GROUP BY state`,
+          );
+          const countsByState: Record<string, { count: number; capped: boolean }> = {};
+          for (const { state } of summaryStates) {
+            const sampled = Number(result.rows.find(row => row.state === state)?.count ?? 0);
+            countsByState[state] = { count: Math.min(sampled, SUMMARY_LIMIT), capped: sampled > SUMMARY_LIMIT };
+          }
+          return countsByState;
+        }
+        return {
+          sampleLimitPerState: SUMMARY_LIMIT,
+          counts: {
+            outbox_events: await counts("outbox_events"),
+            analytics_jobs: await counts("analytics_jobs"),
+          },
+        };
+      });
+    },
     async inspect(family: Family, id: string) {
       requireFamily(family);
       if (!guid.test(id)) throw new RecoveryRejected("INVALID_JOB_ID");

@@ -4,6 +4,7 @@ import { createDispatcher } from "./outbox/dispatcher.js";
 import { createOutboxQueue } from "./outbox/queue.js";
 import { createOutboxRepository } from "./outbox/repository.js";
 import { emailQueueName, webhookQueueName, attachmentQueueName } from "./outbox/contract.js";
+import { operationalLog } from "./observability.js";
 
 async function main() {
   const parsed = dispatcherEnvironment.safeParse(process.env);
@@ -21,7 +22,7 @@ async function main() {
   const webhookQueue = createOutboxQueue(config, webhookQueueName);
   const attachmentQueue = createOutboxQueue(config, attachmentQueueName);
   const dispatcher = createDispatcher(config, createOutboxRepository(pool), queue,
-    (code, eventId) => console.warn(code, eventId ?? ""), emailQueue, webhookQueue, attachmentQueue);
+    (code, eventId) => operationalLog(code, "warn", { component: "outbox-dispatcher", outcome: "failure", eventId }), emailQueue, webhookQueue, attachmentQueue);
   const stop = new AbortController();
   let deadline: NodeJS.Timeout | undefined;
 
@@ -29,7 +30,7 @@ async function main() {
     if (stop.signal.aborted) return;
     stop.abort();
     deadline = setTimeout(() => {
-      console.error("OUTBOX_SHUTDOWN_DEADLINE");
+      operationalLog("worker.shutdown.deadline", "error", { component: "outbox-dispatcher", errorCode: "SHUTDOWN_DEADLINE" });
       process.exit(1);
     }, 10_000).unref();
   }
@@ -38,22 +39,22 @@ async function main() {
   if (process.platform === "win32") process.on("SIGBREAK", shutdown);
 
   await pool.query("SELECT 1");
-  console.log("OUTBOX_DISPATCHER_STARTED");
+  operationalLog("worker.started", "info", { component: "outbox-dispatcher" });
   try {
     await dispatcher.run(stop.signal);
   } finally {
     const results = await Promise.allSettled([queue.close(), emailQueue.close(), webhookQueue.close(), attachmentQueue.close(), pool.end()]);
     clearTimeout(deadline);
     if (results.some(result => result.status === "rejected")) {
-      console.error("OUTBOX_CLEANUP_FAILED");
+      operationalLog("worker.cleanup.failed", "error", { component: "outbox-dispatcher", errorCode: "CLEANUP_FAILED" });
       process.exitCode = 1;
     } else {
-      console.log("OUTBOX_DISPATCHER_STOPPED");
+      operationalLog("worker.stopped", "info", { component: "outbox-dispatcher" });
     }
   }
 }
 
 void main().catch(() => {
-  console.error("OUTBOX_DISPATCHER_FAILED");
+  operationalLog("worker.failed", "error", { component: "outbox-dispatcher", errorCode: "DISPATCHER_FAILED" });
   process.exitCode = 1;
 });
