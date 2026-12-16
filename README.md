@@ -222,6 +222,8 @@ Sign in at the configured frontend origin with `demo.owner@example.test` and the
 
 ## Run the API locally
 
+Express contracts and credential-free Postman examples are described in the [API documentation guide](docs/api/README.md). Set `API_DOCS_ENABLED=true` to serve the local read-only Swagger UI at `/docs` and the specification at `/openapi.json`; exposure is disabled by default in every environment.
+
 Use the same Node.js and npm prerequisites as the frontend. From the repository root in PowerShell:
 
 ```powershell

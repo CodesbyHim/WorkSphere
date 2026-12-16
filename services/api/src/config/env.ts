@@ -15,6 +15,7 @@ const httpOrigin = z.url({ protocol: /^https?$/ }).refine((value) => {
   return !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
 });
 const environment = z.object({
+  API_DOCS_ENABLED: z.enum(["true", "false"]).default("false"),
   SSE_MAX_CONNECTIONS: boundedInteger(1, 100, 100),
   SSE_MAX_CONNECTIONS_PER_USER: boundedInteger(1, 5, 5),
   SSE_HEARTBEAT_MS: boundedInteger(5_000, 60_000, 25_000),

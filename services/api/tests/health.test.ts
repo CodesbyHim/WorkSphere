@@ -183,6 +183,7 @@ describe("API environment", () => {
     expect(parseEnvironment({ ...credentials, UNRELATED: "ignored" })).toEqual({
       success: true,
       data: {
+        API_DOCS_ENABLED: "false",
         API_HOST: "127.0.0.1", API_PORT: 4000, POSTGRES_HOST: "127.0.0.1", POSTGRES_PORT: 5432,
         POSTGRES_DB: "worksphere_dev", POSTGRES_USER: "worksphere_dev", REDIS_HOST: "127.0.0.1",
         REDIS_PORT: 6379, ANALYTICS_BASE_URL: "http://127.0.0.1:8000", NODE_ENV: "development",
