@@ -15,10 +15,10 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 ## Current limitations
 
 - Manual new-account setup is opt-in for development and test. Verified recipient delivery and production account setup are pending. Milestones support a title and optional due date. The task editor keeps unsaved drafts in the current page.
-- Private attachments, the audit browsing interface, provider integrations, and operator-controlled failed-job recovery are pending. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
+- Private attachments, audit browsing, provider integrations, and controlled failed-job recovery are available within their documented configuration and operator limits. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
 - Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
 
-Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across [seven forward migrations](docs/architecture/identity-database.md). Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
+Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across ten forward migrations. Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
 
 The [task comment API and interface](docs/architecture/task-comments.md) support authorized listing and creation, author edits and deletion, and owner moderation on tasks and subtasks. The existing outbox and notification worker deliver generic in-app comment notifications to eligible task creators and assignees.
 
@@ -367,3 +367,9 @@ The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `mai
 - [Product and engineering requirements](docs/requirements.md)
 - [Architecture overview](docs/architecture/overview.md)
 - [Approved architecture decision](docs/decisions/0001-architecture.md)
+
+### Controlled job recovery
+
+The operator CLI inspects one terminal job at a time and can recover eligible `notification`, `reminder`, `attachment`, `webhook`, and `analytics` jobs. Build the API first, then run `npm run jobs:recovery --workspace=@worksphere/api -- inspect FAMILY JOB_ID` or `npm run jobs:recovery --workspace=@worksphere/api -- recover FAMILY JOB_ID --confirm INC-REFERENCE`. Output contains only IDs, state, counts, timestamps, and sanitized error codes. The reference is operator-supplied metadata, not proof of identity.
+
+Provision a dedicated `worksphere_recovery_operator` PostgreSQL role and grant it only to an authenticated operational login with the minimum table read/update and audit insert privileges required by the CLI. Use a protected operator connection configuration. The CLI checks database role membership and records `current_user` in an append-only audit event. Deployment must verify the actual login-to-human mapping; this repository does not provision production roles. Inspect the failed record and its error code before recovery. A recovery transaction retains the original ID, copies current attempts into cumulative history, increments a two-recovery limit, and requeues through the existing dispatcher. Keep the dispatcher and family worker running; a crash between database commit and queue reconciliation is recovered by a later dispatcher pass. Never manually resend a delivery in `sending` or `unknown`; investigate the provider outcome and signed callbacks, then use the invitation replacement workflow if appropriate.

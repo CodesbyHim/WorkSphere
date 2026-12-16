@@ -13,6 +13,7 @@ export type ClaimedEvent = {
   payloadVersion: number;
   payload: unknown;
   attempts: number;
+  recoveryCount?: number;
   leaseToken: string;
 };
 
@@ -57,6 +58,7 @@ export function createOutboxRepository(pool: Pick<Pool, "query">) {
           email_webhook_event_id AS "emailWebhookEventId",
           attachment_id AS "attachmentId",
           kind, payload_version AS "payloadVersion", payload, attempts, lease_token AS "leaseToken"
+          , event.recovery_count AS "recoveryCount"
       `, [batchSize, leaseMs]);
       return result.rows;
     },

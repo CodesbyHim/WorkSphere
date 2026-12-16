@@ -350,6 +350,8 @@ model OutboxEvent {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   state String @default("pending")
   attempts Int @default(0)
+  recoveryCount Int @default(0) @map("recovery_count")
+  priorAttemptsTotal Int @default(0) @map("prior_attempts_total")
   nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
   leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
   leaseToken String? @map("lease_token") @db.Uuid
@@ -509,6 +511,8 @@ model AnalyticsJob {
   requestedById String? @map("requested_by_id") @db.Uuid
   state String @default("pending")
   attempts Int @default(0)
+  recoveryCount Int @default(0) @map("recovery_count")
+  priorAttemptsTotal Int @default(0) @map("prior_attempts_total")
   nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
   leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
   leaseToken String? @map("lease_token") @db.Uuid

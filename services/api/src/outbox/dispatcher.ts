@@ -49,6 +49,7 @@ export function createDispatcher(
     }
 
     if (status === "invalid") return fail("QUEUE_JOB_INVALID");
+    if (status === "completed" && (event.recoveryCount ?? 0) > 0) return fail("QUEUE_JOB_INVALID");
     if (status === "healthy") {
       await repository.finish(event, { state: "dispatched", delayMs: reconcileMs });
       return;

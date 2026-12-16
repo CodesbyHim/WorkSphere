@@ -28,6 +28,7 @@
     "start:webhook-worker": "node --env-file-if-exists=../../.env dist/webhook-worker.js",
     "start:attachment-worker": "node --env-file-if-exists=../../.env dist/attachment-worker.js",
     "email:rotate-secrets": "node --env-file-if-exists=../../.env dist/email-worker.js --rotate-secrets",
+    "jobs:recovery": "node dist/recovery-cli.js",
     "start:reminder-scheduler": "node --env-file-if-exists=../../.env dist/reminder-scheduler.js",
     "start:analytics-scheduler": "node --env-file-if-exists=../../.env dist/analytics-scheduler.js",
     "start:analytics-dispatcher": "node --env-file-if-exists=../../.env dist/analytics-dispatcher.js",
