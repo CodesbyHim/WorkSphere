@@ -4,6 +4,7 @@ const bool = z.enum(["true", "false"]).default("false").transform(value => value
 const boundedInt = (min: number, max: number, fallback: number) => z
   .string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(min).max(max)).default(fallback);
 const url = (protocol: RegExp) => z.url({ protocol }).refine(value => {
+  if (!URL.canParse(value)) return false;
   const parsed = new URL(value);
   return !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
 });
@@ -22,11 +23,11 @@ const base = z.object({
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
   OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2", "supabase"]).default("disabled"),
-  OBJECT_STORAGE_ENDPOINT: url(/^https?$/).optional(),
-  OBJECT_STORAGE_REGION: z.string().trim().min(1).max(64).optional(),
-  OBJECT_STORAGE_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
-  OBJECT_STORAGE_ACCESS_KEY_ID: z.string().min(8).optional(),
-  OBJECT_STORAGE_SECRET_ACCESS_KEY: z.string().min(16).optional(),
+  OBJECT_STORAGE_ENDPOINT: optional(url(/^https?$/)),
+  OBJECT_STORAGE_REGION: optional(z.string().trim().min(1).max(64)),
+  OBJECT_STORAGE_BUCKET: optional(z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)),
+  OBJECT_STORAGE_ACCESS_KEY_ID: optional(z.string().min(8)),
+  OBJECT_STORAGE_SECRET_ACCESS_KEY: optional(z.string().min(16)),
   ATTACHMENT_MAX_BYTES: boundedInt(1, 10_485_760, 10_485_760),
   DOWNLOAD_URL_EXPIRY_SECONDS: boundedInt(60, 60, 60),
   EMAIL_API_TIMEOUT_MS: boundedInt(1_000, 30_000, 10_000),

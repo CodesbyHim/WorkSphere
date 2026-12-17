@@ -70,6 +70,8 @@ function startServer() {
     }, 10_000);
     deadline.unref();
 
+    // Long-lived SSE responses must end before HTTP connection draining can finish.
+    streams.close();
     server.close(async (error) => {
       await closeDependencies();
       clearTimeout(deadline);

@@ -73,6 +73,25 @@ describe("integration environment", () => {
     }).success).toBe(true);
   });
 
+  it("accepts blank optional storage fields from the disabled production template", () => {
+    expect(parseIntegrationEnvironment({
+      NODE_ENV: "production", AUTH_TRUSTED_ORIGIN: "https://app.example.com",
+      OBJECT_STORAGE_PROVIDER: "disabled", OBJECT_STORAGE_ENDPOINT: "", OBJECT_STORAGE_REGION: "",
+      OBJECT_STORAGE_BUCKET: "", OBJECT_STORAGE_ACCESS_KEY_ID: "", OBJECT_STORAGE_SECRET_ACCESS_KEY: "",
+    })).toMatchObject({ success: true, data: { OBJECT_STORAGE_ENDPOINT: undefined } });
+  });
+
+  it.each(["OBJECT_STORAGE_ENDPOINT", "OBJECT_STORAGE_REGION", "OBJECT_STORAGE_BUCKET",
+    "OBJECT_STORAGE_ACCESS_KEY_ID", "OBJECT_STORAGE_SECRET_ACCESS_KEY"])(
+    "still requires %s when storage is enabled", field => {
+      expect(parseIntegrationEnvironment({ ...production, [field]: "" }).success).toBe(false);
+    },
+  );
+
+  it.each(["", "://invalid", "https://"])("rejects malformed enabled endpoint %j without throwing", endpoint => {
+    expect(parseIntegrationEnvironment({ ...production, OBJECT_STORAGE_ENDPOINT: endpoint }).success).toBe(false);
+  });
+
   it.each(invalidConfigurations)("fails closed for %s configuration", (_name, config) => {
     expect(parseIntegrationEnvironment(config).success).toBe(false);
   });

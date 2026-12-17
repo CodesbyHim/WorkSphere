@@ -25,11 +25,20 @@ FROM dependencies AS production-dependencies
 RUN npm ci --workspace=@worksphere/api --omit=dev --omit=optional --no-audit --no-fund
 
 FROM node:24.23.0-bookworm-slim AS runtime
+# Exact Bookworm security versions; fail rather than silently selecting new versions.
+COPY infra/debian-runtime-packages.txt /tmp/debian-runtime-packages.txt
+RUN apt-get update \
+    && (tr -d '\r' < /tmp/debian-runtime-packages.txt | xargs -r apt-get install -y --no-install-recommends --only-upgrade) \
+    && rm -rf /var/lib/apt/lists/* /tmp/debian-runtime-packages.txt
+# Application startup uses node directly; keep package-manager tooling out of runtime.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 ENV NODE_ENV=production API_HOST=0.0.0.0 API_PORT=4000
 COPY --from=production-dependencies /workspace/node_modules ./node_modules
 COPY --from=production-dependencies /workspace/services/api/ ./services/api/
 COPY --from=build /workspace/services/api/dist ./services/api/dist
+COPY services/api/scripts/container-ready.cjs ./services/api/scripts/container-ready.cjs
 COPY services/api/openapi.json ./services/api/openapi.json
 USER node
 EXPOSE 4000
