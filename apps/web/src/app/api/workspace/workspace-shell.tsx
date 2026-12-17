@@ -93,7 +93,9 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const { organizations, organization, loading, error: discoveryError, selectOrganization, refresh, reconcile } = useWorkspace();
   const pathname = usePathname();
   const router = useRouter();
+  const [navigationOpen, setNavigationOpen] = useState(false);
   const [switching, startSwitch] = useTransition();
+  useEffect(() => setNavigationOpen(false), [pathname]);
   const organizationId = organization?.id ?? "";
   const lastOrganization = useRef("");
   useLayoutEffect(() => {
@@ -142,17 +144,31 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const workspaceKey = pathname === creationPath ? creationPath : loading ? lastOrganization.current : organizationId;
   return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
-      <Link href={base} onNavigate={event => { if (pathname !== base && !allowNavigation()) event.preventDefault(); }}
-        className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
-      <nav aria-label="Main navigation" className="mt-5 md:mt-10">
+      <div className="flex items-center justify-between gap-3">
+        <Link href={base} onNavigate={event => {
+          if (pathname !== base && !allowNavigation()) event.preventDefault();
+          else setNavigationOpen(false);
+        }} className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
+        <button type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
+          aria-label={navigationOpen ? "Close main navigation" : "Open main navigation"}
+          onClick={() => setNavigationOpen(value => !value)}
+          className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 md:hidden">
+          {navigationOpen ? "Close" : "Menu"}
+        </button>
+      </div>
+      <nav id="workspace-main-navigation" aria-label="Main navigation"
+        className={`mt-5 md:mt-10 ${navigationOpen ? "block" : "hidden"} md:block`}>
         {links.map(({ href, label }) => <Link key={href} href={href} prefetch={href === `${base}/platform` ? false : undefined} aria-current={pathname === href ? "page" : undefined}
-          onNavigate={event => { if (pathname !== href && !allowNavigation()) event.preventDefault(); }}
+          onNavigate={event => {
+            if (pathname !== href && !allowNavigation()) event.preventDefault();
+            else setNavigationOpen(false);
+          }}
           className={`mt-2 block rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 ${pathname === href ? "bg-teal-50 text-teal-900" : "text-stone-700 hover:bg-stone-100"}`}>{label}</Link>)}
       </nav>
     </aside>
     <div className="min-w-0 flex-1">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
-        <div><p className="font-medium">{user.displayName}</p><p className="text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
+        <div className="min-w-0"><p className="break-words font-medium">{user.displayName}</p><p className="break-all text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
         <label className="flex min-w-0 max-w-full items-center gap-2 text-sm font-medium text-stone-700">Organization
           <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
             {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}

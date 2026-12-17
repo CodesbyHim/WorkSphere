@@ -8,8 +8,8 @@ import { priorities, statuses, useWorkCollection, useWorkReference, type Milesto
 import { Notice } from "./workspace-notice";
 
 export const workPanel = "min-w-0 space-y-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-8";
-export const workInput = "mt-1 block w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2";
-export const workButton = "rounded-lg border border-stone-300 px-3 py-2 font-medium disabled:opacity-60";
+export const workInput = "mt-1 block w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700";
+export const workButton = "rounded-lg border border-stone-300 px-3 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60";
 export const workLink = "text-teal-800 underline [overflow-wrap:anywhere]";
 export const canManageWork = (role: WorkspaceRole | null | undefined) => role === "owner" || role === "manager";
 export const dueDate = (value: string | null) => value?.slice(0, 10) || "No due date";

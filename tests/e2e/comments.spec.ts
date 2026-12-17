@@ -95,7 +95,7 @@ test("new comment reaches only its intended inbox and remains generic after dele
       { timeout: 20_000 }).toBe(1);
     await expect(receiver.getByRole("button", { name: /Notifications \(1 unread\)/ })).toBeVisible({ timeout: 20_000 });
     await receiver.getByRole("button", { name: /Notifications/ }).click();
-    const inbox = receiver.getByRole("region", { name: "Notification inbox" });
+    const inbox = receiver.getByRole("dialog", { name: "Notifications" });
     const link = inbox.getByRole("link", { name: "New comment added to a task" });
     await expect(link).toHaveCount(1);
     await expect(inbox.getByText("Browser private comment body")).toHaveCount(0);
@@ -116,9 +116,9 @@ test("new comment reaches only its intended inbox and remains generic after dele
     await link.click();
     await expect(receiver.getByRole("heading", { name: "Comment notification journey" })).toBeVisible();
     await receiver.getByRole("button", { name: /Notifications/ }).click();
-    await receiver.getByRole("region", { name: "Notification inbox" }).getByRole("button", { name: "Mark read" }).click();
+    await receiver.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Mark read" }).click();
     await expect(receiver.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
-    await receiver.getByRole("region", { name: "Notification inbox" }).getByRole("button", { name: "Dismiss" }).click();
-    await expect(receiver.getByRole("region", { name: "Notification inbox" }).getByText("No notifications.")).toBeVisible();
+    await receiver.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Dismiss" }).click();
+    await expect(receiver.getByRole("dialog", { name: "Notifications" }).getByText("No notifications.")).toBeVisible();
   } finally { await ownerContext.close(); await writerContext.close(); await recipientContext.close(); }
 });

@@ -57,12 +57,25 @@ it("uses the reviewed comment version and preserves a conflict draft", async () 
   await screen.findByText(/<b>Hello<\/b>/);
   fireEvent.click(screen.getByRole("button", { name: "Edit comment" }));
   const dialog = screen.getByRole("dialog", { name: "Edit comment" });
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "Edit comment" }), { target: { value: "My draft" } });
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Comment text" }), { target: { value: "My draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
   await screen.findByText(/This comment changed/);
-  expect((within(dialog).getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement).value).toBe("My draft");
+  expect((within(dialog).getByRole("textbox", { name: "Comment text" }) as HTMLTextAreaElement).value).toBe("My draft");
   expect(request.mock.calls.find(([, method]) => method === "PATCH")?.[2]).toEqual({ expectedVersion: 1, body: "My draft" });
   await waitFor(() => expect(screen.getByRole("button", { name: "Use current version for my draft" })).toBeTruthy());
+});
+
+it("dismisses the non-modal comment editor with Escape and restores focus", async () => {
+  request.mockResolvedValue(page());
+  mount(author);
+  const trigger = await screen.findByRole("button", { name: "Edit comment" });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Edit comment" });
+  const editor = within(dialog).getByRole("textbox", { name: "Comment text" });
+  expect(document.activeElement).toBe(editor);
+  fireEvent.keyDown(editor, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit comment" })).toBeNull());
+  expect(document.activeElement).toBe(trigger);
 });
 
 it("requires a reason for owner moderation and sends the reviewed version", async () => {
@@ -72,7 +85,8 @@ it("requires a reason for owner moderation and sends the reviewed version", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Moderate comment" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm moderation" }));
   await screen.findByText("Enter 1–500 characters.");
-  fireEvent.change(screen.getByLabelText("Moderation reason"), { target: { value: "Policy" } });
+  const dialog = screen.getByRole("dialog", { name: "Moderate comment" });
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Moderation reason" }), { target: { value: "Policy" } });
   fireEvent.click(screen.getByRole("button", { name: "Confirm moderation" }));
   await waitFor(() => expect(request.mock.calls.find(([path]) => path.includes("/moderation"))?.[2])
     .toEqual({ expectedVersion: 1, reason: "Policy" }));

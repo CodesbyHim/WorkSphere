@@ -41,7 +41,7 @@ test("project rule produces one live inbox notification that can be read and dis
     await expect(owner.getByText("Task saved.")).toBeVisible();
     await expect(recipient.getByRole("button", { name: "Notifications (1 unread)" })).toBeVisible({ timeout: 20_000 });
     await recipient.getByRole("button", { name: "Notifications (1 unread)" }).click();
-    const inbox = recipient.getByRole("region", { name: "Notification inbox" });
+    const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByRole("link", { name: "Task status changed" })).toHaveCount(1);
     await inbox.getByRole("button", { name: "Mark read" }).click();
     await expect(recipient.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
@@ -111,7 +111,7 @@ test("revoking a project grant clears an open task and inbox without deleting hi
     await owner.getByRole("button", { name: "Save changes" }).click();
     await expect(recipient.getByRole("button", { name: "Notifications (1 unread)" })).toBeVisible({ timeout: 20_000 });
     await recipient.getByRole("button", { name: "Notifications (1 unread)" }).click();
-    const inbox = recipient.getByRole("region", { name: "Notification inbox" });
+    const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByRole("link", { name: "Task status changed" })).toHaveCount(1);
     const revokePath = `/api/v1/organizations/${id(1)}/projects/${id(61)}/grants/${member.rows[0].id}`;
     const revoked = await owner.evaluate(async path => {

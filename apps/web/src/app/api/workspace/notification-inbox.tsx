@@ -23,6 +23,28 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const generation = useRef(0);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    closeButton.current?.focus();
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    }
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("keydown", dismiss);
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => {
+      document.removeEventListener("keydown", dismiss);
+      document.removeEventListener("pointerdown", dismissOutside);
+    };
+  }, [open]);
   const refresh = useCallback(async (more = false) => {
     const request = ++generation.current;
     setLoading(true); setError("");
@@ -57,10 +79,11 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
       setError("Could not update the notification. Try again.");
     } finally { setBusy(null); }
   }
-  return <div className="relative">
-    <button type="button" aria-expanded={open} aria-controls="notification-inbox" onClick={() => setOpen(value => !value)} className="rounded-lg border border-stone-300 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-teal-700">Notifications{count > 0 ? ` (${count} unread)` : ""}</button>
-    {open && <section id="notification-inbox" aria-label="Notification inbox" className="absolute right-0 z-20 mt-2 max-h-[70vh] w-[min(90vw,26rem)] overflow-auto rounded-xl border border-stone-200 bg-white p-4 shadow-xl">
-      <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Notifications</h2><button type="button" onClick={() => setOpen(false)} aria-label="Close notifications" className="rounded px-2 py-1 hover:bg-stone-100">Close</button></div>
+  return <div ref={container} className="relative">
+    <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="notification-inbox" onClick={() => setOpen(value => !value)} className="rounded-lg border border-stone-300 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-teal-700">Notifications{count > 0 ? ` (${count} unread)` : ""}</button>
+    {open && <section id="notification-inbox" role="dialog" aria-modal="false" aria-labelledby="notification-inbox-title"
+      aria-busy={loading} className="absolute right-0 z-20 mt-2 max-h-[70vh] w-[min(90vw,26rem)] overflow-auto rounded-xl border border-stone-200 bg-white p-4 shadow-xl">
+      <div className="flex items-center justify-between gap-3"><h2 id="notification-inbox-title" className="text-lg font-semibold">Notifications</h2><button ref={closeButton} type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }} aria-label="Close notifications" className="rounded px-2 py-1 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Close</button></div>
       {error && <div className="mt-3"><Notice error>{error}</Notice><button type="button" onClick={() => void refresh()} className="mt-2 text-teal-800 underline">Retry notifications</button></div>}
       {loading && <p role="status" className="mt-3">Loading notifications…</p>}
       {!loading && !error && items.length === 0 && <p className="mt-3 text-stone-600">No notifications.</p>}
