@@ -162,6 +162,7 @@ try {
   } else if (process.argv.includes("--integration")) {
     const integrationFile = process.argv.find(argument => argument.startsWith("--integration-file="))?.slice("--integration-file=".length);
     const integrationPool = process.argv.includes("--integration-pool=forks") ? "forks" : "threads";
+    const reuseWorker = process.argv.includes("--integration-reuse-worker");
     if (integrationFile && !/^tests\/[a-z0-9-]+\.integration\.ts$/.test(integrationFile)) {
       throw new Error("Invalid integration test file");
     }
@@ -222,9 +223,11 @@ try {
       }
       if (!mailReady) throw new Error("Isolated Mailpit did not become ready");
     }
+    const vitest = resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs");
+    const baseArgs = [vitest, "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--maxWorkers=1", `--pool=${integrationPool}`,
+      ...(reuseWorker ? ["--no-isolate"] : [])];
     await node([
-      resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
-      "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", `--pool=${integrationPool}`,
+      ...baseArgs,
       ...(analyticsOnly ? ["tests/analytics.integration.ts", "tests/analytics-processing.integration.ts"] : []),
       ...(analyticsName ? ["--testNamePattern", analyticsName] : []),
       ...(reminderOnly ? ["tests/reminder-scheduler.integration.ts", "tests/notification-worker.integration.ts"] : []),

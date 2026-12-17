@@ -73,17 +73,39 @@ async def request_id_middleware(
 
     response.headers["X-Request-Id"] = request_id
     status = response.status_code
-    print(json.dumps({
-        "timestamp": datetime.now(UTC).isoformat(),
-        "severity": "error" if status >= 500 else "warn" if status >= 400 else "info",
-        "service": "analytics", "component": "http", "event": "http.request",
-        "requestId": request_id,
-        "method": request.method if request.method in _METRIC_METHODS else "OTHER", "status": status,
-        "outcome": "failure" if status >= 400 else "success",
-        "durationMs": round((perf_counter() - started) * 1000, 3),
-        "metric": "http_requests_total", "metricValue": 1,
-        "failureMetricValue": int(status >= 400),
-        "errorCode": "INVALID_REQUEST" if status == 422 else "NOT_READY" if status == 503 else
-        "INTERNAL_ERROR" if status >= 500 else None,
-    }, separators=(",", ":")), file=sys.stdout, flush=True)
+    print(
+        json.dumps(
+            {
+                "timestamp": datetime.now(UTC).isoformat(),
+                "severity": "error"
+                if status >= 500
+                else "warn"
+                if status >= 400
+                else "info",
+                "service": "analytics",
+                "component": "http",
+                "event": "http.request",
+                "requestId": request_id,
+                "method": request.method
+                if request.method in _METRIC_METHODS
+                else "OTHER",
+                "status": status,
+                "outcome": "failure" if status >= 400 else "success",
+                "durationMs": round((perf_counter() - started) * 1000, 3),
+                "metric": "http_requests_total",
+                "metricValue": 1,
+                "failureMetricValue": int(status >= 400),
+                "errorCode": "INVALID_REQUEST"
+                if status == 422
+                else "NOT_READY"
+                if status == 503
+                else "INTERNAL_ERROR"
+                if status >= 500
+                else None,
+            },
+            separators=(",", ":"),
+        ),
+        file=sys.stdout,
+        flush=True,
+    )
     return response

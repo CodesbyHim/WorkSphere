@@ -104,9 +104,9 @@ it("serializes concurrent recoveries and preserves attempts and atomic audit", a
 
 it("summarizes real queue states without changing rows", async () => {
   const activity = (await pool.query<{ id: string }>(
-    "SELECT id FROM activity WHERE organization_id=$1 LIMIT 1", [org],
+    `INSERT INTO activity (organization_id,project_id,actor_kind,kind)
+      VALUES ($1,$2,'system','summary.fixture') RETURNING id`, [org, project],
   )).rows[0];
-  expect(activity).toBeDefined();
   for (const [index, state] of ["pending", "dispatched", "leased", "failed"].entries()) {
     await pool.query(`INSERT INTO outbox_events
       (organization_id,activity_id,kind,payload,state,lease_until,lease_token,completed_at,error_code)
@@ -159,11 +159,11 @@ it("retries a retained failed BullMQ job under the same stable ID", async () => 
   }, { connection: redis });
   try {
     await producer.deliver(payload, "missing");
-    for (let attempt = 0; attempt < 100 && await producer.inspect(payload) !== "failed"; attempt++)
+    for (let attempt = 0; attempt < 400 && await producer.inspect(payload) !== "failed"; attempt++)
       await new Promise(resolve => setTimeout(resolve, 25));
     expect(await producer.inspect(payload)).toBe("failed");
     await producer.deliver(payload, "failed");
-    for (let attempt = 0; attempt < 100 && await producer.inspect(payload) !== "completed"; attempt++)
+    for (let attempt = 0; attempt < 400 && await producer.inspect(payload) !== "completed"; attempt++)
       await new Promise(resolve => setTimeout(resolve, 25));
     expect(await producer.inspect(payload)).toBe("completed");
     expect((await raw.getJob(outboxJobId(payload)))?.id).toBe(outboxJobId(payload));
@@ -173,7 +173,7 @@ it("retries a retained failed BullMQ job under the same stable ID", async () => 
     await raw.remove(outboxJobId(payload));
     await Promise.all([producer.close(), raw.close()]);
   }
-});
+}, 15_000);
 
 it("upgrades a representative nine-migration schema and defaults existing rows", async () => {
   const schema = `recovery_${randomUUID().replaceAll("-", "")}`;

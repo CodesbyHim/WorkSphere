@@ -291,7 +291,7 @@ it("recovers callback processing across worker process restart and completed-job
     INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: config.INVITATION_TOKEN_ENCRYPTION_KEY_VERSION,
     RESEND_API_KEY: config.RESEND_API_KEY, RESEND_WEBHOOK_SIGNING_SECRET: secret };
   const start = () => startWorker("services/api/src/webhook-worker.ts", resolve(import.meta.dirname, "../../.."),
-    environment, "WEBHOOK_WORKER_STARTED");
+    environment, '"component":"webhook-worker","event":"worker.started"');
   async function waitForCompletion() {
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error("Callback worker exited before completion");
