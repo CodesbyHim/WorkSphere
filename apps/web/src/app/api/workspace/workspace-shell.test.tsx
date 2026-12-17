@@ -75,6 +75,19 @@ it("shows owner navigation and project data returned for the active organization
   expect(screen.getByLabelText("Current organization")).toBeTruthy();
 });
 
+it("keeps the mobile navigation collapsed until requested and exposes its expanded state", async () => {
+  apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([acme]) : page());
+  render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
+  await screen.findByText("Organization administration");
+  const toggle = await screen.findByRole("button", { name: "Open main navigation" });
+  const navigation = screen.getByRole("navigation", { name: "Main navigation", hidden: true });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(navigation.className).toContain("hidden");
+  fireEvent.click(toggle);
+  expect(screen.getByRole("button", { name: "Close main navigation" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("navigation", { name: "Main navigation" }).className).toContain("block");
+});
+
 it.each([
   ["manager", "Project manager workspace", "Authorized projects"],
   ["member", "My work", "Assigned work"],

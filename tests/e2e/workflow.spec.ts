@@ -140,7 +140,7 @@ test("combined concurrency: two editors, transactional history, durable notifica
     expect(delivered[0].recipient_id).toBe(event.assignee_id);
     expect((await db.query("SELECT state FROM outbox_events WHERE id=$1", [event.id])).rows[0].state).toBe("completed");
     await b.getByRole("button", { name: /^Notifications/ }).click();
-    await expect(b.getByRole("region", { name: "Notification inbox" }).getByRole("link", { name: "Task status changed" })).toBeVisible();
+    await expect(b.getByRole("dialog", { name: "Notifications" }).getByRole("link", { name: "Task status changed" })).toBeVisible();
     const queue = new Queue("worksphere-outbox", { connection: { host: "127.0.0.1", port: Number(process.env.TEST_REDIS_PORT), password: process.env.TEST_REDIS_PASSWORD } });
     try {
       const jobId = `outbox-${id(1)}-${event.id}`;
@@ -306,6 +306,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.getByRole("button", { name: "Cancel editing" }).click();
     }
+    await page.getByRole("button", { name: "Open main navigation" }).click();
     await page.getByRole("link", { name: "Projects", exact: true }).click();
     await expect(page.getByRole("link", { name: /Browser project/ })).toBeVisible();
     console.log(`Workflow diagnostics: ${JSON.stringify(events)}`);

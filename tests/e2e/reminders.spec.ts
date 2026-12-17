@@ -20,7 +20,7 @@ test("a real scheduled reminder reaches the open browser inbox once", async ({ b
     }
     await expect(recipient.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
     await recipient.getByRole("button", { name: "Notifications", exact: true }).click();
-    const inbox = recipient.getByRole("region", { name: "Notification inbox" });
+    const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByText("No notifications.")).toBeVisible();
     await owner.goto(`${project}/tasks/new`);
     await owner.getByRole("combobox", { name: "Assignee", exact: true }).selectOption({ label: "Reminder recipient" });

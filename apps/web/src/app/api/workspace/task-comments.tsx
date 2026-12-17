@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, apiRequest } from "@/lib/auth-client";
@@ -98,6 +98,12 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
   useEffect(() => { if (edit) editInput.current?.focus(); }, [edit?.baseline.id]);
   useEffect(() => { if (moderating) reasonInput.current?.focus(); }, [moderating?.id]);
   const closeDialog = () => { setEdit(null); setModerating(null); moderation.reset(); queueMicrotask(() => returnFocus.current?.focus()); };
+  function dismissDialog(event: ReactKeyboardEvent) {
+    if (event.key === "Escape" && !busy) {
+      event.preventDefault();
+      closeDialog();
+    }
+  }
 
   async function latest(id: string) {
     await reconcile();
@@ -187,27 +193,34 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
       {uncertain && <button className={workButton} onClick={async () => { await reconcile(); setUncertain(false); }}>I reviewed the refreshed comments</button>}
       {canWrite && <form className="space-y-2" onSubmit={composer.handleSubmit(create)}>
         <label htmlFor="new-comment" className="block font-medium">Add a comment</label>
-        <textarea id="new-comment" className={workInput} rows={4} aria-invalid={Boolean(composer.formState.errors.body)} aria-describedby="comment-count comment-error" {...composer.register("body")} />
+        <textarea id="new-comment" className={workInput} rows={4} aria-invalid={Boolean(composer.formState.errors.body)}
+          aria-describedby={composer.formState.errors.body ? "comment-count comment-error" : "comment-count"} {...composer.register("body")} />
         <p id="comment-count" className="text-sm text-stone-600">{count(composerBody ?? "")} / 5,000 characters</p>
         {composer.formState.errors.body && <p id="comment-error" role="alert">{composer.formState.errors.body.message}</p>}
         <button className={workButton} disabled={busy || uncertain}>{busy ? "Posting…" : "Post comment"}</button>
       </form>}
-      {edit && <div role="dialog" aria-label="Edit comment" className="space-y-2 rounded-xl border border-stone-300 p-4">
-        <label htmlFor="edit-comment" className="block font-medium">Edit comment</label>
-        <textarea ref={editInput} id="edit-comment" className={workInput} rows={4} value={edit.body} onChange={event => setEdit({ ...edit, body: event.target.value })} />
-        <p className="text-sm">{count(edit.body)} / 5,000 characters · Reviewed version {edit.baseline.version}</p>
-        {!valid(edit.body, 5000) && <p role="alert">Enter 1–5,000 characters.</p>}
+      {edit && <div role="dialog" aria-modal="false" aria-labelledby="edit-comment-title" onKeyDown={dismissDialog} className="space-y-2 rounded-xl border border-stone-300 p-4">
+        <h3 id="edit-comment-title" className="font-semibold">Edit comment</h3>
+        <label htmlFor="edit-comment" className="block font-medium">Comment text</label>
+        <textarea ref={editInput} id="edit-comment" className={workInput} rows={4} aria-invalid={!valid(edit.body, 5000)}
+          aria-describedby={valid(edit.body, 5000) ? "edit-comment-count" : "edit-comment-count edit-comment-error"}
+          value={edit.body} onChange={event => setEdit({ ...edit, body: event.target.value })} />
+        <p id="edit-comment-count" className="text-sm">{count(edit.body)} / 5,000 characters · Reviewed version {edit.baseline.version}</p>
+        {!valid(edit.body, 5000) && <p id="edit-comment-error" role="alert">Enter 1–5,000 characters.</p>}
         {edit.error && <p role="alert">{edit.error}</p>}
         {edit.latest && !edit.latest.deletedAt && <><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">Current comment: {edit.latest.body}</p>
           <button className={workButton} onClick={() => setEdit({ ...edit, baseline: edit.latest!, latest: undefined, error: "" })}>Use current version for my draft</button></>}
         <div className="flex flex-wrap gap-2"><button className={workButton} disabled={busy || uncertain || edit.latest !== undefined || !valid(edit.body, 5000)} onClick={() => void saveEdit()}>Save edit</button>
           <button className={workButton} onClick={closeDialog}>Cancel</button></div>
       </div>}
-      {moderating && <form role="dialog" aria-label="Moderate comment" className="space-y-2 rounded-xl border border-stone-300 p-4" onSubmit={moderation.handleSubmit(({ body }) => void remove(moderating, true, body))}>
+      {moderating && <form role="dialog" aria-modal="false" aria-labelledby="moderation-comment-title" onKeyDown={dismissDialog} className="space-y-2 rounded-xl border border-stone-300 p-4" onSubmit={moderation.handleSubmit(({ body }) => void remove(moderating, true, body))}>
+        <h3 id="moderation-comment-title" className="font-semibold">Moderate comment</h3>
         <label htmlFor="moderation-reason" className="block font-medium">Moderation reason</label>
-        <textarea id="moderation-reason" className={workInput} rows={3} {...reasonField} ref={event => { reasonField.ref(event); reasonInput.current = event; }} />
-        <p className="text-sm">{count(reason ?? "")} / 500 characters</p>
-        {moderation.formState.errors.body && <p role="alert">{moderation.formState.errors.body.message}</p>}
+        <textarea id="moderation-reason" className={workInput} rows={3} aria-invalid={Boolean(moderation.formState.errors.body)}
+          aria-describedby={moderation.formState.errors.body ? "moderation-reason-count moderation-reason-error" : "moderation-reason-count"}
+          {...reasonField} ref={event => { reasonField.ref(event); reasonInput.current = event; }} />
+        <p id="moderation-reason-count" className="text-sm">{count(reason ?? "")} / 500 characters</p>
+        {moderation.formState.errors.body && <p id="moderation-reason-error" role="alert">{moderation.formState.errors.body.message}</p>}
         <div className="flex flex-wrap gap-2"><button className={workButton} disabled={busy}>Confirm moderation</button>
           <button type="button" className={workButton} onClick={closeDialog}>Cancel</button></div>
       </form>}

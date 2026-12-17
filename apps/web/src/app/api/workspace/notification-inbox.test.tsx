@@ -21,7 +21,8 @@ it("reconciles count and list after independent read and dismiss actions", async
   render(<NotificationInbox organizationId={org} />);
   await screen.findByRole("button", { name: "Notifications (1 unread)" });
   fireEvent.click(screen.getByRole("button", { name: "Notifications (1 unread)" }));
-  const inbox = await screen.findByRole("region", { name: "Notification inbox" });
+  const inbox = await screen.findByRole("dialog", { name: "Notifications" });
+  expect(inbox.getAttribute("aria-modal")).toBe("false");
   await within(inbox).findByRole("button", { name: "Mark read" });
   fireEvent.click(within(inbox).getByRole("button", { name: "Mark read" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy());
@@ -38,7 +39,7 @@ it("keeps a notification visible when its mutation fails", async () => {
   render(<NotificationInbox organizationId={org} />);
   await screen.findByRole("button", { name: "Notifications (1 unread)" });
   fireEvent.click(screen.getByRole("button", { name: "Notifications (1 unread)" }));
-  const inbox = await screen.findByRole("region", { name: "Notification inbox" });
+  const inbox = await screen.findByRole("dialog", { name: "Notifications" });
   fireEvent.click(await within(inbox).findByRole("button", { name: "Dismiss" }));
   await within(inbox).findByText("Could not update the notification. Try again.");
   expect(within(inbox).getByRole("link", { name: "Task status changed" })).toBeTruthy();
@@ -54,7 +55,7 @@ it("renders both reminder labels and workflow notifications with authorized task
     { data: [item, ...reminders], nextCursor: null }));
   render(<NotificationInbox organizationId={org} />);
   fireEvent.click(await screen.findByRole("button", { name: "Notifications (2 unread)" }));
-  const inbox = await screen.findByRole("region", { name: "Notification inbox" });
+  const inbox = await screen.findByRole("dialog", { name: "Notifications" });
   for (const label of ["Task status changed", "Task due today", "Task overdue"]) {
     expect((await within(inbox).findByRole("link", { name: label })).getAttribute("href"))
       .toBe(`/api/workspace/organizations/${org}/projects/${project}/tasks/${task}`);
@@ -70,10 +71,24 @@ it("refetches the authoritative reminder inbox after a notification invalidation
     { data: changed ? [reminder] : [], nextCursor: null }));
   render(<NotificationInbox organizationId={org} />);
   fireEvent.click(await screen.findByRole("button", { name: "Notifications" }));
-  const inbox = await screen.findByRole("region", { name: "Notification inbox" });
+  const inbox = await screen.findByRole("dialog", { name: "Notifications" });
   await within(inbox).findByText("No notifications.");
   changed = true;
   live.listener?.({ organizationId: org, type: "notifications.changed" });
   expect(await within(inbox).findByRole("link", { name: "Task due today" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Notifications (1 unread)" })).toBeTruthy();
+});
+
+it("focuses the notification dialog and returns focus when Escape dismisses it", async () => {
+  apiRequest.mockImplementation((path: string) => Promise.resolve(path.endsWith("/unread-count")
+    ? { count: 0 } : { data: [], nextCursor: null }));
+  render(<NotificationInbox organizationId={org} />);
+  const trigger = await screen.findByRole("button", { name: "Notifications" });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+  const close = within(dialog).getByRole("button", { name: "Close notifications" });
+  await waitFor(() => expect(document.activeElement).toBe(close));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull());
+  expect(document.activeElement).toBe(trigger);
 });

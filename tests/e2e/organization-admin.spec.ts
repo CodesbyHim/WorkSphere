@@ -34,6 +34,7 @@ test("a user without memberships creates an organization and recovers from a set
   await expect(page.getByRole("heading", { name: "First Browser Workspace", exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "creationNavigationMarker"))).toBe(true);
   await expect(page.getByLabel("Current organization")).toHaveValue(new URL(page.url()).pathname.split("/").at(-1)!);
+  await page.getByRole("button", { name: "Open main navigation" }).click();
   await page.getByRole("link", { name: "Organization management" }).click();
   await expect(page.getByRole("heading", { name: "Organization settings" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -38,6 +38,7 @@ test("owner discovers inaccessible projects and explicitly recovers ordinary acc
   await expect(page.getByRole("heading", { name: "Access recovery fixture", exact: true })).toBeVisible();
   await page.goto(org);
   await expect(page.getByRole("link", { name: /Access recovery fixture/ })).toBeVisible();
+  await page.getByRole("button", { name: "Open main navigation" }).click();
   await page.getByRole("link", { name: "Audit history", exact: true }).click();
   await page.getByLabel("Filter by event type").selectOption("project.access_granted");
   await expect(page.getByRole("heading", { name: "Project access granted" }).first()).toBeVisible();
