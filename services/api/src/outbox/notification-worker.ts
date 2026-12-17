@@ -19,8 +19,13 @@ export function createNotificationProcessor(repository: Repository, log: Log) {
     });
     switch (outcome) {
       case "completed":
+        log("NOTIFICATION_EVENT_COMPLETED", payload.eventId);
+        return;
       case "already_completed":
+        log("NOTIFICATION_EVENT_ALREADY_COMPLETED", payload.eventId);
+        return;
       case "already_failed":
+        log("NOTIFICATION_EVENT_ALREADY_FAILED", payload.eventId);
         return;
       case "missing":
         log("NOTIFICATION_EVENT_MISSING", payload.eventId);

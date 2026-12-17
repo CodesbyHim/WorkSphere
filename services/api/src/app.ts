@@ -1,8 +1,10 @@
 import express from "express";
+import { documentation } from "./documentation.js";
 import type { DependencyChecks } from "./dependencies/index.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFound } from "./middleware/not-found.js";
 import { requestId } from "./middleware/request-id.js";
+import { requestMetrics } from "./observability.js";
 import { browserCors } from "./middleware/browser-cors.js";
 import { createRoutes } from "./routes/index.js";
 import type { AuthDependencies } from "./routes/auth.routes.js";
@@ -17,6 +19,8 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
 
   app.disable("x-powered-by");
   app.use(requestId);
+  app.use(requestMetrics);
+  if (auth?.config.API_DOCS_ENABLED === "true") app.use(documentation());
   app.use("/api/v1/auth", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   app.use(["/api/v1/auth/invitations", "/api/v1/organizations/invitations/accept"], (_req, res, next) => {
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });

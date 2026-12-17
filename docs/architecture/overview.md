@@ -100,3 +100,9 @@ Local Compose separates the web-facing and infrastructure bridges. Mailpit/RustF
 5. For an analytics job, the worker reads tenant-scoped inputs and calls FastAPI. FastAPI computes the results. The worker persists the project snapshot result and job status. The browser reads results through the authorized Express API.
 
 PostgreSQL is authoritative because it can enforce relationships and commit related writes together, even when requests race or a worker stops. Express owns the schema, migrations, access policy, and record lifecycle. FastAPI can be independently deployed because its boundary is the analytics input and output contract. The Python service needs scoped input and service credentials, with core record creation and changes handled by Express and its worker.
+
+## Backend HTTP and persistence boundaries
+
+See [backend responsibilities](backend-layering.md) for organization, project and
+work controllers, scoped repositories, transaction ownership and remaining inline
+persistence.

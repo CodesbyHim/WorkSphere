@@ -8,7 +8,8 @@ export async function startWorker(script: string, cwd: string, env: NodeJS.Proce
     await new Promise<void>((resolve, reject) => {
       let output = "";
       const deadline = setTimeout(() => finish(new Error(`Worker did not become ready: ${marker}`)), 10_000);
-      const exited = () => finish(new Error(`Worker exited before readiness: ${marker}`));
+      const exited = (code: number | null, signal: NodeJS.Signals | null) =>
+        finish(new Error(`Worker exited before readiness: ${marker} (exit ${code ?? signal ?? "unknown"})`));
       const failed = () => finish(new Error(`Worker could not start: ${marker}`));
       function finish(error?: Error) {
         clearTimeout(deadline);

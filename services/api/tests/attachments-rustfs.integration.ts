@@ -185,7 +185,8 @@ it("restarts the actual cleanup worker process and safely redelivers a completed
   const { event, job } = await cleanupJob(item.id);
   const queue = new Queue(attachmentQueueName, { connection: { host: "127.0.0.1", port: Number(process.env.TEST_REDIS_PORT),
     password: process.env.TEST_REDIS_PASSWORD } });
-  const start = () => startWorker("src/attachment-worker.ts", process.cwd(), process.env, "ATTACHMENT_WORKER_STARTED");
+  const start = () => startWorker("src/attachment-worker.ts", process.cwd(), process.env,
+    '"component":"attachment-worker","event":"worker.started"');
   let child = await start();
   try {
     const queued = await queue.add(outboxJobName, job.data, { jobId: job.id, attempts: 1 });

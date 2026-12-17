@@ -6,6 +6,7 @@ import { createDependencies } from "./dependencies/index.js";
 import { createSessionService } from "./identity/sessions.js";
 import { createInvalidationTransport } from "./realtime/transport.js";
 import { createStreams } from "./realtime/streams.js";
+import { operationalLog } from "./observability.js";
 
 function startServer() {
   const environment = parseEnvironment(process.env);
@@ -43,7 +44,7 @@ function startServer() {
   });
   server.listen(port, host, () => {
     const address = host.includes(":") ? `[${host}]` : host;
-    console.log(`API listening on http://${address}:${port}`);
+    operationalLog("service.started","info",{component:"http",host:address,port});
   });
 
   async function closeDependencies() {
@@ -60,10 +61,10 @@ function startServer() {
   function shutdown(signal: NodeJS.Signals) {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`API shutdown requested (${signal}).`);
+    operationalLog("service.shutdown.requested","info",{component:"http",signal});
 
     const deadline = setTimeout(() => {
-      console.error("API shutdown deadline exceeded.");
+      operationalLog("service.shutdown.deadline","error",{component:"http",errorCode:"SHUTDOWN_DEADLINE"});
       process.exitCode = 1;
       server.closeAllConnections();
     }, 10_000);
@@ -78,7 +79,7 @@ function startServer() {
         return;
       }
 
-      console.log("API server stopped.");
+      operationalLog("service.stopped","info",{component:"http"});
     });
   }
 

@@ -5,6 +5,7 @@ import type { ApiEnvironment } from "../config/env.js";
 import { analyticsReady } from "./analytics.js";
 import { createPostgresPool } from "./postgres.js";
 import { createRedisLifecycle } from "./redis.js";
+import { operationalLog } from "../observability.js";
 
 export interface DependencyChecks {
   postgres(): Promise<boolean>;
@@ -27,7 +28,7 @@ export function createDependencies(config: ApiEnvironment) {
     maxRetriesPerRequest: 0,
     retryStrategy: () => null,
   });
-  redis.on("error", () => console.warn("Redis connection unavailable."));
+  redis.on("error", () => operationalLog("dependency.unavailable","warn",{component:"redis",dependency:"redis",outcome:"failure",errorCode:"REDIS_UNAVAILABLE"}));
   const redisLifecycle = createRedisLifecycle(redis);
 
   const checks: DependencyChecks = {

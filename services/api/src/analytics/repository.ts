@@ -97,6 +97,7 @@ export function createAnalyticsRepository(
         UPDATE analytics_jobs SET state='completed',lease_token=NULL,lease_until=NULL,
           completed_at=clock_timestamp(),as_of=$3::timestamptz,computed_at=clock_timestamp(),result=$4::jsonb
         WHERE id=$1 AND organization_id=$5 AND project_id=$6 AND state='leased' AND lease_token=$2
+          AND lease_until>clock_timestamp()
         RETURNING id
       `,[payload.analyticsJobId,leaseToken,asOf,result,payload.organizationId,payload.projectId]);
       await client.query("COMMIT");
@@ -119,7 +120,7 @@ export function createAnalyticsRepository(
           completed_at=CASE WHEN $3='failed' THEN clock_timestamp() ELSE NULL END,
           error_code=CASE WHEN $3='failed' THEN $4 ELSE NULL END
         WHERE id=$1 AND organization_id=$5 AND project_id=$6
-          AND state='leased' AND lease_token=$2
+          AND state='leased' AND lease_token=$2 AND lease_until>clock_timestamp()
       `,[payload.analyticsJobId,leaseToken,state,code,payload.organizationId,payload.projectId,delay]);
       await client.query("COMMIT");
     } catch(error){await client.query("ROLLBACK").catch(()=>{});throw error;} finally {client.release();}

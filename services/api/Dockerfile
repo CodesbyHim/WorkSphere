@@ -30,6 +30,7 @@ ENV NODE_ENV=production API_HOST=0.0.0.0 API_PORT=4000
 COPY --from=production-dependencies /workspace/node_modules ./node_modules
 COPY --from=production-dependencies /workspace/services/api/ ./services/api/
 COPY --from=build /workspace/services/api/dist ./services/api/dist
+COPY services/api/openapi.json ./services/api/openapi.json
 USER node
 EXPOSE 4000
 CMD ["node", "services/api/dist/server.js"]

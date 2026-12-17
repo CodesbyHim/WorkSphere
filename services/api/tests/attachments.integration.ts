@@ -201,8 +201,11 @@ it("dispatches cleanup through the dedicated durable queue", async () => {
   const event = await db.outboxEvent.findFirstOrThrow({ where: { attachmentId: id } });
   const config = dispatcherEnvironment.parse({ POSTGRES_PASSWORD: "synthetic", REDIS_PORT: process.env.TEST_REDIS_PORT,
     REDIS_PASSWORD: process.env.TEST_REDIS_PASSWORD, OUTBOX_BATCH_SIZE: "50" });
-  const normal = createOutboxQueue(config), email = createOutboxQueue(config, "worksphere-email");
-  const webhook = createOutboxQueue(config, "worksphere-webhook"), attachment = createOutboxQueue(config, attachmentQueueName);
+  const fixtureQueue = randomUUID();
+  const normal = createOutboxQueue(config, `attachment-fixture-normal-${fixtureQueue}`);
+  const email = createOutboxQueue(config, `attachment-fixture-email-${fixtureQueue}`);
+  const webhook = createOutboxQueue(config, `attachment-fixture-webhook-${fixtureQueue}`);
+  const attachment = createOutboxQueue(config, attachmentQueueName);
   const bull = new Queue(attachmentQueueName, { connection: { host: "127.0.0.1", port: config.REDIS_PORT,
     password: config.REDIS_PASSWORD } });
   const data = { organizationId: org, eventId: event.id, version: 1 as const };

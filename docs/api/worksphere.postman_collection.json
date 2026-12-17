@@ -1,0 +1,1774 @@
+{
+  "info": {
+    "name": "WorkSphere Express API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Credential-free synthetic examples for local disposable fixtures. Set baseUrl/trustedOrigin and IDs. Keep credentials and invitation tokens in local unsynced values. Cookie jar must be enabled except for the explicit unauthorized request. Copy exact review timestamps and current versions before guarded writes. Attachment upload requires a local sample.csv file. Webhook requires locally generated signature headers; no hosted provider requests."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:4000"
+    },
+    {
+      "key": "trustedOrigin",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "organizationId",
+      "value": ""
+    },
+    {
+      "key": "projectId",
+      "value": ""
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    },
+    {
+      "key": "teamId",
+      "value": ""
+    },
+    {
+      "key": "membershipId",
+      "value": ""
+    },
+    {
+      "key": "invitationId",
+      "value": ""
+    },
+    {
+      "key": "milestoneId",
+      "value": ""
+    },
+    {
+      "key": "ruleId",
+      "value": ""
+    },
+    {
+      "key": "commentId",
+      "value": ""
+    },
+    {
+      "key": "notificationId",
+      "value": ""
+    },
+    {
+      "key": "attachmentId",
+      "value": ""
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "csrfToken",
+      "value": ""
+    },
+    {
+      "key": "expectedVersion",
+      "value": "1"
+    },
+    {
+      "key": "invitationToken",
+      "value": ""
+    },
+    {
+      "key": "inviteeEmail",
+      "value": "recipient@example.test"
+    },
+    {
+      "key": "reviewTimestamp",
+      "value": ""
+    },
+    {
+      "key": "expectedTeamName",
+      "value": ""
+    },
+    {
+      "key": "actorMembershipId",
+      "value": ""
+    },
+    {
+      "key": "webhookCreatedAt",
+      "value": ""
+    },
+    {
+      "key": "svix-id",
+      "value": ""
+    },
+    {
+      "key": "svix-timestamp",
+      "value": ""
+    },
+    {
+      "key": "svix-signature",
+      "value": ""
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const csrf = pm.cookies.get(\"ws_csrf\");",
+          "pm.variables.set(\"csrfToken\", csrf || \"\");"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Liveness probe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "\nAuthorization: Public endpoint."
+          },
+          "response": []
+        },
+        {
+          "name": "Readiness and dependency status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/ready",
+            "description": "\nAuthorization: Public endpoint."
+          },
+          "response": []
+        },
+        {
+          "name": "API identity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1",
+            "description": "\nAuthorization: Public endpoint."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Invitation setup capabilities",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/invitations/capabilities",
+            "description": "\nAuthorization: Public endpoint."
+          },
+          "response": []
+        },
+        {
+          "name": "Provision an invited account when enabled",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/invitations/provision",
+            "description": "Route exists whenever auth dependencies are mounted; returns 404 unless email provisioning or explicit development/test manual provisioning is enabled. Requires trusted Origin and JSON; rejects an existing session with 409. Password follows the server password policy.\nAuthorization: Public endpoint.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{invitationToken}}\",\n  \"displayName\": \"Documentation recipient\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create a session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Requires JSON and exact configured trusted Origin. Sets HttpOnly ws_access, rotating ws_refresh and readable ws_csrf cookies. Rate limits: 20/IP/minute and 10/account/minute.\nAuthorization: Public endpoint.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rotate refresh session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/refresh",
+            "description": "Requires refresh cookie, exact trusted Origin, application/json, ws_csrf cookie and matching X-CSRF-Token. Rotates cookies; returns 204.\nAuthorization: Public endpoint.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Current identity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "description": "\nAuthorization: Public endpoint."
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke current session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/logout",
+            "description": "Requires trusted Origin, JSON and matching CSRF proof when authenticated by access cookie. Clears session cookies.\nAuthorization: Public endpoint.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Logout using refresh session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/refresh/logout",
+            "description": "Same handler as /logout; trusted Origin and CSRF proof required.\nAuthorization: Public endpoint.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unauthorized identity (empty cookie jar; expect 401)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/auth/me",
+            "header": [],
+            "description": "Cookie jar disabled for this request, so existing session cookies are not sent."
+          },
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"unauthorized\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Organizations",
+      "item": [
+        {
+          "name": "List organizations for current user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations",
+            "description": "\nAuthorization: Signed-in enabled account. Lists only current memberships; create grants the caller ownership.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create organization",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations",
+            "description": "\nAuthorization: Signed-in enabled account. Lists only current memberships; create grants the caller ownership.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get organization",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Any active organization role may read."
+          },
+          "response": []
+        },
+        {
+          "name": "Update organization",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List organization memberships",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/memberships",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Change membership role",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/memberships/{{membershipId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"manager\",\n  \"expected\": {\n    \"role\": \"owner\",\n    \"joinedAt\": \"{{reviewTimestamp}}\",\n    \"enabled\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove membership",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/memberships/{{membershipId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expected\": {\n    \"role\": \"owner\",\n    \"joinedAt\": \"{{reviewTimestamp}}\",\n    \"enabled\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Transfer organization ownership",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/ownership-transfer",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"membershipId\": \"{{membershipId}}\",\n  \"password\": \"{{password}}\",\n  \"expected\": {\n    \"actorMembershipId\": \"{{actorMembershipId}}\",\n    \"actor\": {\n      \"role\": \"owner\",\n      \"joinedAt\": \"{{reviewTimestamp}}\",\n      \"enabled\": true\n    },\n    \"target\": {\n      \"role\": \"owner\",\n      \"joinedAt\": \"{{reviewTimestamp}}\",\n      \"enabled\": true\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List invitations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/invitations",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Invite member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/invitations",
+            "description": "Invitation token is never returned in production responses.\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{inviteeEmail}}\",\n  \"role\": \"manager\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke invitation",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/invitations/{{invitationId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept invitation for signed-in user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/invitations/accept",
+            "description": "Requires matching account and session, trusted Origin and CSRF proof.\nAuthorization: Signed-in account must match the invitation recipient; active session and CSRF proof required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{invitationToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Teams and projects",
+      "item": [
+        {
+          "name": "List teams",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Any active organization role may read.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create team",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get team",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Any active organization role may read."
+          },
+          "response": []
+        },
+        {
+          "name": "Rename team with expected current name",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Documentation example\",\n  \"expectedName\": \"{{expectedTeamName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List team roster",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}/memberships",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Any active organization role may read.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Enroll member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}/memberships",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"membershipId\": \"{{membershipId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove team membership",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}/memberships/{{membershipId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List eligible team members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/teams/{{teamId}}/eligible-members",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "List authorized projects",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects",
+            "description": "\nAuthorization: Active organization membership. Lists only projects with the caller’s active explicit grant.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100. Invalid UUID cursor is ignored; limit is numerically coerced, defaults to 50 for non-integers, and clamps to 1–100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectKey\": \"DOCS\",\n  \"title\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List owner administration project directory",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/administration",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Organization owner required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Get authorized project",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Update title or archive project",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List project grants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/grants",
+            "description": "\nAuthorization: Organization owner required; no caller project grant required for grant administration. Target membership and project must belong to this organization.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Grant project access",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/grants",
+            "description": "\nAuthorization: Organization owner required; no caller project grant required for grant administration. Target membership and project must belong to this organization.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"membershipId\": \"{{membershipId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke project grant",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/grants/{{membershipId}}",
+            "description": "\nAuthorization: Organization owner required; no caller project grant required for grant administration. Target membership and project must belong to this organization.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedGrantedAt\": \"{{reviewTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List grant candidates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/grant-candidates",
+            "description": "\nAuthorization: Organization owner required; no caller project grant required for grant administration. Target membership and project must belong to this organization.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "List eligible assignees",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/assignees",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Work",
+      "item": [
+        {
+          "name": "List milestones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/milestones",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create milestone",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/milestones",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get milestone",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/milestones/{{milestoneId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Update milestone",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/milestones/{{milestoneId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List tasks with status, priority, assignee, milestone, parent and overdue filters",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Documentation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get task",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Update task with optimistic concurrency",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}",
+            "description": "Body requires expectedVersion and at least one changed field. A mismatch returns HTTP 409; preserve and reconcile the submitted draft.\nAuthorization: Active organization membership and explicit project grant. Owners/managers may edit permitted fields. A member may update only status on a task currently assigned to that membership; auditors cannot edit.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": {{expectedVersion}},\n  \"title\": \"Reconciled documentation title\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List task activity",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/activity",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "List task comments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/comments",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create task comment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/comments",
+            "description": "\nAuthorization: Active organization membership and project grant; auditors cannot mutate. Authors may edit/delete their own comments. Only owners may moderate another author’s comment; all edits/deletes/moderation require expectedVersion.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Synthetic documentation comment\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit own task comment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/comments/{{commentId}}",
+            "description": "\nAuthorization: Active organization membership and project grant; auditors cannot mutate. Authors may edit/delete their own comments. Only owners may moderate another author’s comment; all edits/deletes/moderation require expectedVersion.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Synthetic documentation comment\",\n  \"expectedVersion\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete task comment",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/comments/{{commentId}}",
+            "description": "\nAuthorization: Active organization membership and project grant; auditors cannot mutate. Authors may edit/delete their own comments. Only owners may moderate another author’s comment; all edits/deletes/moderation require expectedVersion.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Moderate task comment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/comments/{{commentId}}/moderation",
+            "description": "\nAuthorization: Active organization membership and project grant; auditors cannot mutate. Authors may edit/delete their own comments. Only owners may moderate another author’s comment; all edits/deletes/moderation require expectedVersion.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 1,\n  \"reason\": \"Synthetic moderation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List workflow rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/workflow-rules",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Create workflow rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/workflow-rules",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fromStatus\": \"TODO\",\n  \"toStatus\": \"DONE\",\n  \"recipientPolicy\": \"assignee\",\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update workflow rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/workflow-rules/{{ruleId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fromStatus\": \"TODO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Stale task update (expect 409 after accepted v1 update)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expectedVersion\":1,\"title\":\"Losing draft\"}"
+            },
+            "description": "Use a task already advanced beyond version 1. Preserve the losing draft and refetch before reconciliation."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/notifications",
+            "description": "\nAuthorization: Active organization membership; only the caller’s eligible notifications are accessible. Project access is rechecked for linked notifications.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Get unread notification count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/notifications/unread-count",
+            "description": "\nAuthorization: Active organization membership; only the caller’s eligible notifications are accessible. Project access is rechecked for linked notifications."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark notification read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/notifications/{{notificationId}}/read",
+            "description": "\nAuthorization: Active organization membership; only the caller’s eligible notifications are accessible. Project access is rechecked for linked notifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Dismiss notification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/notifications/{{notificationId}}/dismiss",
+            "description": "\nAuthorization: Active organization membership; only the caller’s eligible notifications are accessible. Project access is rechecked for linked notifications.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Analytics",
+      "item": [
+        {
+          "name": "Get latest project analytics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/analytics",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Request analytics refresh",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/analytics/refresh",
+            "description": "Requires empty JSON object, CSRF proof and trusted Origin. Limited to 120 attempts per user per minute.\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Audit",
+      "item": [
+        {
+          "name": "List organization audit events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/audit-events",
+            "description": "\nAuthorization: Organization owner required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "List project audit events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/audit-events",
+            "description": "\nAuthorization: Organization owner or auditor with an explicit project grant required.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Realtime",
+      "item": [
+        {
+          "name": "Open organization event stream",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/events",
+            "description": "Cookie-authenticated SSE; same-site scope enforced. Connection receives event-stream messages and periodic heartbeat comments; access is revalidated. Limits: 30 connections/user/minute and 100/IP/minute; dependency failure returns 503. Not replayable. Default caps: 100 total and 5 per user; configurable. Heartbeats default to 25 seconds, membership revalidation to 60 seconds. Access loss, backpressure and shutdown close streams; reconnect and refetch authoritative data. No Last-Event-ID replay.\nAuthorization: Active organization membership; streamed project invalidations are filtered by current access. Trusted-origin/same-site checks apply."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Attachments",
+      "item": [
+        {
+          "name": "List task attachments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/attachments",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload attachment bytes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              },
+              {
+                "key": "X-Attachment-Filename",
+                "value": "sample.csv"
+              },
+              {
+                "key": "X-Attachment-Media-Type",
+                "value": "text/csv"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/attachments",
+            "description": "Raw application/octet-stream body (not multipart), 1 byte through 10 MiB; filename in X-Attachment-Filename and media type in X-Attachment-Media-Type. Requires write scope, session and CSRF proof. Allowed extensions: png, jpg, jpeg, webp, pdf, docx, xlsx, csv; content is inspected. Upload reception deadline is 30 seconds.\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create short-lived private download URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/attachments/{{attachmentId}}/download",
+            "description": "Returns {url, expiresInSeconds:60}. The signed URL is a bearer credential; do not log or share it. Current access is rechecked before signing.\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete attachment",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/projects/{{projectId}}/tasks/{{taskId}}/attachments/{{attachmentId}}",
+            "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners. Owner or manager required for project writes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "Receive signed Resend webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "svix-id",
+                "value": "{{svix-id}}"
+              },
+              {
+                "key": "svix-timestamp",
+                "value": "{{svix-timestamp}}"
+              },
+              {
+                "key": "svix-signature",
+                "value": "{{svix-signature}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/webhooks/resend",
+            "description": "Conditionally registered only when Resend webhook integration is configured. Raw application/json body required (max 32 KiB, no inflation). Svix headers svix-id, svix-timestamp and svix-signature are verified against raw bytes; timestamp tolerance 5 minutes. Supports email.delivered and email.bounced; unknown event types are acknowledged 204. Deduplicates event IDs.\nAuthorization: Public endpoint. Exact raw bytes must match signature; compressed request bodies rejected. Peer limit 120/minute. Supported events require created_at no more than five minutes in the future.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"email.delivered\",\n  \"created_at\": \"{{webhookCreatedAt}}\",\n  \"data\": {\n    \"email_id\": \"synthetic_message\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

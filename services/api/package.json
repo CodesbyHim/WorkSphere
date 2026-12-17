@@ -28,6 +28,7 @@
     "start:webhook-worker": "node --env-file-if-exists=../../.env dist/webhook-worker.js",
     "start:attachment-worker": "node --env-file-if-exists=../../.env dist/attachment-worker.js",
     "email:rotate-secrets": "node --env-file-if-exists=../../.env dist/email-worker.js --rotate-secrets",
+    "jobs:recovery": "node dist/recovery-cli.js",
     "start:reminder-scheduler": "node --env-file-if-exists=../../.env dist/reminder-scheduler.js",
     "start:analytics-scheduler": "node --env-file-if-exists=../../.env dist/analytics-scheduler.js",
     "start:analytics-dispatcher": "node --env-file-if-exists=../../.env dist/analytics-dispatcher.js",
@@ -49,9 +50,11 @@
     "nodemailer": "10.6.7",
     "pg": "8.23.1",
     "svix": "1.99.1",
+    "swagger-ui-dist": "5.36.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
     "@eslint/js": "10.0.1",
     "@types/express": "5.0.6",
     "@types/node": "24.19.4",

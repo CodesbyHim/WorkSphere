@@ -7,6 +7,7 @@ import { parseIntegrationEnvironment } from "./config/integrations.js";
 import { createEmailRepository } from "./email/repository.js";
 import { createMailpitProvider } from "./email/mailpit.js";
 import { createResendProvider } from "./email/resend.js";
+import { operationalLog } from "./observability.js";
 
 async function main() {
   const base = dispatcherEnvironment.safeParse(process.env);
@@ -26,30 +27,34 @@ async function main() {
   }
   const stop = new AbortController();
   const worker = new Worker(emailQueueName, async job => {
-    try { await repository.process(job); }
+    try {
+      const started=process.hrtime.bigint();
+      await repository.process(job);
+      operationalLog("job.completed","info",{component:"email-worker",jobId:job.id,outcome:"success",durationMs:Number(process.hrtime.bigint()-started)/1_000_000});
+    }
     catch { throw new Error("EMAIL_PROCESSING_FAILED"); }
   }, { autorun: false, concurrency: 2, lockDuration: 60_000, maxStalledCount: 1,
     connection: { host: base.data.REDIS_HOST, port: base.data.REDIS_PORT, password: base.data.REDIS_PASSWORD,
       maxRetriesPerRequest: null, connectTimeout: 1_000, retryStrategy: attempt => Math.min(5000, attempt * 1000) } });
-  worker.on("error", () => console.warn("EMAIL_QUEUE_ERROR"));
-  worker.on("failed", () => console.warn("EMAIL_JOB_FAILED"));
+  worker.on("error", () => operationalLog("queue.failed","error",{component:"email-worker",errorCode:"QUEUE_ERROR",outcome:"failure"}));
+  worker.on("failed", (job, error) => operationalLog("job.failed","warn",{component:"email-worker",jobId:job?.id,attemptsMade:job?.attemptsMade,errorCode:error instanceof Error && /^[A-Z0-9_]{1,80}$/.test(error.message) ? error.message : "EMAIL_PROCESSING_FAILED",outcome:"failure"}));
   let deadline: NodeJS.Timeout | undefined;
   const shutdown = () => {
     if (stop.signal.aborted) return;
     stop.abort();
-    deadline = setTimeout(() => { console.error("EMAIL_SHUTDOWN_DEADLINE"); process.exit(1); }, config.EMAIL_API_TIMEOUT_MS + 15_000).unref();
+    deadline = setTimeout(() => { operationalLog("worker.shutdown.deadline","error",{component:"email-worker",errorCode:"SHUTDOWN_DEADLINE"}); process.exit(1); }, config.EMAIL_API_TIMEOUT_MS + 15_000).unref();
     void worker.close().catch(() => {});
   };
   process.on("SIGINT", shutdown); process.on("SIGTERM", shutdown);
   if (process.platform === "win32") process.on("SIGBREAK", shutdown);
   const sweep = (async () => {
     while (!stop.signal.aborted) {
-      await repository.sweep().catch(() => console.warn("EMAIL_CLEANUP_FAILED"));
+      await repository.sweep().catch(() => operationalLog("EMAIL_CLEANUP_FAILED","warn",{component:"email-worker",outcome:"failure"}));
       await sleep(30_000, undefined, { signal: stop.signal }).catch(() => {});
     }
   })();
   await worker.waitUntilReady();
-  console.log("EMAIL_WORKER_STARTED");
+  operationalLog("worker.started","info",{component:"email-worker"});
   try { await worker.run(); }
   finally {
     shutdown(); await sweep; await worker.close(); await pool.end(); clearTimeout(deadline);

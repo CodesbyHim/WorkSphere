@@ -2,12 +2,13 @@ import { createPostgresPool } from "./dependencies/postgres.js";
 import { analyticsDispatcherEnvironment } from "./outbox/config.js";
 import { createAnalyticsQueue } from "./analytics/queue.js";
 import { createAnalyticsDispatcher } from "./analytics/dispatcher.js";
+import { operationalLog } from "./observability.js";
 
 async function main(){
  const parsed=analyticsDispatcherEnvironment.safeParse(process.env);
  if(!parsed.success){console.error("Invalid analytics dispatcher environment.");process.exitCode=1;return;}
  const pool=createPostgresPool(parsed.data,2),queue=createAnalyticsQueue(parsed.data);
- const dispatcher=createAnalyticsDispatcher(pool,queue,parsed.data,code=>console.warn(code));
+ const dispatcher=createAnalyticsDispatcher(pool,queue,parsed.data,(code,jobId)=>operationalLog(code,"warn",{component:"analytics-dispatcher",outcome:"failure",jobId}));
  const stop=new AbortController();
  let deadline:NodeJS.Timeout|undefined;
  const shutdown=()=>{if(stop.signal.aborted)return;stop.abort();deadline=setTimeout(()=>{console.error("ANALYTICS_SHUTDOWN_DEADLINE");process.exit(1);},10_000).unref();};

@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime, time
 from hmac import compare_digest
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import (
     UUID4,
@@ -55,13 +55,191 @@ class MetricsRequest(BaseModel):
         return value
 
 
-@router.post("/api/v1/project-metrics")
+class StatusDistribution(BaseModel):
+    TODO: int
+    IN_PROGRESS: int
+    IN_REVIEW: int
+    DONE: int
+    BLOCKED: int
+
+
+class WorkloadItem(BaseModel):
+    assigneeId: UUID4
+    open: int
+    overdue: int
+
+
+class WorkloadBucket(BaseModel):
+    open: int
+    overdue: int
+
+
+class HealthMetrics(BaseModel):
+    completionPercentage: float | None
+    statusDistribution: StatusDistribution
+    overdueIncomplete: int
+    taskCount: int
+    observationDate: date
+
+
+class WorkloadMetrics(BaseModel):
+    byAssignee: list[WorkloadItem]
+    unassigned: WorkloadBucket
+
+
+class CycleTimeMetrics(BaseModel):
+    count: int
+    missingHistoryCount: int
+    meanSeconds: float | None
+    medianSeconds: float | None
+    unit: Literal["seconds"]
+
+
+class DeliveryPeriod(BaseModel):
+    asOf: datetime
+
+
+class DeliveryMetrics(BaseModel):
+    completedCount: int
+    onTimeCount: int
+    lateCount: int
+    withoutDueDateCount: int
+    onTimeRate: float | None
+    lateRate: float | None
+    observationPeriod: DeliveryPeriod
+
+
+class MetricsResponse(BaseModel):
+    version: Literal[1]
+    organizationId: UUID4
+    projectId: UUID4
+    asOf: datetime
+    computedAt: datetime
+    health: HealthMetrics
+    workload: WorkloadMetrics
+    cycleTime: CycleTimeMetrics
+    delivery: DeliveryMetrics
+
+
+@router.post(
+    "/api/v1/project-metrics",
+    response_model=MetricsResponse,
+    openapi_extra={
+        "security": [{"InternalBearer": []}],
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": MetricsRequest.model_json_schema(
+                        ref_template="#/components/schemas/{model}"
+                    ),
+                    "examples": {
+                        "snapshot": {
+                            "summary": "Synthetic project snapshot",
+                            "value": {
+                                "version": 1,
+                                "organizationId": "00000000-0000-4000-8000-000000000001",
+                                "projectId": "00000000-0000-4000-8000-000000000002",
+                                "asOf": "2027-01-15T12:00:00Z",
+                                "tasks": [
+                                    {
+                                        "status": "DONE",
+                                        "dueOn": "2027-01-15",
+                                        "completedAt": "2027-01-15T09:00:00Z",
+                                        "firstInProgressAt": "2027-01-14T09:00:00Z",
+                                        "assigneeId": "00000000-0000-4000-8000-000000000003",
+                                    }
+                                ],
+                            },
+                        }
+                    },
+                }
+            },
+            "x-max-body-bytes": MAX_BODY_BYTES,
+        },
+        "parameters": [
+            {
+                "name": "X-Request-Id",
+                "in": "header",
+                "required": False,
+                "description": "Optional correlation ID (1–64 safe characters); invalid or repeated values are replaced. The accepted ID is returned in the response header and safe error body.",
+                "schema": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                    "maxLength": 64,
+                },
+            }
+        ],
+        "responses": {
+            "200": {
+                "description": "Derived project metrics",
+                "content": {
+                    "application/json": {
+                        "example": {
+                            "version": 1,
+                            "organizationId": "00000000-0000-4000-8000-000000000001",
+                            "projectId": "00000000-0000-4000-8000-000000000002",
+                            "asOf": "2027-01-15T12:00:00Z",
+                            "computedAt": "2027-01-15T12:00:01Z",
+                            "health": {
+                                "completionPercentage": 100.0,
+                                "statusDistribution": {
+                                    "TODO": 0,
+                                    "IN_PROGRESS": 0,
+                                    "IN_REVIEW": 0,
+                                    "DONE": 1,
+                                    "BLOCKED": 0,
+                                },
+                                "overdueIncomplete": 0,
+                                "taskCount": 1,
+                                "observationDate": "2027-01-15",
+                            },
+                            "workload": {
+                                "byAssignee": [
+                                    {
+                                        "assigneeId": "00000000-0000-4000-8000-000000000003",
+                                        "open": 0,
+                                        "overdue": 0,
+                                    }
+                                ],
+                                "unassigned": {"open": 0, "overdue": 0},
+                            },
+                            "cycleTime": {
+                                "count": 1,
+                                "missingHistoryCount": 0,
+                                "meanSeconds": 86400.0,
+                                "medianSeconds": 86400.0,
+                                "unit": "seconds",
+                            },
+                            "delivery": {
+                                "completedCount": 1,
+                                "onTimeCount": 1,
+                                "lateCount": 0,
+                                "withoutDueDateCount": 0,
+                                "onTimeRate": 1.0,
+                                "lateRate": 0.0,
+                                "observationPeriod": {"asOf": "2027-01-15T12:00:00Z"},
+                            },
+                        }
+                    }
+                },
+            },
+            "401": {"description": "Missing or invalid internal bearer credential"},
+            "413": {"description": "Request body exceeds 2,000,000 bytes"},
+            "422": {
+                "description": "Invalid JSON or request contract; maximum 5,000 tasks"
+            },
+            "500": {"description": "Safe internal processing error"},
+        },
+    },
+)
 async def project_metrics_endpoint(
     request: Request,
-    authorization: str | None = Header(default=None),
 ) -> JSONResponse:
     secret = request.app.state.settings.internal_secret
-    scheme, separator, supplied = (authorization or "").partition(" ")
+    scheme, separator, supplied = request.headers.get("authorization", "").partition(
+        " "
+    )
     if not secret or scheme.lower() != "bearer" or not separator or not supplied:
         raise HTTPException(status_code=401)
     if not compare_digest(supplied.strip().encode("utf-8"), secret.encode("utf-8")):

@@ -1,3 +1,4 @@
+import { organizationFields, callerFields, findActiveOrganization, organizationDirectory, organizationWithMembership } from "./repository.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import type { OrganizationRole } from "../authorization/policy.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
@@ -17,8 +18,8 @@ const missing = () => new DomainError(404, "NOT_FOUND", "Resource not found.");
 const denied = () => new DomainError(403, "FORBIDDEN", "Access denied.");
 const conflict = (message = "Operation conflicts with current state.") => new DomainError(409, "CONFLICT", message);
 const slugify = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const organizationFields = { id: true, name: true, slug: true, createdAt: true } as const;
-const callerFields = { id: true, role: true, joinedAt: true } as const;
+
+
 const invitationLifetimeMs = 24 * 60 * 60 * 1000;
 const invitationFields = {
   id: true, organizationId: true, normalizedEmail: true, offeredRole: true, state: true,
@@ -67,7 +68,7 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
   const emailInvitations = integrations?.INVITATION_VERIFICATION_MODE === "email";
   const projects = createProjectService(db as PrismaClient);
   async function actor(tx: PrismaClient | Db, userId: string, organizationId: string, ownersOnly = true) {
-    const org = await tx.organization.findFirst({ where: { id: organizationId, archivedAt: null }, select: { id: true } });
+    const org = await findActiveOrganization(tx, organizationId);
     if (!org) throw missing();
     const member = await tx.membership.findFirst({ where: { organizationId, userId, removedAt: null, user: { disabledAt: null } } });
     if (!member) throw missing();
@@ -159,18 +160,11 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       }); } catch (e) { if ((e as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use."); throw e; }
     },
     async list(userId: string, cursor?: string, limit = 50) {
-      return db.organization.findMany({ where: { archivedAt: null, id: cursor ? { gt: cursor } : undefined,
-        memberships: { some: { userId, removedAt: null, user: { disabledAt: null } } } },
-        orderBy: { id: "asc" }, take: limit + 1,
-        select: { id: true, name: true, slug: true, createdAt: true,
-          memberships: { where: { userId, removedAt: null }, take: 1, select: { id: true, role: true } } } });
+      return organizationDirectory(db, cursor, userId, limit);
     },
     async get(userId: string, id: string) {
       const active = { userId, removedAt: null, user: { disabledAt: null } };
-      const org = await db.organization.findFirst({
-        where: { id, archivedAt: null, memberships: { some: active } },
-        select: { ...organizationFields, memberships: { where: active, select: callerFields } },
-      });
+      const org = await organizationWithMembership(db, id, active);
       const membership = org?.memberships[0];
       if (!org || !membership) throw missing();
       return { id: org.id, name: org.name, slug: org.slug, createdAt: org.createdAt, membership };

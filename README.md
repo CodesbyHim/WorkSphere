@@ -15,10 +15,10 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 ## Current limitations
 
 - Manual new-account setup is opt-in for development and test. Verified recipient delivery and production account setup are pending. Milestones support a title and optional due date. The task editor keeps unsaved drafts in the current page.
-- Private attachments, the audit browsing interface, provider integrations, and operator-controlled failed-job recovery are pending. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
+- Private attachments, audit browsing, provider integrations, and controlled failed-job recovery are available within their documented configuration and operator limits. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
 - Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
 
-Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across [seven forward migrations](docs/architecture/identity-database.md). Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
+Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across ten forward migrations. Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
 
 The [task comment API and interface](docs/architecture/task-comments.md) support authorized listing and creation, author edits and deletion, and owner moderation on tasks and subtasks. The existing outbox and notification worker deliver generic in-app comment notifications to eligible task creators and assignees.
 
@@ -222,6 +222,8 @@ Sign in at the configured frontend origin with `demo.owner@example.test` and the
 
 ## Run the API locally
 
+Express contracts and credential-free Postman examples are described in the [API documentation guide](docs/api/README.md). Set `API_DOCS_ENABLED=true` to serve the local read-only Swagger UI at `/docs` and the specification at `/openapi.json`; exposure is disabled by default in every environment.
+
 Use the same Node.js and npm prerequisites as the frontend. From the repository root in PowerShell:
 
 ```powershell
@@ -259,6 +261,8 @@ $analyticsPython = ".\services\analytics\.venv\Scripts\python.exe"
 ```
 
 The local API listens on `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or fetch the [OpenAPI JSON](http://127.0.0.1:8000/openapi.json). Press `Ctrl+C` to stop Uvicorn.
+
+FastAPI Swagger and OpenAPI are intended for internal engineering use. In deployment, keep the service on the private infrastructure network. The metrics operation documents its bearer scheme, streamed JSON request, 2,000,000-byte body limit, 5,000-task limit, correlation header, response, and safe errors. Import `docs/api/worksphere-analytics.postman_collection.json` for a synthetic request; set its credential variable only in a local unsynced environment.
 
 The service reads `.env` from the current directory, so start it from the repository root to use the shared configuration. To override `ANALYTICS_HOST` or `ANALYTICS_PORT`, edit the root `.env`, copying `.env.example` only if the file is missing. The host accepts IPv4 or IPv6 addresses and the port accepts integers from 1 through 65535. Values already set in the shell take precedence.
 
@@ -367,3 +371,9 @@ The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `mai
 - [Product and engineering requirements](docs/requirements.md)
 - [Architecture overview](docs/architecture/overview.md)
 - [Approved architecture decision](docs/decisions/0001-architecture.md)
+
+### Controlled job recovery
+
+The operator CLI inspects one terminal job at a time and can recover eligible `notification`, `reminder`, `attachment`, `webhook`, and `analytics` jobs. Build the API first, then run `npm run jobs:recovery --workspace=@worksphere/api -- inspect FAMILY JOB_ID` or `npm run jobs:recovery --workspace=@worksphere/api -- recover FAMILY JOB_ID --confirm INC-REFERENCE`. Output contains only IDs, state, counts, timestamps, and sanitized error codes. The reference is operator-supplied metadata, not proof of identity.
+
+Provision a dedicated `worksphere_recovery_operator` PostgreSQL role and grant it only to an authenticated operational login with the minimum table read/update and audit insert privileges required by the CLI. Use a protected operator connection configuration. The CLI checks database role membership and records `current_user` in an append-only audit event. Deployment must verify the actual login-to-human mapping; this repository does not provision production roles. Inspect the failed record and its error code before recovery. A recovery transaction retains the original ID, copies current attempts into cumulative history, increments a two-recovery limit, and requeues through the existing dispatcher. Keep the dispatcher and family worker running; a crash between database commit and queue reconciliation is recovered by a later dispatcher pass. Never manually resend a delivery in `sending` or `unknown`; investigate the provider outcome and signed callbacks, then use the invitation replacement workflow if appropriate.

@@ -160,6 +160,7 @@ jobs:
           psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f services/api/tests/database-role.sql
       - name: Test database integrity as the fixture writer
         env:
+          MIGRATION_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/worksphere_test
           TEST_DATABASE_URL: postgresql://worksphere_fixture_writer@127.0.0.1:5432/worksphere_test
           SEED_DATABASE_URL: postgresql://worksphere_fixture_writer@127.0.0.1:5432/worksphere_test
           TEST_REDIS_PORT: 6379

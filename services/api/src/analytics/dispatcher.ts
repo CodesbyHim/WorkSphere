@@ -57,6 +57,7 @@ export function createAnalyticsDispatcher(
         snapshot_date: string;
         metric_version: number;
         lease_token: string;
+        recovery_count: number;
       }>(`
         WITH candidates AS MATERIALIZED (
           SELECT id FROM analytics_jobs
@@ -69,7 +70,7 @@ export function createAnalyticsDispatcher(
         UPDATE analytics_jobs j SET state='leased',lease_token=gen_random_uuid(),
           lease_until=clock_timestamp()+($2::int || ' milliseconds')::interval
         FROM candidates c WHERE j.id=c.id
-        RETURNING j.id,j.organization_id,j.project_id,j.snapshot_date::text AS snapshot_date,j.metric_version,j.lease_token
+        RETURNING j.id,j.organization_id,j.project_id,j.snapshot_date::text AS snapshot_date,j.metric_version,j.lease_token,j.recovery_count
       `, [config.ANALYTICS_DISPATCHER_BATCH_SIZE, config.ANALYTICS_DISPATCHER_LEASE_MS]);
       await client.query("COMMIT");
       return result.rows;
@@ -130,6 +131,10 @@ export function createAnalyticsDispatcher(
         const status = await queue.inspect(payload);
         if (status === "invalid") {
           await settle(row.id, row.lease_token, "failed", "INVALID_QUEUE_JOB");
+          continue;
+        }
+        if (status === "completed" && row.recovery_count > 0) {
+          await settle(row.id, row.lease_token, "failed", "COMPLETED_QUEUE_JOB");
           continue;
         }
         await settle(row.id, row.lease_token, "dispatched");

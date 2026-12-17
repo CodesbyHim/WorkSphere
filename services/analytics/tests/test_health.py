@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -99,6 +100,26 @@ async def test_unknown_route_preserves_request_id(client: AsyncClient) -> None:
     }
 
 
+async def test_request_logs_are_structured_and_exclude_payloads(
+    client: AsyncClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    response = await client.get(
+        "/missing", headers={"X-Request-Id": "safe-correlation"}
+    )
+
+    assert response.status_code == 404
+    entry = json.loads(capsys.readouterr().out)
+    assert entry["service"] == "analytics"
+    assert entry["component"] == "http"
+    assert entry["event"] == "http.request"
+    assert entry["requestId"] == "safe-correlation"
+    assert entry["outcome"] == "failure"
+    assert entry["metric"] == "http_requests_total"
+    assert entry["status"] == 404
+    assert isinstance(entry["durationMs"], float)
+    assert "synthetic-private-value" not in json.dumps(entry)
+
+
 @pytest.mark.parametrize("request_id", ["invalid id", "a" * 65])
 async def test_replaces_invalid_request_id(
     client: AsyncClient, request_id: str
@@ -173,10 +194,9 @@ async def test_openapi_and_swagger(client: AsyncClient) -> None:
     swagger = await client.get("/docs")
 
     assert schema.status_code == 200
-    assert schema.json()["info"] == {
-        "title": "WorkSphere Analytics",
-        "version": "0.1.0",
-    }
+    assert schema.json()["info"]["title"] == "WorkSphere Analytics"
+    assert schema.json()["info"]["version"] == "0.1.0"
+    assert "private infrastructure network" in schema.json()["info"]["description"]
     assert {"/health", "/ready", "/api/v1"} <= schema.json()["paths"].keys()
     assert swagger.status_code == 200
     assert "Swagger UI" in swagger.text
