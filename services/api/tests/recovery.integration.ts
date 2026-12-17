@@ -223,22 +223,30 @@ it("refuses completed, archived, and uncertain email work", async () => {
 });
 
 it("recovers a failed notification once and leaves one durable target effect", async () => {
-  const task = "00000000-013b-4000-8000-000000000081";
-  const recipient = (await pool.query<{ member_id: string }>(`SELECT member_id FROM project_memberships
-    WHERE organization_id=$1 AND project_id=$2 AND ended_at IS NULL ORDER BY member_id LIMIT 1`,
-  [org, project])).rows[0]?.member_id;
-  expect(recipient).toBeTruthy();
+  const isolatedOrg = (await pool.query<{ id: string }>(`INSERT INTO organizations(slug,name)
+    VALUES ($1,'Recovery notification fixture') RETURNING id`, [randomUUID()])).rows[0].id;
+  const user = (await pool.query<{ id: string }>(`INSERT INTO users(normalized_email,display_name,password_hash)
+    VALUES ($1,'Recovery recipient','!') RETURNING id`, [`${randomUUID()}@example.test`])).rows[0].id;
+  const recipient = (await pool.query<{ id: string }>(`INSERT INTO memberships(organization_id,user_id,role)
+    VALUES ($1,$2,'member') RETURNING id`, [isolatedOrg, user])).rows[0].id;
+  const isolatedProject = (await pool.query<{ id: string }>(`INSERT INTO projects(organization_id,project_key,title)
+    VALUES ($1,$2,'Recovery notification project') RETURNING id`, [isolatedOrg, `RECOVERY-${randomUUID().slice(0, 8).toUpperCase()}`])).rows[0].id;
+  await pool.query(`INSERT INTO project_memberships(organization_id,project_id,member_id)
+    VALUES ($1,$2,$3)`, [isolatedOrg, isolatedProject, recipient]);
+  const task = (await pool.query<{ id: string }>(`INSERT INTO tasks(organization_id,project_id,title,assignee_id)
+    VALUES ($1,$2,'Recovery notification task',$3) RETURNING id`,
+  [isolatedOrg, isolatedProject, recipient])).rows[0].id;
   const activity = (await pool.query<{ id: string }>(`INSERT INTO activity
     (organization_id,project_id,task_id,actor_kind,kind,accepted_version,delta)
     VALUES ($1,$2,$3,'system','task.updated',100,
       '{"status":{"old":"TODO","new":"IN_PROGRESS"}}'::jsonb) RETURNING id`,
-  [org, project, task])).rows[0].id;
+  [isolatedOrg, isolatedProject, task])).rows[0].id;
   const event = (await pool.query<{ id: string }>(`INSERT INTO outbox_events
     (organization_id,activity_id,kind,payload,state,attempts,completed_at,error_code)
     VALUES ($1,$2,'task.updated',$3::jsonb,'failed',8,clock_timestamp(),'QUEUE_UNAVAILABLE') RETURNING id`,
-  [org, activity, JSON.stringify({ activityId: activity, projectId: project })])).rows[0].id;
+  [isolatedOrg, activity, JSON.stringify({ activityId: activity, projectId: isolatedProject })])).rows[0].id;
   await pool.query(`INSERT INTO notification_targets(organization_id,source_event_id,recipient_id)
-    VALUES ($1,$2,$3)`, [org, event, recipient]);
+    VALUES ($1,$2,$3)`, [isolatedOrg, event, recipient]);
   await recovery.recover("notification", event, "INC-301");
   await pool.query(`UPDATE outbox_events SET next_attempt_at='infinity'
     WHERE id<>$1 AND state IN ('pending','dispatched')`, [event]);
@@ -255,7 +263,7 @@ it("recovers a failed notification once and leaves one durable target effect", a
   await dispatcher.tick(new AbortController().signal);
   expect(deliveries).toBe(1);
   const repository = createNotificationRepository(pool);
-  const payload = { organizationId: org, eventId: event, version: 1 as const };
+  const payload = { organizationId: isolatedOrg, eventId: event, version: 1 as const };
   expect(await repository.process(payload)).toBe("completed");
   expect(await repository.process(payload)).toBe("already_completed");
   expect((await pool.query(`SELECT count(*)::int AS count FROM notifications WHERE source_event_id=$1`,
