@@ -1,6 +1,8 @@
-# Production infrastructure preparation
+# Production deployment and operations
 
-Task 055 prepares deployment; it does not provision, publish, or certify a live release.
+The Azure deployment uses this standalone Compose configuration. Verify each release
+against the running environment before treating a local build or health check as
+production evidence.
 Use `compose.yaml` unchanged for local development. Use `compose.production.yaml`
 **alone** for staging and production. Do not combine the two Compose files.
 
@@ -149,10 +151,11 @@ and [S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility
 - Monitor disk, memory, CPU, health, dependency failures, queue age and certificate
   renewal. Application container logs rotate at 10 MiB x 3; configure host data-service
   log rotation and sanitized centralized retention separately.
-- Run dependency and image CVE scans before release. Existing CI covers lint/types/
-  tests. `containers.yml` adds non-publishing image builds and non-root configuration
-  checks. Registry publishing, staging deployment, approval-gated production and a
-  tested rollback are still Assessment 11 gates, pending target selection.
+- Run dependency and image CVE scans before release. Existing CI covers lint, types
+  and tests. The container workflow builds images and checks non-root configuration.
+  Registry publishing, staging deployment, production approval and rollback setup are
+  described in the [release pipeline](release-pipeline.md); workflow execution and
+  external settings require independent verification.
 - Record immutable image IDs/digests and prior release tag. Back up before migrations;
   review compatibility before rolling back application tags. Never automatically undo
   schema migrations. Test a rollback in staging before production approval.
@@ -173,10 +176,11 @@ when changing a base image; missing versions or required downgrades deliberately
 fail the build. Keep the configured Debian signature checks enabled and rescan the
 resulting images; cached builds do not establish current CVE status.
 
-Task 055A removed six fixable CVEs from each application image. Residual findings
+The pinned runtime package updates removed six fixable CVEs from each application image in the recorded local scan. Residual findings
 remain (web/API: 2 critical + 5 high each; analytics: 2 critical + 21 high). Some
 refer to absent components or mismatched product associations, and others have no
 compatible Bookworm fix. No findings are suppressed. A production release requires
 review and explicit acceptance of any documented residual risk; local health/smoke
-success is not security approval. See the private Task 055A evidence for the full
-CVE inventory, exposure checks and decision record.
+success is not security approval. The detailed inventory and conditional acceptance
+record are retained in private release evidence; recheck their assumptions and rescan
+every candidate image before release.

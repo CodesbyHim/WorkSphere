@@ -1,6 +1,6 @@
 # Architecture overview
 
-This guide describes the current local architecture. The [workflow and real-time design](workflows-and-realtime.md) covers rules, transactional targeting, durable jobs, SSE, reminders, and project analytics. The [audit history API](audit-history.md) defines owner organization access, granted owner/auditor project access, safe event projections and signed pagination. Its browser interface is pending.
+This guide describes the application architecture. The [workflow and real-time design](workflows-and-realtime.md) covers rules, transactional targeting, durable jobs, SSE, reminders, and project analytics. The [audit history API](audit-history.md) defines owner organization access, granted owner/auditor project access, safe event projections and signed pagination. The browser provides scoped audit browsing.
 
 ## Repository foundation
 
@@ -89,13 +89,13 @@ flowchart LR
 | Redis | Rate-limit buckets, queue delivery, and best-effort live hints. Recovery of unfinished work uses PostgreSQL. |
 | `services/analytics` | FastAPI calculates metrics from scoped inputs. The CLI processes supplied exports independently of the HTTP service and PostgreSQL. |
 
-Local Compose separates the web-facing and infrastructure bridges. Mailpit/RustFS support local email and private object storage; Resend and private S3-compatible storage (verified with Supabase; R2 supported but not hosted-verified) provide external adapters. Signed Resend callbacks use the dedicated webhook worker. Public production TLS/reverse proxy deployment, monitoring, backup/restore and release evidence remain future work.
+Local Compose separates the web-facing and infrastructure bridges. Mailpit/RustFS support local email and private object storage; Resend and private S3-compatible storage (verified with Supabase; R2 supported but not hosted-verified) provide external adapters. Signed Resend callbacks use the dedicated webhook worker. The Azure deployment has HTTPS through Nginx and Let's Encrypt. Central monitoring, backup/restore verification and release automation remain open.
 
 ## One task update
 
 1. The browser sends an edit with the version the user opened. Express checks the session, membership, role, and task access.
 2. PostgreSQL updates the task only if the version still matches. The accepted edit, activity record, and outbox entry commit in one transaction. A stale edit returns a conflict and the UI preserves the draft.
-3. The dispatcher forwards pending outbox events to BullMQ. The notification worker rechecks access and records target outcomes in PostgreSQL. A durable event and recipient key makes notification creation safe to repeat. Exhausted events retain a sanitized error and terminal state for inspection. Operator-controlled replay is deferred.
+3. The dispatcher forwards pending outbox events to BullMQ. The notification worker rechecks access and records target outcomes in PostgreSQL. A durable event and recipient key makes notification creation safe to repeat. Exhausted events retain a sanitized error and terminal state for inspection. The controlled recovery CLI can replay eligible terminal jobs within a bounded budget.
 4. Express sends a tenant-scoped update through Server-Sent Events (SSE), an HTTP connection that lets the server push updates to an open browser. The browser refreshes the task through the authorized API. The application refetches on reconnect and reconciles every 60 seconds while visible because transient events may be missed.
 5. For an analytics job, the worker reads tenant-scoped inputs and calls FastAPI. FastAPI computes the results. The worker persists the project snapshot result and job status. The browser reads results through the authorized Express API.
 

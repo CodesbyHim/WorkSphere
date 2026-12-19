@@ -1,6 +1,6 @@
 # WorkSphere
 
-Production and staging container setup, resources and release gates are documented in [production deployment](docs/operations/production-deployment.md).
+WorkSphere is running at [https://worksphere.eastasia.cloudapp.azure.com](https://worksphere.eastasia.cloudapp.azure.com). Container setup, resources and release gates are documented in [production deployment](docs/operations/production-deployment.md).
 
 Local invitation mail and secure recipient onboarding setup are documented in [invitation email](docs/architecture/invitation-email.md). Mailpit delivery is opt-in and uses no external provider account.
 
@@ -16,9 +16,9 @@ WorkSphere is a multi-tenant project management and workflow automation platform
 
 ## Current limitations
 
-- Manual new-account setup is opt-in for development and test. Verified recipient delivery and production account setup are pending. Milestones support a title and optional due date. The task editor keeps unsaved drafts in the current page.
+- Manual invitation account setup remains limited to development and test. A separate [production provisioning command](docs/operations/production-provisioning.md) creates a synthetic evaluation workspace. Milestones support a title and optional due date. The task editor keeps unsaved drafts in the current page.
 - Private attachments, audit browsing, provider integrations, and controlled failed-job recovery are available within their documented configuration and operator limits. Read-only organization and project [audit APIs](docs/architecture/audit-history.md) provide safe, authorized history, including transactional milestone events.
-- Database-backed export generation, application reporting jobs and downloads, and public deployment are outside the current implementation.
+- Database-backed export generation, application reporting jobs and downloads are outside the current implementation. Production email, webhook, attachment and role-login journeys still need end-to-end operator verification.
 
 Next.js renders the workspace and proxies browser requests to Express. Express owns business rules and permissions. PostgreSQL holds authoritative state across ten forward migrations. Redis and BullMQ support queues and transient live updates. Dedicated workers process durable jobs, and FastAPI computes metrics from scoped inputs.
 
@@ -33,7 +33,7 @@ The [task comment API and interface](docs/architecture/task-comments.md) support
 | `services/analytics` | Authenticated FastAPI metrics service and reusable Python metrics package |
 | `compose.yaml` | Local web/API and data services, persistent volumes, and opt-in processing profiles |
 | `tests/e2e` | Disposable PostgreSQL/Redis integration and production-browser verification |
-| `infra` | Placeholder for deployment and infrastructure configuration |
+| `infra` | Runtime database grants, reverse-proxy template and pinned runtime packages |
 | `docs` | Product requirements, architecture, and engineering documentation |
 
 ## Run the complete stack in Docker
@@ -66,7 +66,7 @@ Startup waits for PostgreSQL and Redis before starting Express, and for Express 
 
 Stop the core application with `docker compose stop web api` while keeping PostgreSQL and Redis running. If you enabled optional services, stop them with the same profiles and service names used to start them. To remove the stack and retain the named volumes, run `docker compose --profile outbox --profile reminders --profile analytics down` for an all-profile stack. **Adding `--volumes` to `down` deletes stored data.**
 
-This local stack uses production-style images. Enable `outbox` for the dispatcher and notification worker. Enable `reminders` alongside `outbox` for scheduled reminder delivery. Enable `analytics` separately for FastAPI and project-snapshot processing. Public TLS, staging, production configuration, and release automation are pending. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
+This local stack uses production-style images. Enable `outbox` for the dispatcher and notification worker. Enable `reminders` alongside `outbox` for scheduled reminder delivery. Enable `analytics` separately for FastAPI and project-snapshot processing. The separate [production Compose configuration](compose.production.yaml) supports the deployed Azure stack; staging infrastructure and automated release controls remain to be verified. See the [container build and runtime design](docs/architecture/overview.md#application-containers).
 
 ### Prepare the database
 
@@ -364,14 +364,19 @@ Commit only placeholder environment templates. The root `.dockerignore` applies 
 
 ## Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). The checked-in workflow covers quality checks. Image publication and deployment automation are pending.
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. **Frontend**, **Express**, **Python**, and **Chromium core workflow** run independently on Ubuntu and require only the repository and public dependencies. CI uses Node.js 24.15.0 with its bundled npm 11.12.1 and Python 3.11. [Run the equivalent checks locally](docs/contributing.md#run-the-ci-checks-locally). The focused browser job creates isolated stores; see [browser prerequisites, commands and observed evidence](docs/testing-browser.md). Image build and dependency checks are configured separately; registry publishing and controlled deployment require the [release setup](docs/operations/release-pipeline.md).
 
 ## Project documentation
 
 - [Engineering instructions](AGENTS.md)
 - [Contribution workflow](docs/contributing.md)
 - [Product and engineering requirements](docs/requirements.md)
-- [Architecture overview](docs/architecture/overview.md)
+- [Architecture overview and service flow](docs/architecture/overview.md)
+- [Core database ER diagram](docs/architecture/data-model.md)
+- [Production provisioning](docs/operations/production-provisioning.md)
+- [Operations and monitoring](docs/operations/observability.md)
+- [Backup and isolated restore](docs/operations/backup-restore.md)
+- [Reviewed release and rollback](docs/operations/release-pipeline.md)
 - [Approved architecture decision](docs/decisions/0001-architecture.md)
 
 ### Controlled job recovery

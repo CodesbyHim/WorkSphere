@@ -126,7 +126,7 @@ Access JWTs use pinned `jose` 6.2.18, HS256 only, a separate random 32-byte-or-l
 
 ## Implemented relationships
 
-This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all seven migrations. Migration six adds [task comment storage and its scoped API](task-comments.md), and migration seven adds its durable notification source.
+This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all ten migrations. Later migrations add [task comment storage and its scoped API](task-comments.md), durable notifications, provider integrations and attachment metadata.
 
 ```mermaid
 erDiagram
@@ -153,7 +153,7 @@ erDiagram
 
 Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
 
-Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members with explicit grants can update the status of their assigned tasks. Task comments are implemented; uploads are pending. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Migration 4 provides durable notification targets. The notification worker processes those targets.
+Owners control explicit project membership. Managers operate in granted projects, auditors have read-only access to authorized projects and activity, and members with explicit grants can update the status of their assigned tasks. Task comments and private attachments are implemented. Team membership grants no project access. Tasks have one assignee and at most one subtask level. Durable event and recipient deduplication records must survive the supported replay window. Migration 4 provides durable notification targets. The notification worker processes those targets.
 
 ## Milestones, tasks, activity and outbox (migration 3)
 
