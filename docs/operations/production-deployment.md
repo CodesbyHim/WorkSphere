@@ -74,6 +74,8 @@ docker compose --env-file .env.production -p worksphere-production -f compose.pr
 `POSTGRES_DB` in the shell command must match the protected environment file. No
 application startup command runs migrations or seeds. Do not run development migration
 or fixture commands against production. Existing migrations remain immutable.
+For a synthetic evaluation workspace, use the separate
+[production provisioning command](production-provisioning.md) after installing runtime grants.
 The migration image includes development tooling intentionally; application images
 contain production dependencies only, with npm/Yarn and global Python installer
 tooling removed. API shutdown closes active SSE responses before draining HTTP. Runtime SQL grants are idempotent; rotate the

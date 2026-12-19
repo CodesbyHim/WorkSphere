@@ -55,6 +55,22 @@ describe("integration environment", () => {
     expect(parseIntegrationEnvironment(production).success).toBe(true);
   });
 
+  it("accepts standard Base64 webhook secrets with plus, slash and valid padding", () => {
+    const encoded = Buffer.alloc(32, 251).toString("base64");
+    expect(encoded).toContain("+");
+    expect(encoded).toContain("/");
+    for (const secret of [`whsec_${encoded}`, `whsec_${encoded.replace(/=+$/, "")}`,
+      `whsec_${Buffer.alloc(31, 251).toString("base64")}`]) {
+      expect(parseIntegrationEnvironment({ ...production, RESEND_WEBHOOK_SIGNING_SECRET: secret }).success).toBe(true);
+    }
+  });
+
+  it.each(["whsec_abc+def/ghi=jklmnop", "whsec_abcdefghijklmnop=", "whsec_abcdefghijklmnop==",
+    "whsec_abcdefghijklmnop===", "whsec_abcdefghijklmnop!", "whsec_abc+def_ghijklmnop"])(
+    "rejects malformed webhook secret %s", secret => {
+      expect(parseIntegrationEnvironment({ ...production, RESEND_WEBHOOK_SIGNING_SECRET: secret }).success).toBe(false);
+    });
+
   it("accepts Supabase hosted S3 storage for production integrations", () => {
     expect(parseIntegrationEnvironment(productionSupabase).success).toBe(true);
   });

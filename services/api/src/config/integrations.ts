@@ -18,7 +18,15 @@ const base = z.object({
   MAILPIT_HOST: z.string().trim().min(1).max(253).default("mailpit"),
   MAILPIT_PORT: boundedInt(1, 65535, 1025),
   RESEND_API_KEY: optional(z.string().regex(/^re_[A-Za-z0-9_-]{12,}$/)),
-  RESEND_WEBHOOK_SIGNING_SECRET: optional(z.string().regex(/^whsec_[A-Za-z0-9_-]{16,}$/)),
+  RESEND_WEBHOOK_SIGNING_SECRET: optional(z.string()
+    .regex(/^whsec_(?:[A-Za-z0-9+/]{16,}|[A-Za-z0-9_-]{16,})={0,2}$/)
+    .refine(value => {
+      const encoded = value.slice("whsec_".length);
+      const padding = encoded.length - encoded.replace(/=+$/, "").length;
+      return padding === 0 || (encoded.length % 4 === 0 &&
+        encoded.length - padding > 0 && (padding === 1 ?
+          (encoded.length - padding) % 4 === 3 : (encoded.length - padding) % 4 === 2));
+    })),
   INVITATION_VERIFICATION_MODE: z.enum(["legacy", "email"]).default("legacy"),
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
