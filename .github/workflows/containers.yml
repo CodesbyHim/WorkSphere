@@ -1,0 +1,78 @@
+name: Production container validation
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/Dockerfile'
+      - 'apps/web/**'
+      - 'services/api/**'
+      - 'services/analytics/**'
+      - '.dockerignore'
+      - 'infra/debian-runtime-packages.txt'
+      - 'compose*.yaml'
+      - 'package-lock.json'
+      - 'services/analytics/constraints-py311.txt'
+      - '.github/workflows/containers.yml'
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+      - name: Audit locked production dependencies without installing
+        run: npm audit --omit=dev
+  python-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Audit the pinned analytics environment
+        working-directory: services/analytics
+        run: |
+          python -m venv "$RUNNER_TEMP/analytics-audit"
+          "$RUNNER_TEMP/analytics-audit/bin/python" -m pip install -c constraints-py311.txt ".[dev]"
+          "$RUNNER_TEMP/analytics-audit/bin/python" -m pip freeze --exclude-editable > "$RUNNER_TEMP/analytics-locked.txt"
+          python -m venv "$RUNNER_TEMP/pip-audit-tool"
+          "$RUNNER_TEMP/pip-audit-tool/bin/python" -m pip install pip-audit==2.10.1
+          "$RUNNER_TEMP/pip-audit-tool/bin/pip-audit" --no-deps -r "$RUNNER_TEMP/analytics-locked.txt"
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        include:
+          - {name: web, file: apps/web/Dockerfile, target: runtime}
+          - {name: api, file: services/api/Dockerfile, target: runtime}
+          - {name: analytics, file: services/analytics/Dockerfile, target: runtime}
+          - {name: migrate, file: services/api/Dockerfile, target: migrate}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build production image without credentials or publishing
+        env:
+          IMAGE: worksphere-${{ matrix.name }}:${{ github.sha }}
+          DOCKERFILE: ${{ matrix.file }}
+          TARGET: ${{ matrix.target }}
+        run: docker build --target "$TARGET" -f "$DOCKERFILE" -t "$IMAGE" .
+      - name: Verify non-root application image
+        env:
+          IMAGE: worksphere-${{ matrix.name }}:${{ github.sha }}
+        run: |
+          user=$(docker image inspect "$IMAGE" --format '{{.Config.User}}')
+          test -n "$user" && test "$user" != root && test "$user" != 0
+# Publishing, staged release approval and rollback remain deployment gates.
+# Configure them once the owner selects a registry and hosting target.

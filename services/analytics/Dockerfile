@@ -11,6 +11,13 @@ RUN python -m pip wheel --no-build-isolation --no-deps --wheel-dir /wheels . \
     && python -m pip --python /opt/venv check
 
 FROM python:3.11.18-slim-bookworm AS runtime
+# Exact Bookworm security versions; fail rather than silently selecting new versions.
+COPY infra/debian-runtime-packages.txt /tmp/debian-runtime-packages.txt
+RUN apt-get update \
+    && (tr -d '\r' < /tmp/debian-runtime-packages.txt | xargs -r apt-get install -y --no-install-recommends --only-upgrade) \
+    && rm -rf /var/lib/apt/lists/* /tmp/debian-runtime-packages.txt
+# The isolated application venv needs no global build/install tooling.
+RUN python -m pip uninstall --yes pip setuptools wheel
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     ANALYTICS_HOST=0.0.0.0 ANALYTICS_PORT=8000

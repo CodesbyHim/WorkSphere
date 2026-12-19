@@ -83,7 +83,7 @@ it('documents a concrete JSON success schema for every non-SSE operation with a 
   }
 });
 it('rejects tampered webhook signatures and acknowledges signed unsupported types without database access', async () => {
-  const secret = 'whsec_' + Buffer.alloc(32, 9).toString('base64');
+  const secret = 'whsec_' + Buffer.alloc(32, 251).toString('base64');
   const verifier = new Webhook(secret), timestamp = new Date();
   const raw = JSON.stringify({ type: 'synthetic.unsupported' });
   const signature = verifier.sign('synthetic-event', timestamp, raw);

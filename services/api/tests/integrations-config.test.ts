@@ -55,6 +55,22 @@ describe("integration environment", () => {
     expect(parseIntegrationEnvironment(production).success).toBe(true);
   });
 
+  it("accepts standard Base64 webhook secrets with plus, slash and valid padding", () => {
+    const encoded = Buffer.alloc(32, 251).toString("base64");
+    expect(encoded).toContain("+");
+    expect(encoded).toContain("/");
+    for (const secret of [`whsec_${encoded}`, `whsec_${encoded.replace(/=+$/, "")}`,
+      `whsec_${Buffer.alloc(31, 251).toString("base64")}`]) {
+      expect(parseIntegrationEnvironment({ ...production, RESEND_WEBHOOK_SIGNING_SECRET: secret }).success).toBe(true);
+    }
+  });
+
+  it.each(["whsec_abc+def/ghi=jklmnop", "whsec_abcdefghijklmnop=", "whsec_abcdefghijklmnop==",
+    "whsec_abcdefghijklmnop===", "whsec_abcdefghijklmnop!", "whsec_abc+def_ghijklmnop"])(
+    "rejects malformed webhook secret %s", secret => {
+      expect(parseIntegrationEnvironment({ ...production, RESEND_WEBHOOK_SIGNING_SECRET: secret }).success).toBe(false);
+    });
+
   it("accepts Supabase hosted S3 storage for production integrations", () => {
     expect(parseIntegrationEnvironment(productionSupabase).success).toBe(true);
   });
@@ -71,6 +87,25 @@ describe("integration environment", () => {
       OBJECT_STORAGE_REGION: "us-east-1", OBJECT_STORAGE_BUCKET: "worksphere-local",
       OBJECT_STORAGE_ACCESS_KEY_ID: "local-access-key", OBJECT_STORAGE_SECRET_ACCESS_KEY: "local-secret-access-key-placeholder",
     }).success).toBe(true);
+  });
+
+  it("accepts blank optional storage fields from the disabled production template", () => {
+    expect(parseIntegrationEnvironment({
+      NODE_ENV: "production", AUTH_TRUSTED_ORIGIN: "https://app.example.com",
+      OBJECT_STORAGE_PROVIDER: "disabled", OBJECT_STORAGE_ENDPOINT: "", OBJECT_STORAGE_REGION: "",
+      OBJECT_STORAGE_BUCKET: "", OBJECT_STORAGE_ACCESS_KEY_ID: "", OBJECT_STORAGE_SECRET_ACCESS_KEY: "",
+    })).toMatchObject({ success: true, data: { OBJECT_STORAGE_ENDPOINT: undefined } });
+  });
+
+  it.each(["OBJECT_STORAGE_ENDPOINT", "OBJECT_STORAGE_REGION", "OBJECT_STORAGE_BUCKET",
+    "OBJECT_STORAGE_ACCESS_KEY_ID", "OBJECT_STORAGE_SECRET_ACCESS_KEY"])(
+    "still requires %s when storage is enabled", field => {
+      expect(parseIntegrationEnvironment({ ...production, [field]: "" }).success).toBe(false);
+    },
+  );
+
+  it.each(["", "://invalid", "https://"])("rejects malformed enabled endpoint %j without throwing", endpoint => {
+    expect(parseIntegrationEnvironment({ ...production, OBJECT_STORAGE_ENDPOINT: endpoint }).success).toBe(false);
   });
 
   it.each(invalidConfigurations)("fails closed for %s configuration", (_name, config) => {

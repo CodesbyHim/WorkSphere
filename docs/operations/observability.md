@@ -19,6 +19,20 @@ Do not treat a request ID as identity or authorization. Avoid putting personal d
 
 ## Investigation and alerting
 
+On the deployment host, use the protected environment and recorded release tag to
+inspect process health. These read-only commands do not print Compose secrets:
+
+```sh
+docker compose --env-file .env.production -p worksphere-production -f compose.production.yaml ps
+curl --fail --silent --show-error http://127.0.0.1:4000/ready
+```
+
+Use the public HTTPS origin for an external browser-path check. A local readiness
+response proves store connectivity at that moment; it does not prove email,
+attachment, webhook or queue progress. Configure an external probe and an owned
+alert destination for consecutive failures. Test one alert delivery and record the
+time to detection and recovery in private operations evidence.
+
 Search JSON events by `requestId`, `component`, `event`, `outcome`, `errorCode`, and `jobId`/`eventId`. Start with the API request failure, then follow its request ID to downstream readiness or analytics logs. For asynchronous work, search by durable job/event ID and inspect the corresponding failed row with the recovery CLI. Worker processes are separate deployments: collect logs and health for every process independently.
 
 Candidate alerts should be tuned to observed baselines and deployment objectives:

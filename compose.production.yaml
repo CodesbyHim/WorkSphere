@@ -1,0 +1,252 @@
+# Standalone production/staging configuration; do not combine with compose.yaml.
+x-runtime: &runtime
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 60s
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-database: &database
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:?Set a dedicated staging or production database}
+  POSTGRES_USER: worksphere_runtime
+  POSTGRES_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?Set the runtime database password}
+
+x-queue: &queue
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the Redis password}
+
+x-integrations: &integrations
+  NODE_ENV: production
+  AUTH_TRUSTED_ORIGIN: ${AUTH_TRUSTED_ORIGIN:?Set the exact HTTPS browser origin}
+  FRONTEND_ORIGIN: ${AUTH_TRUSTED_ORIGIN}
+  INTEGRATIONS_ENABLED: ${INTEGRATIONS_ENABLED:-false}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-disabled}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  RESEND_WEBHOOK_SIGNING_SECRET: ${RESEND_WEBHOOK_SIGNING_SECRET:-}
+  INVITATION_VERIFICATION_MODE: ${INVITATION_VERIFICATION_MODE:-legacy}
+  INVITATION_TOKEN_ENCRYPTION_KEYS: ${INVITATION_TOKEN_ENCRYPTION_KEYS:-}
+  INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: ${INVITATION_TOKEN_ENCRYPTION_KEY_VERSION:-}
+  OBJECT_STORAGE_PROVIDER: ${OBJECT_STORAGE_PROVIDER:-disabled}
+  OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:-}
+  OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-}
+  OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-}
+  OBJECT_STORAGE_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY_ID:-}
+  OBJECT_STORAGE_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_ACCESS_KEY:-}
+  ATTACHMENT_MAX_BYTES: ${ATTACHMENT_MAX_BYTES:-10485760}
+  ATTACHMENT_UPLOAD_CONCURRENCY: ${ATTACHMENT_UPLOAD_CONCURRENCY:-4}
+  EMAIL_API_TIMEOUT_MS: ${EMAIL_API_TIMEOUT_MS:-10000}
+  EMAIL_RETRY_MAX_ATTEMPTS: ${EMAIL_RETRY_MAX_ATTEMPTS:-8}
+  EMAIL_RETRY_DEADLINE_HOURS: ${EMAIL_RETRY_DEADLINE_HOURS:-23}
+  EMAIL_DELIVERY_RETENTION_DAYS: ${EMAIL_DELIVERY_RETENTION_DAYS:-90}
+  WEBHOOK_DETAIL_RETENTION_DAYS: ${WEBHOOK_DETAIL_RETENTION_DAYS:-90}
+
+x-worker: &worker
+  <<: *runtime
+  image: ${IMAGE_REGISTRY:-}worksphere-api:${IMAGE_TAG:?Set an immutable release tag}
+  build: {context: ., dockerfile: services/api/Dockerfile, target: runtime}
+  networks: [infrastructure]
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "node", "services/api/scripts/container-ready.cjs"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+
+services:
+  web:
+    <<: *runtime
+    image: ${IMAGE_REGISTRY:-}worksphere-web:${IMAGE_TAG}
+    build: {context: ., dockerfile: apps/web/Dockerfile}
+    environment:
+      CORE_API_BASE_URL: http://api:4000
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    networks: [frontend, edge]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/', {signal: AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  api:
+    <<: *worker
+    environment:
+      <<: [*database, *queue, *integrations]
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set the JWT signing secret}
+      AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "false"
+      ANALYTICS_BASE_URL: http://analytics:8000
+      ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET:?Set the internal service secret}
+      SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-100}
+      SSE_MAX_CONNECTIONS_PER_USER: ${SSE_MAX_CONNECTIONS_PER_USER:-5}
+      SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-25000}
+      SSE_REVALIDATE_MS: ${SSE_REVALIDATE_MS:-60000}
+    # Host proxy uses this only for signed email webhooks; no public API port.
+    ports: ["127.0.0.1:${API_PORT:-4000}:4000"]
+    networks: [frontend, infrastructure, egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      analytics: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/ready', {signal: AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 20s
+
+  migrate:
+    profiles: [tools]
+    build: {context: ., dockerfile: services/api/Dockerfile, target: migrate}
+    image: ${IMAGE_REGISTRY:-}worksphere-migrate:${IMAGE_TAG}
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set the separate migrator URL}
+    networks: [infrastructure]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: worksphere_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Set the cluster migrator password}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    networks: [infrastructure]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes: [redis_data:/data]
+    networks: [infrastructure]
+    healthcheck:
+      test: [CMD-SHELL, "redis-cli --raw PING | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 768m
+    # Reserve RAM for AOF rewrite, replication buffers and the Redis process.
+    # noeviction is essential for BullMQ: reject writes rather than lose jobs.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        digest=$$(printf '%s' "$$REDISCLI_AUTH" | sha256sum)
+        exec docker-entrypoint.sh redis-server - <<EOF
+        user default on resetpass #$${digest%% *} ~* &* +@all
+        appendonly yes
+        appendfsync everysec
+        maxmemory 512mb
+        maxmemory-policy noeviction
+        EOF
+
+  analytics:
+    <<: *runtime
+    image: ${IMAGE_REGISTRY:-}worksphere-analytics:${IMAGE_TAG}
+    build: {context: ., dockerfile: services/analytics/Dockerfile}
+    environment:
+      ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET}
+    networks: [infrastructure]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/ready', timeout=2).status == 200"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  dispatcher:
+    <<: *worker
+    command: [node, services/api/dist/dispatcher.js]
+    environment:
+      <<: [*database, *queue]
+
+  notification-worker:
+    <<: *worker
+    command: [node, services/api/dist/notification-worker.js]
+    environment:
+      <<: [*database, *queue]
+
+  reminder-scheduler:
+    <<: *worker
+    command: [node, services/api/dist/reminder-scheduler.js]
+    environment:
+      <<: [*database, *queue]
+
+  analytics-scheduler:
+    <<: *worker
+    command: [node, services/api/dist/analytics-scheduler.js]
+    environment:
+      <<: [*database, *queue]
+
+  analytics-dispatcher:
+    <<: *worker
+    command: [node, services/api/dist/analytics-dispatcher.js]
+    environment:
+      <<: [*database, *queue]
+
+  analytics-worker:
+    <<: *worker
+    command: [node, services/api/dist/analytics-worker.js]
+    environment:
+      <<: [*database, *queue]
+      ANALYTICS_BASE_URL: http://analytics:8000
+      ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET}
+
+  email-worker:
+    <<: *worker
+    profiles: [integrations]
+    command: [node, services/api/dist/email-worker.js]
+    environment:
+      <<: [*database, *queue, *integrations]
+    networks: [infrastructure, egress]
+
+  webhook-worker:
+    <<: *worker
+    profiles: [integrations]
+    command: [node, services/api/dist/webhook-worker.js]
+    environment:
+      <<: [*database, *queue, *integrations]
+
+  attachment-worker:
+    <<: *worker
+    profiles: [integrations]
+    command: [node, services/api/dist/attachment-worker.js]
+    environment:
+      <<: [*database, *queue, *integrations]
+    networks: [infrastructure, egress]
+
+volumes:
+  postgres_data:
+  redis_data:
+networks:
+  frontend:
+    internal: true
+  infrastructure:
+    internal: true
+  edge:
+    driver: bridge
+  egress:
+    driver: bridge
