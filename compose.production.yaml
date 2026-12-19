@@ -49,7 +49,7 @@ x-integrations: &integrations
 
 x-worker: &worker
   <<: *runtime
-  image: worksphere-api:${IMAGE_TAG:?Set an immutable release tag}
+  image: ${IMAGE_REGISTRY:-}worksphere-api:${IMAGE_TAG:?Set an immutable release tag}
   build: {context: ., dockerfile: services/api/Dockerfile, target: runtime}
   networks: [infrastructure]
   depends_on:
@@ -65,7 +65,7 @@ x-worker: &worker
 services:
   web:
     <<: *runtime
-    image: worksphere-web:${IMAGE_TAG}
+    image: ${IMAGE_REGISTRY:-}worksphere-web:${IMAGE_TAG}
     build: {context: ., dockerfile: apps/web/Dockerfile}
     environment:
       CORE_API_BASE_URL: http://api:4000
@@ -109,7 +109,7 @@ services:
   migrate:
     profiles: [tools]
     build: {context: ., dockerfile: services/api/Dockerfile, target: migrate}
-    image: worksphere-migrate:${IMAGE_TAG}
+    image: ${IMAGE_REGISTRY:-}worksphere-migrate:${IMAGE_TAG}
     environment:
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set the separate migrator URL}
     networks: [infrastructure]
@@ -165,7 +165,7 @@ services:
 
   analytics:
     <<: *runtime
-    image: worksphere-analytics:${IMAGE_TAG}
+    image: ${IMAGE_REGISTRY:-}worksphere-analytics:${IMAGE_TAG}
     build: {context: ., dockerfile: services/analytics/Dockerfile}
     environment:
       ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET}

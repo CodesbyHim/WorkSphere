@@ -1,5 +1,6 @@
 # Local planning, notes, and confidential material
 /.planning/
+/.release-*
 /docs/reference/
 learning-notes/
 assessment-evidence/

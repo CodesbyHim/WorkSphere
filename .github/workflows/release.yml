@@ -1,0 +1,181 @@
+name: Reviewed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy a new commit or roll back application images to a previously published commit
+        required: true
+        type: choice
+        options: [deploy, rollback]
+      release_sha:
+        description: Full 40-character commit SHA on main
+        required: true
+        type: string
+      integrations_enabled:
+        description: Recreate integration workers on both target hosts
+        required: true
+        type: boolean
+      deploy_production:
+        description: Continue from staging to the approval-gated production environment
+        required: true
+        type: boolean
+      backup_reference:
+        description: Required for a production deployment after an operator verifies a recoverable backup
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worksphere-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify release identity and production prerequisite
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          OPERATION: ${{ inputs.operation }}
+          DEPLOY_PRODUCTION: ${{ inputs.deploy_production }}
+          BACKUP_REFERENCE: ${{ inputs.backup_reference }}
+        run: |
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          if [[ "$DEPLOY_PRODUCTION" == true && "$OPERATION" == deploy ]]; then
+            [[ "$BACKUP_REFERENCE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$ ]]
+          fi
+
+  publish:
+    if: inputs.operation == 'deploy'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: web, file: apps/web/Dockerfile, target: runtime}
+          - {name: api, file: services/api/Dockerfile, target: runtime}
+          - {name: analytics, file: services/analytics/Dockerfile, target: runtime}
+          - {name: migrate, file: services/api/Dockerfile, target: migrate}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build and publish commit-tagged image
+        id: image
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.file }}
+          TARGET: ${{ matrix.target }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          git checkout --detach "$RELEASE_SHA"
+          namespace="${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/$namespace/worksphere-$NAME:$RELEASE_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo 'Commit tag already exists; refusing to replace it.' >&2
+            exit 1
+          fi
+          docker build --target "$TARGET" -f "$DOCKERFILE" -t "$image" .
+          docker push "$image"
+          echo "ref=$image" >> "$GITHUB_OUTPUT"
+      - name: Scan published image without suppressing residual findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.ref }}
+          format: json
+          output: scan.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: false
+          exit-code: '0'
+      - name: Keep report for human release review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-scan-${{ matrix.name }}
+          path: scan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  security_review:
+    if: inputs.operation == 'deploy'
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: release-security
+    steps:
+      - run: echo 'Human review of all image scan reports is required before staging.'
+
+  staging:
+    if: >-
+      ${{ always() && needs.prepare.result == 'success' &&
+      (inputs.operation == 'rollback' ||
+      (needs.publish.result == 'success' && needs.security_review.result == 'success')) }}
+    needs: [prepare, publish, security_review]
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy or rehearse rollback in staging
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          INTEGRATIONS: ${{ inputs.integrations_enabled }}
+          OPERATION: ${{ inputs.operation }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_USER" && -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          chmod 600 "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- staging $RELEASE_SHA $INTEGRATIONS $OPERATION" \
+            < infra/release-host.sh
+
+  production:
+    if: inputs.deploy_production && needs.staging.result == 'success'
+    needs: staging
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy reviewed release or roll back application images
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          INTEGRATIONS: ${{ inputs.integrations_enabled }}
+          OPERATION: ${{ inputs.operation }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_USER" && -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          chmod 600 "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- production $RELEASE_SHA $INTEGRATIONS $OPERATION" \
+            < infra/release-host.sh
