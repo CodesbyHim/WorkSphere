@@ -13,6 +13,9 @@ test("two tabs share one refresh rotation and logout invalidates both", async ({
     await second.goto("/api/workspace");
     await expect(second.getByRole("button", { name: "Sign out" })).toBeVisible();
 
+    // Stop workspace requests before expiring the shared cookie. Otherwise a
+    // background refresh can rotate it just as goto unloads its response owner.
+    await Promise.all([first.goto("about:blank"), second.goto("about:blank")]);
     await context.clearCookies({ name: "ws_access" });
     const refreshes: number[] = [];
     for (const page of [first, second]) page.on("response", response => {

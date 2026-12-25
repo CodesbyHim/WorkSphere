@@ -209,6 +209,8 @@ test("authentication: protected routes, invalid login, restoration, actual refre
   await login(page, "cobalt-owner");
   await page.reload();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  // Stop workspace requests before expiring the cookie and starting restoration.
+  await page.goto("about:blank");
   // Remove only the access cookie to exercise real refresh with a valid refresh cookie.
   await context.clearCookies({ name: "ws_access" });
   const refreshed = page.waitForResponse(r => r.url().endsWith("/auth/refresh"));
