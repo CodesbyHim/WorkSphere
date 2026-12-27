@@ -1,5 +1,6 @@
 # Applies to builds with the repository root as their context.
 .git
+.release-*
 .github
 .agents
 .codex

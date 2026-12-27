@@ -49,7 +49,7 @@ x-integrations: &integrations
 
 x-worker: &worker
   <<: *runtime
-  image: ${IMAGE_REGISTRY:-}worksphere-api:${IMAGE_TAG:?Set an immutable release tag}
+  image: ${API_IMAGE:-${IMAGE_REGISTRY:-}worksphere-api:${IMAGE_TAG:?Set an immutable release tag}}
   build: {context: ., dockerfile: services/api/Dockerfile, target: runtime}
   networks: [infrastructure]
   depends_on:
@@ -65,7 +65,7 @@ x-worker: &worker
 services:
   web:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-}worksphere-web:${IMAGE_TAG}
+    image: ${WEB_IMAGE:-${IMAGE_REGISTRY:-}worksphere-web:${IMAGE_TAG:?Set an immutable release tag}}
     build: {context: ., dockerfile: apps/web/Dockerfile}
     environment:
       CORE_API_BASE_URL: http://api:4000
@@ -109,9 +109,10 @@ services:
   migrate:
     profiles: [tools]
     build: {context: ., dockerfile: services/api/Dockerfile, target: migrate}
-    image: ${IMAGE_REGISTRY:-}worksphere-migrate:${IMAGE_TAG}
+    image: ${MIGRATE_IMAGE:-${IMAGE_REGISTRY:-}worksphere-migrate:${IMAGE_TAG:?Set an immutable release tag}}
     environment:
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?Set the separate migrator URL}
+      POSTGRES_DB: ${POSTGRES_DB}
     networks: [infrastructure]
     restart: "no"
     depends_on:
@@ -165,7 +166,7 @@ services:
 
   analytics:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-}worksphere-analytics:${IMAGE_TAG}
+    image: ${ANALYTICS_IMAGE:-${IMAGE_REGISTRY:-}worksphere-analytics:${IMAGE_TAG:?Set an immutable release tag}}
     build: {context: ., dockerfile: services/analytics/Dockerfile}
     environment:
       ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET}

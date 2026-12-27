@@ -65,6 +65,10 @@ docker compose --env-file .env.production -p worksphere-production -f compose.pr
    The script uses the existing explicit application grants, permits no schema creation,
    and grants no superuser, migration or recovery-operator membership. For a later
    migration adding tables, review/update grants before deploying the new application.
+   The reviewed release script checks actual runtime privileges after migrations and
+   stops before application recreation if required grants are missing or excessive.
+   It does not automatically grant new privileges. See the
+   [release procedure](release-pipeline.md) for digest bundles and recovery.
 
 ```sh
 # POSTGRES_RUNTIME_PASSWORD must already be exported securely in this shell.
@@ -125,7 +129,11 @@ S3 credentials to Next.js build arguments or browser variables.
 Enable `INTEGRATIONS_ENABLED=true`, `EMAIL_PROVIDER=resend`,
 `INVITATION_VERIFICATION_MODE=email` and hosted storage together, then start with
 `--profile integrations`. That profile starts email, webhook and attachment workers;
-all core workers/schedulers start by default. Integration workers intentionally fail
+all core workers/schedulers start by default. In the reviewed release workflow,
+`integrations_enabled=false` explicitly stops any previously running optional
+workers and overrides the API toggle without removing persistent data. Omitting a
+Compose profile in manual commands alone does not stop existing workers.
+Integration workers intentionally fail
 configuration validation if their provider is disabled. See existing integration
 architecture/runbooks for verified provider behavior. Public documentation:
 [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)
