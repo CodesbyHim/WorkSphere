@@ -13,13 +13,21 @@ on:
         required: true
         type: string
       integrations_enabled:
-        description: Recreate integration workers on both target hosts
+        description: Enable integration workers; false stops existing optional workers
         required: true
         type: boolean
       deploy_production:
         description: Continue from staging to the approval-gated production environment
         required: true
         type: boolean
+      schema_compatible:
+        description: Operator confirms migrations support running applications, or rollback supports the applied schema
+        required: true
+        type: boolean
+      rollback_run_id:
+        description: Successful original deployment run containing the previous release bundle (rollback only)
+        required: false
+        type: string
       backup_reference:
         description: Required for a production deployment after an operator verifies a recoverable backup
         required: false
@@ -27,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: worksphere-release
@@ -36,13 +45,19 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ci_run: ${{ steps.identity.outputs.ci_run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify release identity and production prerequisite
+        id: identity
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCHEMA_COMPATIBLE: ${{ inputs.schema_compatible }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           OPERATION: ${{ inputs.operation }}
           DEPLOY_PRODUCTION: ${{ inputs.deploy_production }}
@@ -50,7 +65,10 @@ jobs:
         run: |
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main
-          if [[ "$DEPLOY_PRODUCTION" == true && "$OPERATION" == deploy ]]; then
+          [[ "$SCHEMA_COMPATIBLE" == true ]]
+          ci_run=$(python3 infra/release.py ci "$RELEASE_SHA")
+          echo "ci_run=$ci_run" >> "$GITHUB_OUTPUT"
+          if [[ "$DEPLOY_PRODUCTION" == true ]]; then
             [[ "$BACKUP_REFERENCE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$ ]]
           fi
 
@@ -85,59 +103,131 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          cp infra/release.py "$RUNNER_TEMP/release.py"
           git checkout --detach "$RELEASE_SHA"
           namespace="${GITHUB_REPOSITORY,,}"
           image="ghcr.io/$namespace/worksphere-$NAME:$RELEASE_SHA"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker manifest inspect "$image" >/dev/null 2>&1; then
-            echo 'Commit tag already exists; refusing to replace it.' >&2
-            exit 1
+          # Resume a partial publication by reusing existing tags, never rebuilding them.
+          ref=$(python3 "$RUNNER_TEMP/release.py" registry "$NAME" "$RELEASE_SHA")
+          if [[ -z "$ref" ]]; then
+            docker build --target "$TARGET" -f "$DOCKERFILE" -t "$image" \
+              --label "org.opencontainers.image.revision=$RELEASE_SHA" .
+            # Recheck after building; another authorized writer may have published meanwhile.
+            ref=$(python3 "$RUNNER_TEMP/release.py" registry "$NAME" "$RELEASE_SHA")
+            if [[ -z "$ref" ]]; then
+              docker push "$image"
+            fi
+            ref=$(python3 "$RUNNER_TEMP/release.py" registry "$NAME" "$RELEASE_SHA")
           fi
-          docker build --target "$TARGET" -f "$DOCKERFILE" -t "$image" .
-          docker push "$image"
-          echo "ref=$image" >> "$GITHUB_OUTPUT"
+          [[ -n "$ref" ]]
+          docker pull "$ref"
+          [[ "$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$RELEASE_SHA" ]]
+          printf '%s\n' "$ref" > "image-$NAME.txt"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          printf '{}\n' > "$RUNNER_TEMP/trivy-release.yaml"
       - name: Scan published image without suppressing residual findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.image.outputs.ref }}
           format: json
-          output: scan.json
-          severity: CRITICAL,HIGH
+          output: scan-${{ matrix.name }}.json
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          scanners: vuln
+          trivyignores: ''
+          trivy-config: ${{ runner.temp }}/trivy-release.yaml
+          ignore-policy: ''
+          limit-severities-for-sarif: false
+          skip-dirs: ''
+          skip-files: ''
+          list-all-pkgs: true
           ignore-unfixed: false
           exit-code: '0'
+        env:
+          TRIVY_IGNOREFILE: /dev/null
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
       - name: Keep report for human release review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-scan-${{ matrix.name }}
-          path: scan.json
+          name: image-evidence-${{ matrix.name }}
+          path: |
+            scan-${{ matrix.name }}.json
+            image-${{ matrix.name }}.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
+
+  evidence:
+    if: ${{ always() && needs.prepare.result == 'success' && (inputs.operation == 'rollback' || needs.publish.result == 'success') }}
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.operation == 'deploy'
+        with:
+          pattern: image-evidence-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: bundle
+      - name: Assemble or retrieve the exact reviewed image bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          OPERATION: ${{ inputs.operation }}
+          PREVIOUS_RUN: ${{ inputs.rollback_run_id }}
+          CI_RUN: ${{ needs.prepare.outputs.ci_run }}
+        run: |
+          if [[ "$OPERATION" == deploy ]]; then
+            python3 infra/release.py bundle bundle "$RELEASE_SHA" "$CI_RUN"
+          else
+            [[ "$PREVIOUS_RUN" =~ ^[1-9][0-9]*$ ]]
+            gh run download "$PREVIOUS_RUN" --repo "$GITHUB_REPOSITORY" --name verified-release --dir bundle
+            python3 infra/release.py rollback "$PREVIOUS_RUN" "$RELEASE_SHA"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 90
 
   security_review:
-    if: inputs.operation == 'deploy'
-    needs: publish
+    if: ${{ !cancelled() && needs.evidence.result == 'success' }}
+    needs: evidence
     runs-on: ubuntu-24.04
     environment: release-security
     steps:
-      - run: echo 'Human review of all image scan reports is required before staging.'
+      - run: echo 'Review all four digest-bound unsuppressed scans; conditional residual acceptance must still apply. Reject missing evidence or new applicable unmitigated findings.'
 
   staging:
-    if: >-
-      ${{ always() && needs.prepare.result == 'success' &&
-      (inputs.operation == 'rollback' ||
-      (needs.publish.result == 'success' && needs.security_review.result == 'success')) }}
-    needs: [prepare, publish, security_review]
+    if: ${{ always() && needs.evidence.result == 'success' && needs.security_review.result == 'success' }}
+    needs: [evidence, security_review]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: staging
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-release
+          digest-mismatch: error
+          path: bundle
+      - name: Validate deployment bundle
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: python3 infra/release.py verify bundle "$RELEASE_SHA"
       - name: Deploy or rehearse rollback in staging
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           INTEGRATIONS: ${{ inputs.integrations_enabled }}
           OPERATION: ${{ inputs.operation }}
+          SCHEMA_COMPATIBLE: ${{ inputs.schema_compatible }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -147,25 +237,37 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
           chmod 600 "$RUNNER_TEMP/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          ssh -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
+          manifest=$(base64 -w0 bundle/release.json)
+          ssh -o ConnectTimeout=15 -o BatchMode=yes -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- staging $RELEASE_SHA $INTEGRATIONS $OPERATION" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- staging $RELEASE_SHA $INTEGRATIONS $OPERATION $manifest $SCHEMA_COMPATIBLE" \
             < infra/release-host.sh
 
   production:
-    if: inputs.deploy_production && needs.staging.result == 'success'
+    if: ${{ !cancelled() && inputs.deploy_production && needs.staging.result == 'success' }}
     needs: staging
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-release
+          digest-mismatch: error
+          path: bundle
+      - name: Validate deployment bundle
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: python3 infra/release.py verify bundle "$RELEASE_SHA"
       - name: Deploy reviewed release or roll back application images
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           INTEGRATIONS: ${{ inputs.integrations_enabled }}
           OPERATION: ${{ inputs.operation }}
+          SCHEMA_COMPATIBLE: ${{ inputs.schema_compatible }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -175,7 +277,8 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
           chmod 600 "$RUNNER_TEMP/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          ssh -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
+          manifest=$(base64 -w0 bundle/release.json)
+          ssh -o ConnectTimeout=15 -o BatchMode=yes -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- production $RELEASE_SHA $INTEGRATIONS $OPERATION" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- production $RELEASE_SHA $INTEGRATIONS $OPERATION $manifest $SCHEMA_COMPATIBLE" \
             < infra/release-host.sh
