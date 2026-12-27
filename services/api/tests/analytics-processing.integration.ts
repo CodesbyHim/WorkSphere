@@ -50,6 +50,7 @@ const workers: Array<{ close(force?: boolean): Promise<void> }> = [];
 const runningWorkers: Promise<void>[] = [];
 const queues: Array<{ close(): Promise<void> }> = [];
 const servers: Server[] = [];
+const ownedJobs: string[] = [];
 vi.setConfig({ testTimeout: 20_000 });
 
 beforeAll(async () => {
@@ -60,6 +61,10 @@ afterEach(async () => {
   await Promise.all(workers.splice(0).map(worker => worker.close(true)));
   await Promise.all(runningWorkers.splice(0));
   await Promise.all(queues.splice(0).map(queue => queue.close()));
+  // A failed assertion must not leave retryable work for the next test's worker.
+  await pool.query(`UPDATE analytics_jobs SET state='failed',lease_token=NULL,lease_until=NULL,
+    completed_at=clock_timestamp(),error_code='TEST_CLEANUP'
+    WHERE id=ANY($1::uuid[]) AND state IN ('pending','dispatched','leased')`, [ownedJobs.splice(0)]);
 });
 afterAll(async () => {
   await Promise.all(workers.map(worker => worker.close()));
@@ -99,6 +104,7 @@ async function fixture(taskCount = 1) {
     RETURNING id,snapshot_date::text AS snapshot_date
   `, [organization.id, project.id]);
   const row = result.rows[0];
+  ownedJobs.push(row.id);
   const payload: AnalyticsPayload = {
     version: 1,
     analyticsJobId: row.id,
@@ -350,6 +356,22 @@ it("retries connection failures with capped backoff and records terminal exhaust
   const services = analyticsServices(baseUrl);
   const bull = new Queue(analyticsQueueName, { connection });
   queues.push(bull);
+  const schedules = new Map<number, { notEarly: boolean; notLate: boolean }>();
+  const fail = services.repository.fail;
+  vi.spyOn(services.repository, "fail").mockImplementation(async (...args) => {
+    const before = await pool.query<{ measured_at: string }>("SELECT clock_timestamp()::text AS measured_at");
+    await fail(...args);
+    if (args[3] >= 8) return;
+    const cap = Math.min(1_000, 100 * 2 ** (args[3] - 1));
+    // Check the persisted schedule against its database-clock observation window,
+    // independent of how late the test process observes the pending state.
+    const scheduled = await pool.query<{ notEarly: boolean; notLate: boolean }>(`
+      SELECT next_attempt_at >= $2::timestamptz + ($3::int * interval '1 millisecond') AS "notEarly",
+        next_attempt_at <= clock_timestamp() + ($3::int * interval '1 millisecond') AS "notLate"
+      FROM analytics_jobs WHERE id=$1
+    `, [f.payload.analyticsJobId, before.rows[0].measured_at, cap]);
+    schedules.set(args[3], scheduled.rows[0]);
+  });
   await services.worker.waitUntilReady();
   expect(await services.dispatcher.tick()).toBe(1);
   const jobId = analyticsJobId(f.payload);
@@ -366,13 +388,8 @@ it("retries connection failures with capped backoff and records terminal exhaust
     });
     if (attempt === 8) break;
 
-    const delay = await pool.query<{ milliseconds: number }>(`
-      SELECT (EXTRACT(EPOCH FROM (next_attempt_at-clock_timestamp()))*1000)::double precision AS milliseconds
-      FROM analytics_jobs WHERE id=$1
-    `, [f.payload.analyticsJobId]);
-    const cap = Math.min(1_000, 100 * 2 ** (attempt - 1));
-    expect(delay.rows[0].milliseconds).toBeGreaterThan(cap - 50);
-    expect(delay.rows[0].milliseconds).toBeLessThanOrEqual(cap);
+    await expect.poll(() => schedules.get(attempt), { timeout: 5_000 })
+      .toEqual({ notEarly: true, notLate: true });
     await expect.poll(async () => {
       const job = await bull.getJob(jobId);
       return job ? job.getState() : "missing";
