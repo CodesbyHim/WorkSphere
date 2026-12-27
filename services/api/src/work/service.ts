@@ -1,11 +1,16 @@
-import { insertMilestone, updateMilestoneRow, compareAndUpdateTask } from "./repository.js";
-import { taskSummary, findScopedTask, findScopedTaskId, milestoneDirectory, findScopedMilestone, findScopedMilestoneId, findProjectTask, requireScopedTask } from "./repository.js";
+import {
+  compareAndUpdateTask, findAssigneeWorkflowRule, findEligibleTaskAssignee, findProjectTask, findScopedMilestone,
+  findScopedMilestoneId, findScopedTask, findScopedTaskId, findScopedTaskParent, insertMilestone, insertTask,
+  insertTaskActivity, listTasks, milestoneDirectory, requireScopedTask, taskCreationTime, taskSummary, updateMilestoneRow,
+} from "./repository.js";
 import type { Prisma, PrismaClient, TaskPriority, TaskStatus } from "../generated/prisma/client.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
 import { authorizeProjectAccess } from "../authorization/project.js";
 import type { Invalidation } from "../realtime/transport.js";
 import { ProjectError } from "../projects/errors.js";
-import { listTasks } from "./repository.js";
+import { insertAuditEvent } from "../audit/repository.js";
+import { lockActiveOrganization } from "../organizations/repository.js";
+import { insertNotificationTarget, insertOutboxEvent } from "../outbox/write-repository.js";
 import type { TaskFilters } from "./repository.js";
 export type { TaskFilters } from "./repository.js";
 
@@ -21,8 +26,7 @@ export type TaskChanges = { title?:string; description?:string; status?:TaskStat
 const conflict = () => new ProjectError(409, "CONFLICT", "Task has changed. Reload it and reconcile your draft.");
 export function createWorkService(db: PrismaClient, publish?: (event: Invalidation) => void) {
   async function lockOrganization(tx: Prisma.TransactionClient, org: string) {
-    const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM organizations WHERE id=${org}::uuid AND archived_at IS NULL FOR UPDATE`;
-    if (!rows.length) throw missing();
+    if (!await lockActiveOrganization(tx, org)) throw missing();
   }
   async function writeAccess(tx: Db, user:string, org:string, project:string) {
     const { membership, project: found } = await authorizeProjectAccess(tx,user,org,project,"write");
@@ -40,16 +44,14 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
     return {membership,task};
   }
   async function requireEligibleAssignee(tx:Prisma.TransactionClient,org:string,project:string,memberId:string) {
-    const eligible=await tx.projectMembership.findFirst({
-      where:{organizationId:org,projectId:project,memberId,endedAt:null,
-        member:{removedAt:null,role:{in:["owner","manager","member"]},user:{disabledAt:null}}},
-      select:{memberId:true},
-    });
+    const eligible=await findEligibleTaskAssignee(tx, org, project, memberId);
     if(!eligible)throw new ProjectError(400,"INVALID_BODY","Assignee is not an active eligible project member.");
   }
   async function event(tx:Prisma.TransactionClient, org:string, project:string, taskId:string, actor:string, kind:string, acceptedVersion:number, delta:object) {
-    const activity=await tx.activity.create({data:{organizationId:org,projectId:project,taskId,actorKind:"member",actorMemberId:actor,kind,acceptedVersion,delta}});
-    return tx.outboxEvent.create({data:{organizationId:org,activityId:activity.id,kind,payload:{activityId:activity.id,projectId:project}}});
+    const activity = await insertTaskActivity(tx, { organizationId: org, projectId: project, taskId,
+      actorKind: "member", actorMemberId: actor, kind, acceptedVersion, delta });
+    return insertOutboxEvent(tx, { organizationId: org, activityId: activity.id, kind,
+      payload: { activityId: activity.id, projectId: project } });
   }
   return {
     async listActivity(user:string,org:string,project:string,id:string,cursor:string|undefined,limit:number) {
@@ -72,8 +74,8 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
         await lockOrganization(tx, org);
         const { project: p, membership } = await writeAccess(tx, user, org, project);
         const row = await insertMilestone(tx, org, p.id, title, dueOn);
-        await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
-          requestId, action: "milestone.created", subjectType: "milestone", subjectKey: row.id, detail: { projectId: p.id } } });
+        await insertAuditEvent(tx, { organizationId: org, actorKind: "member", actorMemberId: membership.id,
+          requestId, action: "milestone.created", subjectType: "milestone", subjectKey: row.id, detail: { projectId: p.id } });
         return row;
       });
       publish?.({ version: 1, type: "milestones.changed", organizationId: org, projectId: project });
@@ -96,27 +98,45 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
         const old = await findScopedMilestoneId(tx, org, p, id);
         if (!old) throw missing();
         const row = await updateMilestoneRow(tx, old.id, changes);
-        await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: membership.id,
+        await insertAuditEvent(tx, { organizationId: org, actorKind: "member", actorMemberId: membership.id,
           requestId, action: "milestone.updated", subjectType: "milestone", subjectKey: row.id,
-          detail: { projectId: p.id, changedFields: Object.keys(changes).filter(key => key === "title" || key === "dueOn") } } });
+          detail: { projectId: p.id, changedFields: Object.keys(changes).filter(key => key === "title" || key === "dueOn") } });
         return row;
       });
       publish?.({ version: 1, type: "milestones.changed", organizationId: org, projectId: project });
       return milestone;
     },
-    async createTask(user:string,org:string,project:string,input:{title:string;description:string;status:TaskStatus;priority:TaskPriority;dueOn:Date|null;milestoneId:string|null;assigneeId:string|null;parentId:string|null}) { const initial=await writeAccess(db,user,org,project);const created=await db.$transaction(async tx=>{await lockOrganization(tx,org);
-      await lockMemberAccounts(tx,org,initial.membership.id,input.assigneeId ?? undefined);
-      const {membership,project:p}=await writeAccess(tx,user,org,project);
-      if(input.milestoneId&&!await tx.milestone.findFirst({where:{organizationId:org,projectId:p.id,id:input.milestoneId,archivedAt:null},select:{id:true}}))throw missing();
-      if(input.parentId){const parent=await tx.task.findFirst({where:{organizationId:org,projectId:p.id,id:input.parentId,archivedAt:null},select:{id:true,parentId:true}});if(!parent)throw missing();if(parent.parentId)throw new ProjectError(400,"INVALID_BODY","Subtasks cannot have subtasks.");}
-      if(input.assigneeId)await requireEligibleAssignee(tx,org,p.id,input.assigneeId);
-      const completedAt=input.status==="DONE"
-        ? (await tx.$queryRaw<{instant:Date}[]>`SELECT clock_timestamp() AS instant`)[0].instant
-        : undefined;
-      const row=await tx.task.create({data:{organizationId:org,projectId:p.id,title:input.title,description:input.description,status:input.status,priority:input.priority,dueOn:input.dueOn,milestoneId:input.milestoneId,assigneeId:input.assigneeId,parentId:input.parentId,
-        ...(completedAt?{createdAt:completedAt,updatedAt:completedAt,completedAt}: {})},select:taskSummary});
-      await event(tx,org,p.id,row.id,membership.id,"task.created",row.version,{taskId:row.id,parentId:row.parentId,milestoneId:row.milestoneId,assigneeId:row.assigneeId,status:row.status,priority:row.priority});return row;
-    }); publish?.({version:1,type:"tasks.changed",organizationId:org,projectId:project,taskId:created.id});return created; },
+    async createTask(user: string, org: string, project: string, input: {
+      title: string; description: string; status: TaskStatus; priority: TaskPriority; dueOn: Date | null;
+      milestoneId: string | null; assigneeId: string | null; parentId: string | null;
+    }) {
+      const initial = await writeAccess(db, user, org, project);
+      const created = await db.$transaction(async tx => {
+        await lockOrganization(tx, org);
+        await lockMemberAccounts(tx, org, initial.membership.id, input.assigneeId ?? undefined);
+        const { membership, project: p } = await writeAccess(tx, user, org, project);
+        if (input.milestoneId && !await findScopedMilestoneId(tx, org, p, input.milestoneId)) throw missing();
+        if (input.parentId) {
+          const parent = await findScopedTaskParent(tx, org, p.id, input.parentId);
+          if (!parent) throw missing();
+          if (parent.parentId) throw new ProjectError(400, "INVALID_BODY", "Subtasks cannot have subtasks.");
+        }
+        if (input.assigneeId) await requireEligibleAssignee(tx, org, p.id, input.assigneeId);
+        const completedAt = input.status === "DONE" ? await taskCreationTime(tx) : undefined;
+        const row = await insertTask(tx, {
+          organizationId: org, projectId: p.id, title: input.title, description: input.description, status: input.status,
+          priority: input.priority, dueOn: input.dueOn, milestoneId: input.milestoneId, assigneeId: input.assigneeId,
+          parentId: input.parentId, ...(completedAt ? { createdAt: completedAt, updatedAt: completedAt, completedAt } : {}),
+        });
+        await event(tx, org, p.id, row.id, membership.id, "task.created", row.version, {
+          taskId: row.id, parentId: row.parentId, milestoneId: row.milestoneId, assigneeId: row.assigneeId,
+          status: row.status, priority: row.priority,
+        });
+        return row;
+      });
+      publish?.({ version: 1, type: "tasks.changed", organizationId: org, projectId: project, taskId: created.id });
+      return created;
+    },
     async listTasks(user: string, org: string, project: string, after: string | undefined, limit: number, filters: TaskFilters) {
       const { project: p } = await readAccess(db, user, org, project);
       return listTasks(db, { organizationId: org, projectId: p.id, after, limit, filters, select: taskSummary });
@@ -138,7 +158,8 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       await readAccess(tx, user, org, project);
       if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw new ProjectError(400,"INVALID_BODY","Request body is invalid.");
       if(old.version!==expectedVersion)throw conflict();
-      if(changes.milestoneId && changes.milestoneId!==old.milestoneId && !await tx.milestone.findFirst({where:{organizationId:org,projectId:project,id:changes.milestoneId,archivedAt:null},select:{id:true}}))throw missing();
+      if (changes.milestoneId && changes.milestoneId !== old.milestoneId &&
+        !await findScopedMilestoneId(tx, org, { id: project }, changes.milestoneId)) throw missing();
       const reopening=old.status==="DONE" && changes.status!==undefined && changes.status!=="DONE";
       const assignee=changes.assigneeId===undefined?old.assigneeId:changes.assigneeId;
       if(assignee && (reopening || assignee!==old.assigneeId))await requireEligibleAssignee(tx,org,project,assignee);
@@ -153,10 +174,10 @@ export function createWorkService(db: PrismaClient, publish?: (event: Invalidati
       const row=await requireScopedTask(tx, org, project, id);
       const source=await event(tx,org,project,id,membership.id,"task.updated",row.version,delta);
       if(old.status!==row.status && row.assigneeId){
-        const matching=await tx.workflowRule.findFirst({where:{organizationId:org,projectId:project,fromStatus:old.status,toStatus:row.status,enabled:true,recipientPolicy:"assignee"},select:{id:true}});
+        const matching = await findAssigneeWorkflowRule(tx, org, project, old.status, row.status);
         if(matching){
-          const eligible=await tx.projectMembership.findFirst({where:{organizationId:org,projectId:project,memberId:row.assigneeId,endedAt:null,member:{removedAt:null,role:{in:["owner","manager","member"]},user:{disabledAt:null}}},select:{memberId:true}});
-          if(eligible)await tx.notificationTarget.create({data:{organizationId:org,sourceEventId:source.id,recipientId:eligible.memberId}});
+          const eligible = await findEligibleTaskAssignee(tx, org, project, row.assigneeId);
+          if (eligible) await insertNotificationTarget(tx, { organizationId: org, sourceEventId: source.id, recipientId: eligible.memberId });
         }
       }
       return row;

@@ -1,9 +1,22 @@
-import { organizationFields, callerFields, findActiveOrganization, organizationDirectory, organizationWithMembership } from "./repository.js";
+import {
+  callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
+  findMemberForReview, findOrganizationActor, findOrganizationMembership, findOtherEnabledOwner, findPendingInvitation,
+  findScopedInvitation, insertInvitation, insertOrganization, insertOrganizationMember, invitationDatabaseTime,
+  invitationFields, lockActiveOrganization, lockInvitationAccounts, lockInvitationRow, markMemberRemoved,
+  organizationDirectory, organizationFields, organizationWithMembership, readLockedInvitation, restoreOrganizationMember,
+  retireInvitation, revokeInvitation, revokeSponsorInvitations, updateFormerOwnerRole, updateMemberRole,
+  type Invitation,
+} from "./repository.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import type { OrganizationRole } from "../authorization/policy.js";
+import { insertAuditEvent, insertAuditEvents } from "../audit/repository.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
 import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../identity/password.js";
 import { normalizeEmail } from "../identity/email.js";
+import {
+  findCurrentPasswordHash, findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveTransferSession,
+  lockEnabledAccount,
+} from "../identity/identity.repository.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
 import { createProjectService } from "../projects/service.js";
 import type { MemberReview } from "./membership-contract.js";
@@ -11,6 +24,10 @@ import { isInvitableRole } from "./invitation-contract.js";
 import { randomUUID } from "node:crypto";
 import type { IntegrationEnvironment } from "../config/integrations.js";
 import { encryptInvitationToken } from "../email/secrets.js";
+import {
+  deleteInvitationDeliverySecret, deleteRevokedInvitationSecrets, insertInvitationDelivery, insertInvitationDeliverySecret,
+} from "../email/invitation-repository.js";
+import { insertOutboxEvent } from "../outbox/write-repository.js";
 
 type Db = Prisma.TransactionClient;
 export class DomainError extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); } }
@@ -21,16 +38,10 @@ const slugify = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"
 
 
 const invitationLifetimeMs = 24 * 60 * 60 * 1000;
-const invitationFields = {
-  id: true, organizationId: true, normalizedEmail: true, offeredRole: true, state: true,
-  createdAt: true, expiresAt: true, resolvedAt: true, verificationMode: true,
-  inviter: { select: { id: true, role: true, removedAt: true, user: { select: { displayName: true, disabledAt: true } } } },
-} satisfies Prisma.InvitationSelect;
 const invitationDirectoryFields = {
   ...invitationFields,
   emailDeliveries: { select: { state: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 1 },
 } satisfies Prisma.InvitationSelect;
-type Invitation = Prisma.InvitationGetPayload<{ select: typeof invitationFields }>;
 
 function emailDeliveryStatus(state?: string) {
   if (!state) return null;
@@ -64,82 +75,57 @@ const reviewedConflict = () => new DomainError(409, "STALE_MEMBERSHIP", "Members
 type TransferReview = { actorMembershipId: string; actor: MemberReview; target: MemberReview };
 type MemberFilters = { cursor?: string; limit: number; search: string; role?: OrganizationRole };
 
-export function createOrganizationService(db: Db, integrations?: IntegrationEnvironment) {
+export function createOrganizationService(db: PrismaClient, integrations?: IntegrationEnvironment) {
   const emailInvitations = integrations?.INVITATION_VERIFICATION_MODE === "email";
-  const projects = createProjectService(db as PrismaClient);
+  const projects = createProjectService(db);
   async function actor(tx: PrismaClient | Db, userId: string, organizationId: string, ownersOnly = true) {
     const org = await findActiveOrganization(tx, organizationId);
     if (!org) throw missing();
-    const member = await tx.membership.findFirst({ where: { organizationId, userId, removedAt: null, user: { disabledAt: null } } });
+    const member = await findOrganizationActor(tx, organizationId, userId);
     if (!member) throw missing();
     if (ownersOnly && member.role !== "owner") throw denied();
     return member;
   }
   async function lock(tx: Db, organizationId: string) {
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM organizations WHERE id = ${organizationId}::uuid AND archived_at IS NULL FOR UPDATE`;
-    if (!rows.length) throw missing();
+    if (!await lockActiveOrganization(tx, organizationId)) throw missing();
   }
   async function audit(tx: Db, orgId: string | null, memberId: string | null, userId: string, reqId: string, action: string, type: string, key: string | null, detail: object = {}) {
-    await tx.auditEvent.create({ data: { organizationId: orgId, actorKind: memberId ? "member" : "user", actorMemberId: memberId,
-      actorUserId: memberId ? null : userId, requestId: reqId, action, subjectType: type, subjectKey: key, detail } });
+    await insertAuditEvent(tx, { organizationId: orgId, actorKind: memberId ? "member" : "user", actorMemberId: memberId,
+      actorUserId: memberId ? null : userId, requestId: reqId, action, subjectType: type, subjectKey: key, detail });
   }
   async function reviewedTarget(tx: Db, id: string, memberId: string, expected: MemberReview) {
-    const target = await tx.membership.findFirst({
-      where: { id: memberId, organizationId: id, removedAt: null },
-      include: { user: { select: { disabledAt: true } } },
-    });
+    const target = await findMemberForReview(tx, id, memberId);
     if (!target) throw missing();
     if (target.role !== expected.role || target.joinedAt.toISOString() !== expected.joinedAt ||
         (target.user.disabledAt === null) !== expected.enabled) throw reviewedConflict();
     return target;
   }
   async function revokeSponsorship(tx: Db, organizationId: string, inviterId: string, actorId: string, requestId: string) {
-    const revoked = await tx.invitation.updateManyAndReturn({
-      where: { organizationId, inviterId, state: "pending" },
-      data: { state: "revoked", resolvedAt: new Date() },
-      select: { id: true },
-    });
-    if (revoked.length) await tx.auditEvent.createMany({ data: revoked.map(({ id }) => ({
+    const revoked = await revokeSponsorInvitations(tx, organizationId, inviterId, new Date());
+    if (revoked.length) await insertAuditEvents(tx, revoked.map(({ id }) => ({
       organizationId, actorKind: "member", actorMemberId: actorId, requestId,
       action: "invitation.revoked", subjectType: "invitation", subjectKey: id, detail: { reason: "sponsor_authority_lost" },
-    })) });
-    await tx.invitationDeliverySecret.deleteMany({ where: { organizationId, invitationId: { in: revoked.map(row => row.id) } } });
-  }
-  async function databaseTime(tx: Db) {
-    const [row] = await tx.$queryRaw<{ now: Date }[]>`SELECT date_trunc('milliseconds', clock_timestamp()) AS now`;
-    return row.now;
-  }
-  async function lockInvitationAccounts(tx: Db, sponsorId: string, recipientId?: string) {
-    // The organization lock stabilizes membership. Share-lock account rows to stabilize
-    // canonical email and disabled status, in the same order as membership administration.
-    await tx.$queryRaw`SELECT u.id FROM users u
-      WHERE u.id = ${recipientId ?? null}::uuid OR u.id = (SELECT user_id FROM memberships WHERE id = ${sponsorId}::uuid)
-      ORDER BY u.id FOR SHARE`;
+    })));
+    await deleteRevokedInvitationSecrets(tx, organizationId, revoked.map(row => row.id));
   }
   async function lockInvitation(tx: Db, offer: Invitation, recipientId?: string) {
     await lock(tx, offer.organizationId);
+    // Share-lock the accounts in user ID order before locking and rereading the invitation.
     await lockInvitationAccounts(tx, offer.inviter.id, recipientId);
-    await tx.$queryRaw`SELECT id FROM invitations
-      WHERE id = ${offer.id}::uuid AND organization_id = ${offer.organizationId}::uuid FOR UPDATE`;
-    return tx.invitation.findUnique({ where: { id: offer.id }, select: invitationFields });
+    await lockInvitationRow(tx, offer.organizationId, offer.id);
+    return readLockedInvitation(tx, offer.id);
   }
   async function redeem(tx: Db, offer: Invitation, userId: string, reqId: string) {
     const { organizationId, offeredRole } = offer;
-    const prior = await tx.membership.findUnique({ where: { organizationId_userId: { organizationId, userId } } });
+    const prior = await findOrganizationMembership(tx, organizationId, userId);
     if (prior?.removedAt === null) throw conflict("You are already an active member.");
     const member = prior
-      ? await tx.membership.update({ where: { id: prior.id }, data: { role: offeredRole, removedAt: null, joinedAt: await databaseTime(tx) } })
-      : await tx.membership.create({ data: { organizationId, userId, role: offeredRole } });
+      ? await restoreOrganizationMember(tx, prior.id, offeredRole, await invitationDatabaseTime(tx))
+      : await insertOrganizationMember(tx, organizationId, userId, offeredRole);
     // A write may wait on another transaction. Check expiry again at consumption.
-    const consumed = await tx.$executeRaw`
-      WITH instant AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS observed_at)
-      UPDATE invitations
-      SET state = 'accepted', accepted_member_id = ${member.id}::uuid, resolved_at = instant.observed_at
-      FROM instant
-      WHERE invitations.id = ${offer.id}::uuid AND organization_id = ${organizationId}::uuid
-        AND state = 'pending' AND expires_at > instant.observed_at`;
+    const consumed = await consumePendingInvitation(tx, organizationId, offer.id, member.id);
     if (!consumed) throw unavailableInvitation();
-    await tx.invitationDeliverySecret.deleteMany({ where: { organizationId, invitationId: offer.id } });
+    await deleteInvitationDeliverySecret(tx, organizationId, offer.id);
     await audit(tx, organizationId, member.id, userId, reqId, "invitation.accepted", "invitation", offer.id, {
       role: offeredRole, restored: Boolean(prior),
     });
@@ -150,11 +136,9 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       const slug = slugify(name);
       if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization name is invalid.");
       try { return await db.$transaction(async tx => {
-        const enabled = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users
-          WHERE id = ${userId}::uuid AND disabled_at IS NULL FOR SHARE`;
-        if (!enabled.length) throw missing();
-        const org = await tx.organization.create({ data: { name: name.trim(), slug } });
-        const member = await tx.membership.create({ data: { organizationId: org.id, userId, role: "owner" } });
+        if (!await lockEnabledAccount(tx, userId)) throw missing();
+        const org = await insertOrganization(tx, name.trim(), slug);
+        const member = await insertOrganizationMember(tx, org.id, userId, "owner");
         await audit(tx, org.id, member.id, userId, reqId, "organization.created", "organization", org.id, { name: org.name, slug });
         return org;
       }); } catch (e) { if ((e as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use."); throw e; }
@@ -212,7 +196,7 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
         if (role === "owner") throw conflict("Use ownership transfer to grant the owner role.");
         if (a.id === target.id) throw conflict("Use ownership transfer before changing your owner role.");
         if (role === target.role) return { id: target.id, role: target.role, joinedAt: target.joinedAt };
-        const updated = await tx.membership.update({ where: { id: target.id }, data: { role }, select: callerFields });
+        const updated = await updateMemberRole(tx, target.id, role);
         if (target.role === "owner") await revokeSponsorship(tx, id, target.id, a.id, reqId);
         await audit(tx, id, a.id, userId, reqId, "membership.role_changed", "membership", target.id, { from: target.role, to: role }); return updated;
       });
@@ -224,19 +208,18 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
         await lockMemberAccounts(tx, id, initial.id, memberId, initial.id === memberId);
         const a = await actor(tx, userId, id);
         const target = await reviewedTarget(tx, id, memberId, expected);
-        if (target.role === "owner" && a.id === target.id && !await tx.membership.findFirst({
-          where: { organizationId: id, id: { not: a.id }, role: "owner", removedAt: null, user: { disabledAt: null } },
-          select: { id: true },
-        })) throw conflict("The last active owner cannot be removed.");
+        if (target.role === "owner" && a.id === target.id && !await findOtherEnabledOwner(tx, id, a.id)) {
+          throw conflict("The last active owner cannot be removed.");
+        }
         await projects.endGrantsForMembership(tx, id, target.id, a.id, reqId);
-        await tx.membership.update({ where: { id: target.id }, data: { removedAt: new Date() } });
+        await markMemberRemoved(tx, target.id, new Date());
         if (target.role === "owner") await revokeSponsorship(tx, id, target.id, a.id, reqId);
         await audit(tx, id, a.id, userId, reqId, "membership.removed", "membership", target.id, { role: target.role });
       });
     },
     async transfer(userId: string, sessionId: string, id: string, targetId: string, expected: TransferReview, password: string, reqId: string) {
       await actor(db, userId, id);
-      const credential = await db.user.findUnique({ where: { id: userId }, select: { passwordHash: true, disabledAt: true } });
+      const credential = await findTransferCredential(db, userId);
       try {
         if (!credential || credential.disabledAt || !await verifyPassword(credential.passwordHash, password)) throw credentialFailure();
       } catch (error) {
@@ -247,9 +230,7 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       }
       return db.$transaction(async tx => {
         await lock(tx, id);
-        const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM auth_sessions WHERE id = ${sessionId}::uuid
-          AND user_id = ${userId}::uuid AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`;
-        if (!rows.length) throw credentialFailure();
+        if (!await lockActiveTransferSession(tx, sessionId, userId)) throw credentialFailure();
         const initial = await actor(tx, userId, id);
         await lockMemberAccounts(tx, id, initial.id, targetId);
         const a = await actor(tx, userId, id);
@@ -258,10 +239,10 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
         const target = await reviewedTarget(tx, id, targetId, expected.target);
         if (target.id === a.id) throw conflict("Select another active member.");
         if (target.user.disabledAt) throw missing();
-        const current = await tx.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+        const current = await findCurrentPasswordHash(tx, userId);
         if (current?.passwordHash !== credential.passwordHash) throw credentialFailure();
-        const updated = await tx.membership.update({ where: { id: target.id }, data: { role: "owner" }, select: callerFields });
-        await tx.membership.update({ where: { id: a.id }, data: { role: "manager" } });
+        const updated = await updateMemberRole(tx, target.id, "owner");
+        await updateFormerOwnerRole(tx, a.id, "manager");
         await revokeSponsorship(tx, id, a.id, a.id, reqId);
         await audit(tx, id, a.id, userId, reqId, "organization.ownership_transferred", "membership", target.id, { previousOwner: a.id }); return updated;
       });
@@ -273,7 +254,7 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
           organization: { archivedAt: null, memberships: { some: { userId, role: "owner", removedAt: null, user: { disabledAt: null } } } } },
         orderBy: { id: "asc" }, take: limit + 1, select: invitationDirectoryFields,
       });
-      const now = await databaseTime(db);
+      const now = await invitationDatabaseTime(db);
       return rows.map(row => ({ ...invitationView(row, now),
         emailDeliveryStatus: emailDeliveryStatus(row.emailDeliveries[0]?.state) }));
     },
@@ -290,40 +271,36 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       const invitation = await db.$transaction(async tx => {
         await lock(tx, id);
         const initial = await actor(tx, userId, id);
-        const key = { organizationId: id, normalizedEmail, state: "pending" };
-        const existing = await tx.invitation.findFirst({ where: key, select: invitationFields });
+        const existing = await findPendingInvitation(tx, id, normalizedEmail);
         await lockInvitationAccounts(tx, existing?.inviter.id ?? initial.id, userId);
         const sponsor = await actor(tx, userId, id);
-        if (await tx.membership.findFirst({
-          where: { organizationId: id, removedAt: null, user: { normalizedEmail } }, select: { id: true },
-        })) throw conflict("The recipient already has an active membership.");
-        const now = await databaseTime(tx);
-        const previous = existing && await tx.invitation.findFirst({ where: key, select: invitationFields });
+        if (await findActiveMemberByEmail(tx, id, normalizedEmail)) throw conflict("The recipient already has an active membership.");
+        const now = await invitationDatabaseTime(tx);
+        const previous = existing && await findPendingInvitation(tx, id, normalizedEmail);
         if (previous) {
           const state = invitationState(previous, now);
           if (state === "pending") throw conflict("A pending invitation already exists.");
-          await tx.invitation.update({ where: { id: previous.id }, data: { state, resolvedAt: now } });
-          await tx.invitationDeliverySecret.deleteMany({ where: { organizationId: id, invitationId: previous.id } });
+          await retireInvitation(tx, previous.id, state, now);
+          await deleteInvitationDeliverySecret(tx, id, previous.id);
           if (state === "revoked") await audit(tx, id, sponsor.id, userId, reqId, "invitation.revoked", "invitation",
             previous.id, { reason: "offer_unavailable" });
         }
-        const row = await tx.invitation.create({
-          data: { organizationId: id, normalizedEmail, offeredRole: role, inviterId: sponsor.id,
-            tokenDigest: tokenDigest(token), verificationMode: emailInvitations ? "email" : "legacy",
-            createdAt: now, expiresAt: new Date(now.getTime() + invitationLifetimeMs) },
-          select: invitationFields,
+        const row = await insertInvitation(tx, {
+          organizationId: id, normalizedEmail, offeredRole: role, inviterId: sponsor.id,
+          tokenDigest: tokenDigest(token), verificationMode: emailInvitations ? "email" : "legacy",
+          createdAt: now, expiresAt: new Date(now.getTime() + invitationLifetimeMs),
         });
         await audit(tx, id, sponsor.id, userId, reqId, "invitation.created", "invitation", row.id, { role });
         if (emailInvitations && integrations) {
           const deliveryId = randomUUID();
-          await tx.emailDelivery.create({ data: { id: deliveryId, organizationId: id, invitationId: row.id,
-            provider: integrations.EMAIL_PROVIDER, idempotencyKey: `invitation-${deliveryId}`, createdAt: now } });
-          await tx.invitationDeliverySecret.create({ data: {
+          await insertInvitationDelivery(tx, { id: deliveryId, organizationId: id, invitationId: row.id,
+            provider: integrations.EMAIL_PROVIDER, idempotencyKey: `invitation-${deliveryId}`, createdAt: now });
+          await insertInvitationDeliverySecret(tx, {
             organizationId: id, invitationId: row.id, deliveryId, createdAt: now, expiresAt: row.expiresAt,
             ...encryptInvitationToken(integrations, { organizationId: id, invitationId: row.id, deliveryId }, token),
-          } });
-          await tx.outboxEvent.create({ data: { organizationId: id, emailDeliveryId: deliveryId,
-            kind: "email.delivery_requested", payloadVersion: 1, payload: { deliveryId } } });
+          });
+          await insertOutboxEvent(tx, { organizationId: id, emailDeliveryId: deliveryId,
+            kind: "email.delivery_requested", payloadVersion: 1, payload: { deliveryId } });
         }
         return invitationView(row, now);
       });
@@ -335,24 +312,24 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
         const initial = await actor(tx, userId, id);
         await lockMemberAccounts(tx, id, initial.id, initial.id);
         const sponsor = await actor(tx, userId, id);
-        const row = await tx.invitation.findFirst({ where: { id: inviteId, organizationId: id }, select: invitationFields });
+        const row = await findScopedInvitation(tx, id, inviteId);
         if (!row) throw missing();
-        const now = await databaseTime(tx);
+        const now = await invitationDatabaseTime(tx);
         if (row.state !== "pending" || row.expiresAt <= now) throw unavailableInvitation();
-        const out = await tx.invitation.update({ where: { id: row.id }, data: { state: "revoked", resolvedAt: now }, select: { id: true, state: true } });
-        await tx.invitationDeliverySecret.deleteMany({ where: { organizationId: id, invitationId: row.id } });
+        const out = await revokeInvitation(tx, row.id, now);
+        await deleteInvitationDeliverySecret(tx, id, row.id);
         await audit(tx, id, sponsor.id, userId, reqId, "invitation.revoked", "invitation", row.id);
         return out;
       });
     },
     async accept(userId: string, inviteToken: string, reqId: string) {
-      const offer = await db.invitation.findUnique({ where: { tokenDigest: tokenDigest(inviteToken) }, select: invitationFields });
+      const offer = await findInvitationByDigest(db, tokenDigest(inviteToken));
       if (!offer) throw missing();
       return db.$transaction(async tx => {
         const locked = await lockInvitation(tx, offer, userId);
-        const user = await tx.user.findFirst({ where: { id: userId, disabledAt: null }, select: { normalizedEmail: true } });
+        const user = await findEnabledAccountEmail(tx, userId);
         if (!locked || !user || user.normalizedEmail !== locked.normalizedEmail) throw missing();
-        if (invitationState(locked, await databaseTime(tx)) !== "pending") throw unavailableInvitation();
+        if (invitationState(locked, await invitationDatabaseTime(tx)) !== "pending") throw unavailableInvitation();
         return redeem(tx, locked, userId, reqId);
       });
     },
@@ -360,8 +337,8 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       checkHashLimit: (email: string) => Promise<void>, allowLegacy = false) {
       const eligible = (row: Invitation) => row.verificationMode === "email" ||
         (allowLegacy && integrations?.NODE_ENV !== "production");
-      const offer = await db.invitation.findUnique({ where: { tokenDigest: tokenDigest(input.token) }, select: invitationFields });
-      if (!offer || !eligible(offer) || invitationState(offer, await databaseTime(db)) !== "pending") throw provisioningUnavailable();
+      const offer = await findInvitationByDigest(db, tokenDigest(input.token));
+      if (!offer || !eligible(offer) || invitationState(offer, await invitationDatabaseTime(db)) !== "pending") throw provisioningUnavailable();
       await checkHashLimit(offer.normalizedEmail);
       let passwordHash: string;
       try { passwordHash = await hashPassword(input.password); }
@@ -374,13 +351,10 @@ export function createOrganizationService(db: Db, integrations?: IntegrationEnvi
       try {
         return await db.$transaction(async tx => {
           const locked = await lockInvitation(tx, offer);
-          if (!locked || !eligible(locked) || invitationState(locked, await databaseTime(tx)) !== "pending") throw provisioningUnavailable();
+          if (!locked || !eligible(locked) || invitationState(locked, await invitationDatabaseTime(tx)) !== "pending") throw provisioningUnavailable();
           // PostgreSQL resolves concurrent inserts across organizations. Existing accounts,
           // including disabled accounts, are never updated by this insert.
-          const [user] = await tx.user.createManyAndReturn({
-            data: [{ normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash }],
-            select: { id: true }, skipDuplicates: true,
-          });
+          const [user] = await insertInvitedAccount(tx, { normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash });
           if (!user) throw provisioningUnavailable();
           const membership = await redeem(tx, locked, user.id, reqId);
           await audit(tx, null, null, user.id, reqId, "user.created", "user", user.id,

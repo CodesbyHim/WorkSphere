@@ -1,9 +1,17 @@
-import { teamFields, personFields, findScopedTeam, findScopedTeamId, findScopedProject } from "./repository.js";
+import {
+  deleteMemberRosterEntries, deleteReviewedTeamMember, endMemberActiveGrants, endReviewedProjectGrant,
+  findActiveTargetMember, findMemberActiveGrants, findProjectActor, findProjectGrant, findScopedProject, findScopedTeam,
+  findScopedTeamId, findTeamMember, insertProject, insertProjectGrant, insertTeamMember, personFields, restoreProjectGrant, teamFields,
+} from "./repository.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
+import { insertAuditEvent } from "../audit/repository.js";
 import { hasOrganizationPermission } from "../authorization/policy.js";
 import { lockMemberAccounts } from "../authorization/organization.js";
 import { authorizeProjectAccess } from "../authorization/project.js";
 import { ProjectError } from "./errors.js";
+import { lockActiveOrganization } from "../organizations/repository.js";
+import { insertOutboxEvent } from "../outbox/write-repository.js";
+import { clearTaskAssignment, findOpenAssignedTasks, insertTaskActivity } from "../work/repository.js";
 
 type DirectoryPage = { after?: string; limit: number; search: string };
 
@@ -30,11 +38,10 @@ const key = (v: string) => v.trim().toUpperCase();
 
 export function createProjectService(db: PrismaClient) {
   async function lock(tx: Prisma.TransactionClient, org: string) {
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM organizations WHERE id=${org}::uuid AND archived_at IS NULL FOR UPDATE`;
-    if (!rows.length) throw missing();
+    if (!await lockActiveOrganization(tx, org)) throw missing();
   }
   async function actor(tx: Db, user: string, org: string, permission?: "teams.manage" | "projects.create" | "projects.archive" | "project_grants.manage") {
-    const m = await tx.membership.findFirst({ where: { organizationId: org, userId: user, removedAt: null, organization: { archivedAt: null }, user: { disabledAt: null } }, select: { id: true, role: true } });
+    const m = await findProjectActor(tx, org, user);
     if (!m) throw missing(); if (permission && !hasOrganizationPermission(m.role, permission)) throw denied(); return m;
   }
   async function lockedActor(tx: Prisma.TransactionClient, user: string, org: string, targetId?: string,
@@ -58,11 +65,19 @@ export function createProjectService(db: PrismaClient) {
     if (!p) throw missing(); return p;
   }
   async function audit(tx: Prisma.TransactionClient, org: string, member: string, user: string, req: string, action: string, type: string, id: string, detail: object = {}) {
-    await tx.auditEvent.create({ data: { organizationId: org, actorKind: "member", actorMemberId: member, actorUserId: null, requestId: req, action, subjectType: type, subjectKey: id, detail } });
+    await insertAuditEvent(tx, { organizationId: org, actorKind: "member", actorMemberId: member, actorUserId: null,
+      requestId: req, action, subjectType: type, subjectKey: id, detail });
   }
-  async function unassignOpenTasks(tx:Prisma.TransactionClient,org:string,projectId:string,memberId:string,actorMemberId:string) {
-    const tasks=await tx.task.findMany({where:{organizationId:org,projectId,assigneeId:memberId,completedAt:null,archivedAt:null},select:{id:true,version:true}});
-    for(const task of tasks){const version=task.version+1;await tx.task.update({where:{id:task.id},data:{assigneeId:null,version,updatedAt:new Date()}});const activity=await tx.activity.create({data:{organizationId:org,projectId,taskId:task.id,actorKind:"member",actorMemberId,kind:"task.assignment_revoked",acceptedVersion:version,delta:{assigneeId:{old:memberId,new:null}}}});await tx.outboxEvent.create({data:{organizationId:org,activityId:activity.id,kind:"task.assignment_revoked",payload:{taskId:task.id,version}}});}
+  async function unassignOpenTasks(tx: Prisma.TransactionClient, org: string, projectId: string, memberId: string, actorMemberId: string) {
+    const tasks = await findOpenAssignedTasks(tx, org, projectId, memberId);
+    for (const task of tasks) {
+      const version = task.version + 1;
+      await clearTaskAssignment(tx, task.id, version, new Date());
+      const activity = await insertTaskActivity(tx, { organizationId: org, projectId, taskId: task.id, actorKind: "member",
+        actorMemberId, kind: "task.assignment_revoked", acceptedVersion: version, delta: { assigneeId: { old: memberId, new: null } } });
+      await insertOutboxEvent(tx, { organizationId: org, activityId: activity.id, kind: "task.assignment_revoked",
+        payload: { taskId: task.id, version } });
+    }
     return tasks.length;
   }
   return {
@@ -122,15 +137,9 @@ export function createProjectService(db: PrismaClient) {
         return await db.$transaction(async tx => {
           const a = await lockedActor(tx, user, org, memberId);
           await requireTeam(tx, org, teamId);
-          const member = await tx.membership.findFirst({
-            where: { organizationId: org, id: memberId, removedAt: null, user: { disabledAt: null } },
-            select: { id: true },
-          });
+          const member = await findActiveTargetMember(tx, org, memberId);
           if (!member) throw missing();
-          const row = await tx.teamMembership.create({
-            data: { organizationId: org, teamId, memberId },
-            select: { teamId: true, memberId: true, joinedAt: true },
-          });
+          const row = await insertTeamMember(tx, { organizationId: org, teamId, memberId });
           await audit(tx, org, a.id, user, req, "team.member_enrolled", "team_membership", teamId, { membershipId: memberId });
           return row;
         });
@@ -174,10 +183,10 @@ export function createProjectService(db: PrismaClient) {
       return db.$transaction(async tx => {
         const a = await lockedActor(tx, user, org);
         await requireTeam(tx, org, teamId);
-        const where = { organizationId: org, teamId, memberId };
-        const removed = await tx.teamMembership.deleteMany({ where: { ...where, joinedAt: expectedJoinedAt } });
+        const scope = { organizationId: org, teamId, memberId };
+        const removed = await deleteReviewedTeamMember(tx, scope, expectedJoinedAt);
         if (!removed.count) {
-          if (expectedJoinedAt && await tx.teamMembership.findFirst({ where, select: { joinedAt: true } })) {
+          if (expectedJoinedAt && await findTeamMember(tx, scope)) {
             throw new ProjectError(409, "TEAM_ROSTER_CHANGED", "Team membership changed. Review the roster before removing this member.");
           }
           throw missing();
@@ -185,7 +194,21 @@ export function createProjectService(db: PrismaClient) {
         await audit(tx, org, a.id, user, req, "team.member_removed", "team_membership", teamId, { membershipId: memberId });
       });
     },
-    async createProject(user:string,org:string,projectKey:string,title:string,req:string) {try{return await db.$transaction(async tx=>{const a=await lockedActor(tx,user,org,undefined,"projects.create");const p=await tx.project.create({data:{organizationId:org,projectKey:key(projectKey),title:title.trim()},select:{id:true,organizationId:true,projectKey:true,title:true,createdAt:true}});await tx.projectMembership.create({data:{organizationId:org,projectId:p.id,memberId:a.id}});await audit(tx,org,a.id,user,req,"project.created","project",p.id,{projectKey:p.projectKey,title:p.title,creatorGranted:true});return p;});}catch(e){if((e as {code?:string}).code==="P2002")throw conflict();throw e;}},
+    async createProject(user: string, org: string, projectKey: string, title: string, req: string) {
+      try {
+        return await db.$transaction(async tx => {
+          const a = await lockedActor(tx, user, org, undefined, "projects.create");
+          const p = await insertProject(tx, { organizationId: org, projectKey: key(projectKey), title: title.trim() });
+          await insertProjectGrant(tx, { organizationId: org, projectId: p.id, memberId: a.id });
+          await audit(tx, org, a.id, user, req, "project.created", "project", p.id,
+            { projectKey: p.projectKey, title: p.title, creatorGranted: true });
+          return p;
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002") throw conflict();
+        throw e;
+      }
+    },
     async administration(user: string, org: string, { after, limit, search }: DirectoryPage) {
       const rows = await db.$transaction(async tx => {
         const a = await actor(tx, user, org, "project_grants.manage");
@@ -211,18 +234,15 @@ export function createProjectService(db: PrismaClient) {
       return db.$transaction(async tx => {
         const a = await lockedActor(tx, user, org, memberId, "project_grants.manage");
         await project(tx, org, projectId);
-        const target = await tx.membership.findFirst({
-          where: { organizationId: org, id: memberId, removedAt: null, user: { disabledAt: null } }, select: { id: true },
-        });
+        const target = await findActiveTargetMember(tx, org, memberId);
         if (!target) throw missing();
-        const data = { organizationId: org, projectId, memberId };
-        const where = { organizationId_projectId_memberId: data };
-        const prior = await tx.projectMembership.findUnique({ where });
+        const scope = { organizationId: org, projectId, memberId };
+        const prior = await findProjectGrant(tx, scope);
         if (prior?.endedAt === null) throw conflict();
         // Keep a distinct review timestamp even for an immediate revoke/regrant.
-        const row = prior ? await tx.projectMembership.update({ where, data: {
-          endedAt: null, grantedAt: new Date(Math.max(Date.now(), prior.grantedAt.getTime() + 1)),
-        } }) : await tx.projectMembership.create({ data });
+        const row = prior
+          ? await restoreProjectGrant(tx, scope, new Date(Math.max(Date.now(), prior.grantedAt.getTime() + 1)))
+          : await insertProjectGrant(tx, scope);
         await audit(tx, org, a.id, user, req, "project.access_granted", "project_membership", projectId, { membershipId: memberId });
         return { projectId, memberId, active: true, grantedAt: row.grantedAt };
       });
@@ -271,16 +291,23 @@ export function createProjectService(db: PrismaClient) {
       return db.$transaction(async tx => {
         const a = await lockedActor(tx, user, org, memberId, "project_grants.manage");
         await project(tx, org, projectId);
-        const result = await tx.projectMembership.updateMany({
-          where: { organizationId: org, projectId, memberId, endedAt: null, grantedAt: expectedGrantedAt },
-          data: { endedAt: new Date() },
-        });
+        const result = await endReviewedProjectGrant(tx, { organizationId: org, projectId, memberId }, new Date(), expectedGrantedAt);
         if (!result.count) throw expectedGrantedAt ? conflict() : missing();
         const unassigned = await unassignOpenTasks(tx, org, projectId, memberId, a.id);
         await audit(tx, org, a.id, user, req, "project.access_revoked", "project_membership", projectId,
           { membershipId: memberId, openTasksUnassigned: unassigned });
       });
     },
-    async endGrantsForMembership(tx:Prisma.TransactionClient,org:string,memberId:string,actorMemberId:string,req:string) {const grants=await tx.projectMembership.findMany({where:{organizationId:org,memberId,endedAt:null},select:{projectId:true}});const ended=await tx.projectMembership.updateMany({where:{organizationId:org,memberId,endedAt:null},data:{endedAt:new Date()}});for(const grant of grants)await unassignOpenTasks(tx,org,grant.projectId,memberId,actorMemberId);const roster=await tx.teamMembership.deleteMany({where:{organizationId:org,memberId}});if(ended.count||roster.count) await tx.auditEvent.create({data:{organizationId:org,actorKind:"member",actorMemberId,actorUserId:null,requestId:req,action:"membership.resource_access_ended",subjectType:"membership",subjectKey:memberId,detail:{endedProjectGrants:ended.count,removedTeamMemberships:roster.count}}});},
+    async endGrantsForMembership(tx: Prisma.TransactionClient, org: string, memberId: string, actorMemberId: string, req: string) {
+      const grants = await findMemberActiveGrants(tx, org, memberId);
+      const ended = await endMemberActiveGrants(tx, org, memberId, new Date());
+      for (const grant of grants) await unassignOpenTasks(tx, org, grant.projectId, memberId, actorMemberId);
+      const roster = await deleteMemberRosterEntries(tx, org, memberId);
+      if (ended.count || roster.count) {
+        await insertAuditEvent(tx, { organizationId: org, actorKind: "member", actorMemberId, actorUserId: null,
+          requestId: req, action: "membership.resource_access_ended", subjectType: "membership", subjectKey: memberId,
+          detail: { endedProjectGrants: ended.count, removedTeamMemberships: roster.count } });
+      }
+    },
   };
 }

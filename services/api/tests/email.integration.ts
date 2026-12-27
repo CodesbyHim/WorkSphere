@@ -100,6 +100,53 @@ it("commits digest, encrypted secret, identifier-only outbox and audit atomicall
   expect(await prisma.invitation.count({ where: { normalizedEmail: email } })).toBe(0);
 });
 
+it("commits one email invitation and its effects for concurrent equivalent recipients", async () => {
+  const { id: organizationId } = await service.create(ownerId, `Parallel mail ${randomUUID()}`, "email-race-setup");
+  const email = `${randomUUID()}@example.test`;
+  const results = await Promise.allSettled([email, ` ${email.toUpperCase()} `].map((recipient, index) =>
+    service.invite(ownerId, organizationId, recipient, "member", `email-issue-race-${index}`)));
+
+  const successes = results.filter(result => result.status === "fulfilled");
+  expect(successes).toHaveLength(1);
+  expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 409, code: "CONFLICT" } });
+  const invitationId = successes[0]!.value.invitation.id;
+  expect(await prisma.invitation.findMany({ where: { organizationId } })).toMatchObject([
+    { id: invitationId, normalizedEmail: email, state: "pending", verificationMode: "email" },
+  ]);
+  expect(await prisma.auditEvent.findMany({ where: { organizationId, action: "invitation.created" } })).toMatchObject([
+    { subjectKey: invitationId },
+  ]);
+  const deliveries = await prisma.emailDelivery.findMany({ where: { organizationId } });
+  expect(deliveries).toMatchObject([{ invitationId, state: "pending" }]);
+  const deliveryId = deliveries[0]!.id;
+  expect(await prisma.invitationDeliverySecret.findMany({ where: { organizationId },
+    select: { invitationId: true, deliveryId: true, keyVersion: true } })).toEqual([{ invitationId, deliveryId, keyVersion: "v1" }]);
+  expect(await prisma.outboxEvent.findMany({ where: { organizationId } })).toMatchObject([
+    { kind: "email.delivery_requested", payloadVersion: 1, emailDeliveryId: deliveryId, payload: { deliveryId } },
+  ]);
+});
+
+it("rolls back invitation, audit, delivery, secret and outbox after a final outbox failure", async () => {
+  const { id: organizationId } = await service.create(ownerId, `Rollback mail ${randomUUID()}`, "email-rollback-setup");
+  const requestId = "email-issue-rollback";
+  const broken = prisma.$extends({ query: { outboxEvent: {
+    async create({ args, query }) {
+      await query(args);
+      throw new Error("Injected final invitation outbox failure");
+    },
+  } } });
+  const faultyService = createOrganizationService(broken as unknown as PrismaClient, config);
+  await expect(faultyService.invite(ownerId, organizationId, `${randomUUID()}@example.test`, "member", requestId))
+    .rejects.toThrow("Injected final invitation outbox failure");
+
+  const where = { organizationId };
+  expect(await prisma.invitation.count({ where })).toBe(0);
+  expect(await prisma.auditEvent.count({ where: { ...where, action: "invitation.created" } })).toBe(0);
+  expect(await prisma.emailDelivery.count({ where })).toBe(0);
+  expect(await prisma.invitationDeliverySecret.count({ where })).toBe(0);
+  expect(await prisma.outboxEvent.count({ where })).toBe(0);
+});
+
 it("captures an actual SMTP invitation in Mailpit with the correct recipient and trusted fragment URL, then onboards without a session", async () => {
   const smtpPort = Number(process.env.TEST_MAILPIT_SMTP_PORT);
   const httpPort = Number(process.env.TEST_MAILPIT_HTTP_PORT);

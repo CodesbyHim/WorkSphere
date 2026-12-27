@@ -2,6 +2,14 @@ import { Prisma } from "../generated/prisma/client.js";
 import type { AuditAnchor, AuditQuery, AuditScope } from "./contract.js";
 import type { AuditRow } from "./projection.js";
 
+export function insertAuditEvent(tx: Prisma.TransactionClient, data: Prisma.AuditEventUncheckedCreateInput) {
+  return tx.auditEvent.create({ data });
+}
+
+export function insertAuditEvents(tx: Prisma.TransactionClient, data: Prisma.AuditEventCreateManyInput[]) {
+  return tx.auditEvent.createMany({ data });
+}
+
 export function auditPageRows(tx: Prisma.TransactionClient, scope: AuditScope, query: AuditQuery, anchor?: AuditAnchor) {
   return tx.$queryRaw<AuditRow[]>(auditPageSql(scope, query, anchor));
 }

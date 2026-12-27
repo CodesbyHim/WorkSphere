@@ -638,6 +638,59 @@ it("keeps grants and existing assignments on auditor demotion and clears them on
   expect((await service.list(user.id)).map(item => item.id)).toEqual([unrelated.id]);
 });
 
+it("rolls back membership removal, roster entries, grants and task history on a late audit failure", async () => {
+  const { id: organizationId } = await createOrg();
+  const target = await addMember(organizationId, (await addUser()).id);
+  const projects = createProjectService(prisma);
+  const work = createWorkService(prisma);
+  const req = "membership-removal-rollback";
+  const team = await projects.createTeam(users.owner, organizationId, "Rollback team", req);
+  await projects.enroll(users.owner, organizationId, team.id, target.id, req);
+  for (const key of ["FIRST", "SECOND"]) {
+    const project = await projects.createProject(users.owner, organizationId, key, key, req);
+    await projects.grant(users.owner, organizationId, project.id, target.id, req);
+    await work.createTask(users.owner, organizationId, project.id, {
+      title: "Assigned work", description: "", status: "TODO", priority: "MEDIUM", dueOn: null,
+      milestoneId: null, assigneeId: target.id, parentId: null,
+    });
+  }
+  const where = { organizationId };
+  const snapshot = async () => ({
+    membership: await prisma.membership.findUniqueOrThrow({ where: { id: target.id } }),
+    grants: await prisma.projectMembership.findMany({ where: { ...where, memberId: target.id }, orderBy: { projectId: "asc" } }),
+    roster: await prisma.teamMembership.findMany({ where: { ...where, memberId: target.id }, orderBy: { teamId: "asc" } }),
+    tasks: await prisma.task.findMany({ where, orderBy: { id: "asc" } }),
+    activity: await prisma.activity.findMany({ where, orderBy: { id: "asc" } }),
+    outbox: await prisma.outboxEvent.findMany({ where, orderBy: { id: "asc" } }),
+    audit: await prisma.auditEvent.findMany({ where, orderBy: { id: "asc" } }),
+  });
+  const before = await snapshot();
+  let lateWriteReached = false;
+  const broken = prisma.$extends({ query: { auditEvent: {
+    async create({ args, query }) {
+      const result = await query(args);
+      if (args.data.action === "membership.removed") {
+        lateWriteReached = true;
+        throw new Error("Injected final membership audit failure");
+      }
+      return result;
+    },
+  } } });
+  const application = createApp(checks, () => true, { ...dependencies, prisma: broken as unknown as PrismaClient }, realtime);
+  published.length = 0;
+  const previousActor = actingUser;
+  actingUser = users.owner;
+  try {
+    await mutation("delete", `/api/v1/organizations/${organizationId}/memberships/${target.id}`, application)
+      .send({ expected: review(target) }).expect(500);
+    expect(lateWriteReached).toBe(true);
+    expect(await snapshot()).toEqual(before);
+    expect(published).toEqual([]);
+  } finally {
+    actingUser = previousActor;
+  }
+});
+
 it("rate-limits transfer, checks credentials and both reviews, and publishes only after commit", async () => {
   const { org, actor, target, session, expected } = await transferFixture();
   const invitee = await addUser();

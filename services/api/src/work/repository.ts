@@ -74,6 +74,60 @@ export function findProjectTask(db: Db, org: string, p: {
     });
 }
 export function requireScopedTask(db: Db, org: string, project: string, id: string) { return db.task.findFirstOrThrow({ where: { organizationId: org, projectId: project, id, archivedAt: null }, select: taskSummary }); }
+
+export function findScopedTaskParent(tx: Prisma.TransactionClient, organizationId: string, projectId: string, id: string) {
+    return tx.task.findFirst({
+        where: { organizationId, projectId, id, archivedAt: null }, select: { id: true, parentId: true },
+    });
+}
+
+export function findEligibleTaskAssignee(tx: Prisma.TransactionClient, organizationId: string, projectId: string, memberId: string) {
+    return tx.projectMembership.findFirst({
+        where: { organizationId, projectId, memberId, endedAt: null,
+            member: { removedAt: null, role: { in: ["owner", "manager", "member"] }, user: { disabledAt: null } } },
+        select: { memberId: true },
+    });
+}
+
+export async function taskCreationTime(tx: Prisma.TransactionClient) {
+    const [row] = await tx.$queryRaw<{ instant: Date }[]>`SELECT clock_timestamp() AS instant`;
+    return row.instant;
+}
+
+type TaskInsert = Pick<Prisma.TaskUncheckedCreateInput,
+    "organizationId" | "projectId" | "title" | "description" | "status" | "priority" | "dueOn" |
+    "milestoneId" | "assigneeId" | "parentId" | "createdAt" | "updatedAt" | "completedAt">;
+
+export function insertTask(tx: Prisma.TransactionClient, data: TaskInsert) {
+    return tx.task.create({ data, select: taskSummary });
+}
+
+type TaskActivityInsert = Pick<Prisma.ActivityUncheckedCreateInput,
+    "organizationId" | "projectId" | "taskId" | "actorKind" | "actorMemberId" | "kind" | "acceptedVersion" | "delta">;
+
+export function insertTaskActivity(tx: Prisma.TransactionClient, data: TaskActivityInsert) {
+    return tx.activity.create({ data });
+}
+
+export function findOpenAssignedTasks(tx: Prisma.TransactionClient, organizationId: string, projectId: string, assigneeId: string) {
+    return tx.task.findMany({
+        where: { organizationId, projectId, assigneeId, completedAt: null, archivedAt: null }, select: { id: true, version: true },
+    });
+}
+
+// Called for a task selected by findOpenAssignedTasks while holding the organization lock.
+export function clearTaskAssignment(tx: Prisma.TransactionClient, id: string, version: number, updatedAt: Date) {
+    return tx.task.update({ where: { id }, data: { assigneeId: null, version, updatedAt } });
+}
+
+export function findAssigneeWorkflowRule(tx: Prisma.TransactionClient, organizationId: string, projectId: string,
+    fromStatus: TaskStatus, toStatus: TaskStatus) {
+    return tx.workflowRule.findFirst({
+        where: { organizationId, projectId, fromStatus, toStatus, enabled: true, recipientPolicy: "assignee" },
+        select: { id: true },
+    });
+}
+
 export function insertMilestone(tx: Db, organizationId: string, projectId: string, title: string, dueOn: Date | null) {
     return tx.milestone.create({ data: { organizationId, projectId, title, dueOn }, select: milestoneFields });
 }
