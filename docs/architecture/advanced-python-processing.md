@@ -821,8 +821,8 @@ allocation grew from 788.7 KiB to 801.7 KiB for streaming from 10,000 to
 50,000 activities, while the materialized reference grew from 10.25 MiB to
 48.32 MiB. Temporary SQLite disk grew with activity count and was equal for
 both paths in every case. Both paths remained non-constant-memory, and the
-traced-memory figures are not process RSS. Current large-volume performance
-remains unverified.
+traced-memory figures are not process RSS. Current local performance is recorded
+in the reproducible run below.
 
 ## Historical local verification
 
@@ -875,3 +875,69 @@ SHA-256 digests in each case.
 | Materialized | 60 | 60 | 0.029143 | 4,117.64 | 150.4 KiB | 28.0 KiB |
 | Streaming | 20 | 120 | 0.038296 | 3,655.72 | 74.5 KiB | 60.0 KiB |
 | Materialized | 20 | 120 | 0.035925 | 3,897.02 | 169.0 KiB | 60.0 KiB |
+
+### Reproducible local benchmark — 2026-12-27
+
+Revision `32df0ebc966102f588670b93dab9ef5912bdd5cb`, Python 3.11.9,
+Windows build 10.0.26300 (`platform` reports Windows 10), Intel Core i5-12450HX
+(8 cores, 12 logical processors), 16,873,545,728 bytes installed RAM, NTFS.
+Docker was running concurrently, and the incident verification overlapped part
+of the benchmark. These are local observations, not isolated capacity targets.
+
+From `services/analytics`, using the existing environment:
+
+```powershell
+& ./.venv/Scripts/python.exe -u -m benchmarks.benchmark_processing `
+  --seed 202703 --repetitions 3 --activity-volumes 10000 100000 `
+  --task-volumes 1000 10000 --activity-task-ratio 10 --projects 20 --assignees 100 `
+  --work-directory ../../tmp/local-engineering/datasets
+```
+
+The workload uses the existing deterministic generator,
+seed `202703`, with two activity volumes at fixed task cardinality and two task
+cardinalities at a 10:1 ratio. The largest input is 49,487,538 bytes: one header,
+10,000 valid snapshots and 100,000 valid activities. All four inputs validated
+with zero malformed records; strict mode rejects malformed input rather than
+skipping it. Generated datasets can be deleted after recording their hashes and
+counts. No dataset or large report is tracked.
+
+| Group | Approach | Tasks | Activities | Median seconds | Records/s | Peak traced Python | SQLite disk |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | Streaming | 1,000 | 10,000 | 2.945862 | 3,734.05 | 783.4 KiB | 1.92 MiB |
+| A | Materialized | 1,000 | 10,000 | 3.208051 | 3,428.87 | 9.49 MiB | 1.92 MiB |
+| A | Streaming | 1,000 | 100,000 | 34.584973 | 2,920.34 | 790.4 KiB | 18.84 MiB |
+| A | Materialized | 1,000 | 100,000 | 37.947525 | 2,661.57 | 83.58 MiB | 18.84 MiB |
+| B | Streaming | 1,000 | 10,000 | 3.030037 | 3,630.32 | 792.1 KiB | 1.92 MiB |
+| B | Materialized | 1,000 | 10,000 | 3.152726 | 3,489.04 | 9.48 MiB | 1.92 MiB |
+| B | Streaming | 10,000 | 100,000 | 35.383330 | 3,108.81 | 6.85 MiB | 19.35 MiB |
+| B | Materialized | 10,000 | 100,000 | 40.792608 | 2,696.57 | 93.99 MiB | 19.35 MiB |
+
+Both approaches produced equivalent reports in every repetition. The largest
+report's SHA-256 was
+`e9e8324ac04a18b884549108a76c928389c48757118a0300364b990436d1292b`.
+Separate CLI JSON/CSV executions returned 0; all 13 summary metrics and all 1,188
+overdue details agreed field by field and in order. The JSON digest also matched the benchmark.
+Input counters were 10,000 snapshots, 100,000 activities, 589 archived snapshots,
+5,890 activities on archived tasks, zero duplicates and zero warnings.
+An intentionally malformed input returned exit 2, a sanitized line-numbered
+error and no output file.
+
+Targeted processing checks:
+
+```powershell
+& ./.venv/Scripts/python.exe -m pytest -W error tests/test_export_reader.py `
+  tests/test_export_processor.py tests/test_export_reports.py `
+  tests/test_export_cli.py tests/test_benchmarks.py
+```
+
+Result: 122 passed, two existing Windows symlink privilege skips, 2.73 seconds.
+These include independently calculated known answers, malformed/scope/uniqueness
+validation, bounded reads, output formats and failures. The materialized control
+shares validation and aggregation code with streaming; equality alone is not an
+independent proof of metric correctness.
+
+Duration, throughput, traced allocation and end-of-run SQLite disk use follow the
+measurement contract above. Tracemalloc excludes native allocations and RSS.
+Task state and overdue details still grow with task cardinality; SQLite storage
+grows with activity uniqueness. No throughput target, total-memory bound, hosted
+result or extrapolation beyond these inputs is claimed.
