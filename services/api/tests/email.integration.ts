@@ -231,10 +231,40 @@ it("atomically resolves duplicate accounts across organizations without overwrit
   const outcomes = await Promise.allSettled([a, b].map(offer => service.provision({ token: offer.token, displayName: "Recipient", password }, "email-test", async () => {})));
   expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
   const user = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
-  expect(user).toMatchObject({ identityOrigin: "legacy", emailRecoveryPolicy: "review_required",
+  expect(user).toMatchObject({ identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only",
     emailVerifiedAt: null, emailVerificationMethod: null });
   expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(1);
   expect(await prisma.auditEvent.count({ where: { action: "user.created", subjectKey: user.id } })).toBe(1);
+});
+
+it("records mailbox proof only when redeeming a newly trusted invitation to create the account", async () => {
+  const trusted = createOrganizationService(prisma, { ...config, NODE_ENV: "production", EMAIL_PROVIDER: "resend",
+    TRUST_INVITATION_MAILBOX_PROOF: true });
+  const issueTrusted = async (email: string) => {
+    const offer = await trusted.invite(ownerId, orgId, email, "member", "trusted-invitation");
+    const delivery = await prisma.emailDelivery.findFirstOrThrow({ where: { invitationId: offer.invitation.id } });
+    const encrypted = await prisma.invitationDeliverySecret.findUniqueOrThrow({ where: { deliveryId: delivery.id } });
+    expect(offer.token).toBeUndefined();
+    return decryptInvitationToken(config, encrypted, encrypted);
+  };
+  const email = `${randomUUID()}@example.test`;
+  const token = await issueTrusted(email);
+  expect(await prisma.user.count({ where: { normalizedEmail: email } })).toBe(0);
+  await trusted.provision({ token, password, displayName: "Trusted fixture" }, "trusted-redeem", async () => {});
+  expect(await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } })).toMatchObject({
+    identityOrigin: "email_invitation", emailVerificationMethod: "email_invitation",
+    emailVerifiedAt: expect.any(Date), emailRecoveryPolicy: "verified_email",
+  });
+  const legacy = await addUser();
+  await trusted.accept(legacy.id, await issueTrusted(legacy.normalizedEmail), "trusted-existing");
+  expect(await prisma.user.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({
+    identityOrigin: "legacy", emailRecoveryPolicy: "review_required", emailVerifiedAt: null,
+  });
+  const earlier = await issue();
+  await trusted.provision({ token: earlier.token, password, displayName: "Earlier fixture" }, "trusted-earlier", async () => {});
+  expect(await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: earlier.email } })).toMatchObject({
+    identityOrigin: "legacy", emailRecoveryPolicy: "review_required", emailVerifiedAt: null,
+  });
 });
 
 it("rotates live ciphertext in bounded batches and decrypts retained old versions; removed keys fail closed", async () => {

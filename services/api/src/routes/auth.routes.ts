@@ -13,6 +13,12 @@ import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js
 import { createOrganizationService, DomainError } from "../organizations/service.js";
 import { invitationProvisioning } from "../organizations/invitation-contract.js";
 import type { IntegrationEnvironment } from "../config/integrations.js";
+import type { IdentityEmailRuntime } from "../email/identity-intake.js";
+import { createIdentityChallengePolicy } from "../identity/challenge-policy.js";
+import { createIdentityAdmission, IdentityAdmissionUnavailableError } from "../identity/challenge-admission.js";
+import { createAccountEmailVerification, invalidEmailProof } from "../identity/account-email-verification.js";
+import { isCanonicalIdentityToken } from "../identity/challenge-secrets.js";
+import { isValidPasswordLength, PasswordVerificationBusyError } from "../identity/password.js";
 
 export type PublishAccessChange = (event: { version: 1; type: "access.changed"; organizationId: string }) => void;
 
@@ -24,6 +30,7 @@ export interface AuthDependencies {
   prisma?: PrismaClient;
   pool?: Pool;
   integrations?: IntegrationEnvironment;
+  identityEmail?: IdentityEmailRuntime;
 }
 const loginBody = z.object({ email: z.string().max(320), password: z.string() }).strict();
 const cookie = (req: Request, name: string) => req.get("cookie")?.split(";").map((part) => part.trim())
@@ -35,7 +42,7 @@ const equal = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, prisma, integrations }: AuthDependencies,
+export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, prisma, integrations, identityEmail }: AuthDependencies,
   publish?: PublishAccessChange) {
   const router = Router();
   const secure = config.NODE_ENV === "production";
@@ -74,6 +81,54 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
   };
   const requireAuth = requireAuthentication(sessions);
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  const verification = prisma && identityEmail?.enabled && integrations?.ACCOUNT_EMAIL_VERIFICATION_ENABLED &&
+    createAccountEmailVerification(prisma, identityEmail);
+  const admission = verification && identityEmail &&
+    createIdentityAdmission(redis, ensureRedisReady, createIdentityChallengePolicy(), identityEmail.secrets);
+  const verificationPath = "/account/email-verification";
+  router.use(verificationPath, (_req, res, next) => {
+    res.set("Referrer-Policy", "no-referrer");
+    if (!verification) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
+    next();
+  });
+  const currentPasswordBody = z.strictObject({ currentPassword: z.string().refine(isValidPasswordLength) });
+  const proofBody = z.strictObject({ token: z.string() });
+  for (const operation of ["request", "complete"] as const) {
+    router.post(`${verificationPath}/${operation}`, (req, res, next) => { if (guard(req, res)) next(); },
+      requireAuth, async (req, res, next) => {
+        if (!verification || !admission) return;
+        const { identity, sessionId } = res.locals.auth as Awaited<ReturnType<typeof sessions.authenticate>>;
+        const proof = csrfValue(config.AUTH_JWT_SECRET, sessionId);
+        if (!equal(req.get("X-CSRF-Token") ?? "", proof) || !equal(cookie(req, "ws_csrf") ?? "", proof)) {
+          fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return;
+        }
+        const session = { userId: identity.id, sessionId };
+        const denied = () => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
+        try {
+          if (operation === "request") {
+            const parsed = currentPasswordBody.safeParse(req.body);
+            if (!parsed.success) { fail(res, 400, "INVALID_BODY", "Request body is invalid."); return; }
+            if (!await admission.admitPasswordWork(identity.id)) { denied(); return; }
+            await verification.request(session, parsed.data.currentPassword);
+            res.status(202).json({ accepted: true });
+          } else {
+            const parsed = proofBody.safeParse(req.body);
+            if (!parsed.success) { fail(res, 400, "INVALID_BODY", "Request body is invalid."); return; }
+            if (!await admission.admitProof(req.socket.remoteAddress, parsed.data.token) ||
+                !await admission.admitProofSubject(session)) { denied(); return; }
+            if (!isCanonicalIdentityToken(parsed.data.token)) throw invalidEmailProof();
+            await verification.complete(session, parsed.data.token, String(res.getHeader("X-Request-Id")));
+            res.status(204).end();
+          }
+        } catch (error) {
+          if (error instanceof AuthenticationError) unauthorized(res);
+          else if (error instanceof DomainError) fail(res, error.status, error.code, error.message);
+          else if (error instanceof IdentityAdmissionUnavailableError || error instanceof PasswordVerificationBusyError) {
+            res.set("Retry-After", "60"); fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable.");
+          } else next(error);
+        }
+      });
+  }
   const organizations = prisma && createOrganizationService(prisma, integrations);
   const emailProvisioning = Boolean(organizations && integrations?.INVITATION_VERIFICATION_MODE === "email" && integrations.EMAIL_PROVIDER !== "disabled");
   const manualProvisioning = Boolean(organizations && config.AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING === "true" &&

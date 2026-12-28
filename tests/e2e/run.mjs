@@ -201,7 +201,7 @@ try {
     const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
     env.TEST_SUPABASE_INTEGRATION = integrationFile === "tests/attachments-supabase.integration.ts" ? "1" : "0";
     if (!analyticsOnly && !reminderOnly && (!integrationFile ||
-        ["tests/email.integration.ts", "tests/identity-email.integration.ts"].includes(integrationFile))) {
+        ["tests/email.integration.ts", "tests/identity-email.integration.ts", "tests/account-email-verification.integration.ts"].includes(integrationFile))) {
       const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
       const httpPort = resolvePort("E2E_MAILPIT_HTTP_PORT", 55825);
       for (const port of [smtpPort, httpPort]) {

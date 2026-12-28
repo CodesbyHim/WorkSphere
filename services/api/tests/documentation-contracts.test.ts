@@ -73,7 +73,10 @@ it('validates every Postman JSON body with resolved synthetic variables against 
     const path = item.request.url.replace('{{baseUrl}}', '').replace(/\{\{([^}]+)\}\}/g, '{$1}');
     const schema = document.paths[path][item.request.method.toLowerCase()].requestBody?.content['application/json'].schema;
     if (!schema) continue;
-    const raw = item.request.body.raw.replace(/\{\{([^}]+)\}\}/g, (_: string, key: string) => key === 'expectedVersion' ? '1' : key === 'invitationToken' ? 'a'.repeat(43) : key.includes('Timestamp') || key === 'webhookCreatedAt' ? '2030-01-01T00:00:00.000Z' : /Id$/.test(key) ? org : key.toLowerCase().includes('email') ? 'synthetic@example.test' : 'Synthetic example password');
+    const raw = item.request.body.raw.replace(/\{\{([^}]+)\}\}/g, (_: string, key: string) => {
+      if (key === 'emailVerificationToken') return 'A'.repeat(43);
+      return key === 'expectedVersion' ? '1' : key === 'invitationToken' ? 'a'.repeat(43) : key.includes('Timestamp') || key === 'webhookCreatedAt' ? '2030-01-01T00:00:00.000Z' : /Id$/.test(key) ? org : key.toLowerCase().includes('email') ? 'synthetic@example.test' : 'Synthetic example password';
+    });
     validate(schema, JSON.parse(raw));
   }
 });

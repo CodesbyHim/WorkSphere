@@ -20,6 +20,13 @@ const nextConfig = {
         { key: "Cache-Control", value: "no-store" },
         { key: "Referrer-Policy", value: "no-referrer" },
       ],
+    }, {
+      source: "/account/verify-email",
+      headers: [
+        { key: "Cache-Control", value: "no-store" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'" },
+      ],
     }];
   },
   ...(process.env.WEB_STANDALONE === "1" && {

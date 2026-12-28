@@ -108,6 +108,10 @@
     {
       "key": "svix-signature",
       "value": ""
+    },
+    {
+      "key": "emailVerificationToken",
+      "value": ""
     }
   ],
   "event": [
@@ -363,6 +367,70 @@
               }
             }
           ],
+          "response": []
+        },
+        {
+          "name": "Request account email verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/email-verification/request",
+            "description": "Requires the account verification feature gate, an active access session, trusted Origin and session-bound CSRF. Responses use no-store. Confirms the password and queues verification for the recorded address.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Complete account email verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/email-verification/complete",
+            "description": "Requires the account verification feature gate, an active access session, trusted Origin and session-bound CSRF. Responses use no-store. Consumes a verification proof for the signed-in account.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{emailVerificationToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
           "response": []
         }
       ]

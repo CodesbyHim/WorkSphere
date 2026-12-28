@@ -38,7 +38,7 @@ export async function lockEnabledAccount(tx: Prisma.TransactionClient, userId: s
   return rows.length > 0;
 }
 
-export async function lockActiveTransferSession(tx: Prisma.TransactionClient, sessionId: string, userId: string) {
+export async function lockActiveAccountSession(tx: Prisma.TransactionClient, sessionId: string, userId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM auth_sessions WHERE id = ${sessionId}::uuid
     AND user_id = ${userId}::uuid AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`;
   return rows.length > 0;
@@ -52,9 +52,7 @@ export function findEnabledAccountEmail(tx: Prisma.TransactionClient, id: string
   return tx.user.findFirst({ where: { id, disabledAt: null }, select: { normalizedEmail: true } });
 }
 
-export function insertInvitedAccount(tx: Prisma.TransactionClient, user: {
-  normalizedEmail: string; displayName: string; passwordHash: string;
-}, synthetic: boolean) {
-  const data = synthetic ? { ...user, identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only" } : user;
-  return tx.user.createManyAndReturn({ data: [data], select: { id: true }, skipDuplicates: true });
+export function insertInvitedAccount(tx: Prisma.TransactionClient, user: Pick<Prisma.UserCreateManyInput,
+  "normalizedEmail" | "displayName" | "passwordHash" | "identityOrigin" | "emailRecoveryPolicy" | "emailVerifiedAt" | "emailVerificationMethod">) {
+  return tx.user.createManyAndReturn({ data: [user], select: { id: true }, skipDuplicates: true });
 }

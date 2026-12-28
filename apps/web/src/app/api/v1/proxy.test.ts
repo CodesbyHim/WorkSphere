@@ -51,18 +51,21 @@ it("accepts the trusted loopback Host when Next normalizes its request URL", asy
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
-it("rejects oversized invitation bodies before forwarding credentials", async () => {
+it.each([
+  ["auth", "invitations", "provision"],
+  ["auth", "account", "email-verification", "complete"],
+].map(path => ({ path })))("rejects oversized bodies at $path before forwarding credentials", async ({ path }) => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const { POST } = await import("./[...path]/route");
   for (const contentLength of [undefined, "4097"]) {
-    const invitation = { params: Promise.resolve({ path: ["auth", "invitations", "provision"] }) };
+    const context = { params: Promise.resolve({ path }) };
     const headers = new Headers({ host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json" });
     if (contentLength) headers.set("content-length", contentLength);
-    const request = new NextRequest("http://localhost:3000/api/v1/auth/invitations/provision", {
+    const request = new NextRequest(`http://localhost:3000/api/v1/${path.join("/")}`, {
       method: "POST", headers, body: " ".repeat(4097),
     });
-    const response = await POST(request, invitation);
+    const response = await POST(request, context);
     expect(response.status).toBe(413);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");

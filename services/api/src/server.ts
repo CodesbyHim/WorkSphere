@@ -7,6 +7,7 @@ import { createSessionService } from "./identity/sessions.js";
 import { createInvalidationTransport } from "./realtime/transport.js";
 import { createStreams } from "./realtime/streams.js";
 import { operationalLog } from "./observability.js";
+import { createIdentityEmailRuntime, readIdentityEmailSettings } from "./email/identity-intake.js";
 
 function startServer() {
   const environment = parseEnvironment(process.env);
@@ -26,7 +27,20 @@ function startServer() {
   }
 
   const { API_HOST: host, API_PORT: port } = environment.data;
+  let settings;
+  if (integrations.data.ACCOUNT_EMAIL_VERIFICATION_ENABLED) {
+    try {
+      settings = readIdentityEmailSettings(process.env);
+      if (!settings?.enabled) throw new Error();
+    } catch {
+      console.error("Account email verification requires enabled identity email and valid keys.");
+      process.exitCode = 1;
+      return;
+    }
+  }
   const dependencies = createDependencies(environment.data);
+  const identityEmail = settings && createIdentityEmailRuntime(dependencies.prisma, integrations.data, settings,
+    async () => { throw new Error("Identity reservation runs in the email worker."); });
   const sessions = createSessionService(dependencies.prisma, environment.data.AUTH_JWT_SECRET);
   const transport = createInvalidationTransport(environment.data);
   const streams = createStreams(dependencies.prisma, sessions, environment.data, transport);
@@ -35,7 +49,7 @@ function startServer() {
   server.on("request", createApp(dependencies.checks, () => server.listening && !shuttingDown,
     { sessions,
       redis: dependencies.redis, ensureRedisReady: dependencies.ensureRedisReady,
-      config: environment.data, integrations: integrations.data, prisma: dependencies.prisma, pool: dependencies.pool }, { transport, streams }));
+      config: environment.data, integrations: integrations.data, identityEmail, prisma: dependencies.prisma, pool: dependencies.pool }, { transport, streams }));
 
   server.once("error", (error: NodeJS.ErrnoException) => {
     console.error(error.code === "EADDRINUSE" ? "API address is already in use." : "API server could not start.");

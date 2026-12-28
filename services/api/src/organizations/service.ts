@@ -14,7 +14,7 @@ import { lockMemberAccounts } from "../authorization/organization.js";
 import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../identity/password.js";
 import { normalizeEmail } from "../identity/email.js";
 import {
-  findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveTransferSession,
+  findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveAccountSession,
   lockEnabledAccount,
 } from "../identity/identity.repository.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
@@ -232,7 +232,7 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
         await lock(tx, id);
         const initial = await actor(tx, userId, id);
         await lockMemberAccounts(tx, id, initial.id, targetId);
-        if (!await lockActiveTransferSession(tx, sessionId, userId)) throw credentialFailure();
+        if (!await lockActiveAccountSession(tx, sessionId, userId)) throw credentialFailure();
         const a = await actor(tx, userId, id);
         if (a.id !== expected.actorMembershipId) throw reviewedConflict();
         await reviewedTarget(tx, id, a.id, expected.actor);
@@ -292,7 +292,10 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
           tokenDigest: tokenDigest(token), verificationMode: emailInvitations ? "email" : "legacy",
           createdAt: now, expiresAt: new Date(now.getTime() + invitationLifetimeMs),
         });
-        await audit(tx, id, sponsor.id, userId, reqId, "invitation.created", "invitation", row.id, { role });
+        const trusted = emailInvitations && integrations?.TRUST_INVITATION_MAILBOX_PROOF &&
+          integrations.NODE_ENV === "production" && integrations.EMAIL_PROVIDER === "resend";
+        await audit(tx, id, sponsor.id, userId, reqId, "invitation.created", "invitation", row.id,
+          { role, ...(trusted ? { mailboxProofEligible: true } : {}) });
         if (emailInvitations && integrations) {
           const deliveryId = randomUUID();
           await insertInvitationDelivery(tx, { id: deliveryId, organizationId: id, invitationId: row.id,
@@ -353,12 +356,21 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
       try {
         return await db.$transaction(async tx => {
           const locked = await lockInvitation(tx, offer);
-          if (!locked || !eligible(locked) || invitationState(locked, await invitationDatabaseTime(tx)) !== "pending") throw provisioningUnavailable();
+          const now = await invitationDatabaseTime(tx);
+          if (!locked || !eligible(locked) || invitationState(locked, now) !== "pending") throw provisioningUnavailable();
+          const synthetic = locked.verificationMode === "legacy" || integrations?.NODE_ENV === "development" || integrations?.NODE_ENV === "test";
+          const trusted = locked.verificationMode === "email" && integrations?.TRUST_INVITATION_MAILBOX_PROOF &&
+            integrations.NODE_ENV === "production" && integrations.EMAIL_PROVIDER === "resend" &&
+            await tx.auditEvent.findFirst({ where: { organizationId: locked.organizationId, action: "invitation.created",
+              subjectType: "invitation", subjectKey: locked.id, detail: { path: ["mailboxProofEligible"], equals: true } }, select: { id: true } });
           // PostgreSQL resolves concurrent inserts across organizations. Existing accounts,
           // including disabled accounts, are never updated by this insert.
           const [user] = await insertInvitedAccount(tx, {
             normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash,
-          }, locked.verificationMode === "legacy");
+            ...(synthetic ? { identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only" } :
+              trusted ? { identityOrigin: "email_invitation", emailRecoveryPolicy: "verified_email",
+                emailVerifiedAt: now, emailVerificationMethod: "email_invitation" } : {}),
+          });
           if (!user) throw provisioningUnavailable();
           const membership = await redeem(tx, locked, user.id, reqId);
           await audit(tx, null, null, user.id, reqId, "user.created", "user", user.id,

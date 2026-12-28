@@ -33,6 +33,13 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
   }
   if (auth?.prisma && auth.pool && auth.integrations) app.use("/api/v1",
     createAttachmentRoutes(auth.prisma, auth.pool, auth.sessions, auth.config, auth.integrations));
+  app.use("/api/v1/auth/account/email-verification", (_req, res, next) => {
+    res.set("Referrer-Policy", "no-referrer");
+    if (!auth?.integrations?.ACCOUNT_EMAIL_VERIFICATION_ENABLED || !auth.identityEmail?.enabled || !auth.prisma) {
+      next({ type: "route.not-found" }); return;
+    }
+    next();
+  }, express.json({ limit: "4kb", inflate: false }));
   app.use(express.json({ limit: "100kb" }));
   app.use(createRoutes(checks, isReady, auth, realtime));
   app.use(notFound);
