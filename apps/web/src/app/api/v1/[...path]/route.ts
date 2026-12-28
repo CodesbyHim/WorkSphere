@@ -67,7 +67,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       ((path[0] === "auth" && path[2] === "provision") || (path[0] === "organizations" && path[2] === "accept"));
     const normalizedPath = path.join("/").toLowerCase();
     const identityWrite = request.method === "POST" &&
-      (normalizedPath.startsWith("auth/account/email-verification/") || normalizedPath.startsWith("auth/registration/"));
+      (normalizedPath.startsWith("auth/account/email-verification/") ||
+        normalizedPath.startsWith("auth/registration/") || normalizedPath.startsWith("auth/password-reset/"));
     let body: BodyInit | null | undefined;
     if (!["GET", "HEAD"].includes(request.method)) {
       if (binaryUpload && request.body) {

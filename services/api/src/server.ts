@@ -28,7 +28,8 @@ function startServer() {
 
   const { API_HOST: host, API_PORT: port } = environment.data;
   let settings;
-  if (integrations.data.ACCOUNT_EMAIL_VERIFICATION_ENABLED || integrations.data.REGISTRATION_ENABLED) {
+  if (integrations.data.ACCOUNT_EMAIL_VERIFICATION_ENABLED || integrations.data.REGISTRATION_ENABLED ||
+      integrations.data.PASSWORD_RECOVERY_ENABLED) {
     try {
       settings = readIdentityEmailSettings(process.env);
       if (!settings?.enabled) throw new Error();

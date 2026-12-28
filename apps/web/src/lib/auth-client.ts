@@ -227,6 +227,12 @@ export const auth = {
     raw<void>("auth/registration/check", "POST", { token }, signal),
   completeRegistration: (token: string, displayName: string, password: string, signal?: AbortSignal) =>
     raw<{ registered: true }>("auth/registration/complete", "POST", { token, displayName, password }, signal),
+  requestPasswordReset: (email: string, signal?: AbortSignal) =>
+    raw<{ accepted: true }>("auth/password-reset/request", "POST", { email }, signal),
+  checkPasswordReset: (token: string, signal?: AbortSignal) =>
+    raw<void>("auth/password-reset/check", "POST", { token }, signal),
+  completePasswordReset: (token: string, newPassword: string, signal?: AbortSignal) =>
+    raw<void>("auth/password-reset/complete", "POST", { token, newPassword }, signal),
   login: async (email: string, password: string) => {
     const started = generation;
     if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);

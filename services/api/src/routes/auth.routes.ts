@@ -20,6 +20,7 @@ import { createAccountEmailVerification, invalidEmailProof } from "../identity/a
 import { canonicalIdentityRecipient, isCanonicalIdentityToken } from "../identity/challenge-secrets.js";
 import { isValidPasswordLength, PasswordVerificationBusyError } from "../identity/password.js";
 import { createRegistration } from "../identity/registration.js";
+import { createPasswordRecovery } from "../identity/password-recovery.js";
 
 export type PublishAccessChange = (event: { version: 1; type: "access.changed"; organizationId: string }) => void;
 
@@ -88,6 +89,8 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     createIdentityAdmission(redis, ensureRedisReady, createIdentityChallengePolicy(), identityEmail.secrets);
   const registration = prisma && identityEmail?.enabled && integrations?.REGISTRATION_ENABLED &&
     createRegistration(prisma, identityEmail);
+  const recovery = prisma && identityEmail?.enabled && integrations?.PASSWORD_RECOVERY_ENABLED &&
+    createPasswordRecovery(prisma, identityEmail);
   async function hasBrowserSession(req: Request) {
     const access = cookie(req, "ws_access");
     if (access && await sessions.authenticate(access).catch((error: unknown) => {
@@ -97,54 +100,64 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     const refresh = cookie(req, "ws_refresh");
     return Boolean(refresh && await sessions.hasRefreshableSession(refresh));
   }
-  const registrationEmail = z.strictObject({ email: z.string().max(320) });
-  const registrationToken = z.strictObject({ token: z.string() });
-  const registrationCompletion = registrationToken.extend({
+  const publicEmail = z.strictObject({ email: z.string().max(320) });
+  const publicToken = z.strictObject({ token: z.string() });
+  const registrationCompletion = publicToken.extend({
     displayName: z.string().trim().min(1).max(120).refine(value => !/[\p{Cc}\p{Cf}]/u.test(value)),
     password: z.string().refine(isValidPasswordLength),
   });
-  for (const operation of ["request", "check", "complete"] as const) {
-    router.post(`/registration/${operation}`, async (req, res, next) => {
-      if (!registration || !admission) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
-      if (!guard(req, res)) return;
-      const invalid = () => fail(res, 400, "INVALID_BODY", "Request body is invalid.");
-      const limited = () => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
-      const peer = req.socket.remoteAddress;
-      try {
-        if (operation === "request") {
-          const parsed = registrationEmail.safeParse(req.body);
-          const address = parsed.success && canonicalIdentityRecipient(parsed.data.email);
-          if (!address) { invalid(); return; }
-          const admitted = await admission.admitRegistrationIntake(peer, address);
-          if (admitted === "limited") { limited(); return; }
-          if (admitted === "admitted") await registration.request(address, String(res.getHeader("X-Request-Id")));
-          res.status(202).json({ accepted: true });
-        } else {
-          const completion = operation === "complete" ? registrationCompletion.safeParse(req.body) : undefined;
-          const parsed = completion ?? registrationToken.safeParse(req.body);
-          if (!parsed.success) { invalid(); return; }
-          const { token } = parsed.data;
-          if (!await admission.admitProof(peer, completion ? token : undefined)) { limited(); return; }
-          if (!isCanonicalIdentityToken(token)) throw invalidEmailProof();
-          if (completion?.success && await hasBrowserSession(req)) {
-            fail(res, 409, "SESSION_ACTIVE", "Sign out before creating an account."); return;
+  function publicProofRoutes<T extends { token: string }>(flow: string, completionBody: z.ZodType<T>,
+    service: false | undefined | { request(address: string, requestId: string): Promise<void>;
+      check(token: string): Promise<{ email: string } | { userId: string }>; complete(input: T, requestId: string): Promise<void> },
+    completed: (res: Response) => void, sessionMessage: string) {
+    for (const operation of ["request", "check", "complete"] as const) {
+      router.post(`/${flow}/${operation}`, async (req, res, next) => {
+        if (!service || !admission) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
+        if (!guard(req, res)) return;
+        const invalid = () => fail(res, 400, "INVALID_BODY", "Request body is invalid.");
+        const limited = () => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
+        const peer = req.socket.remoteAddress;
+        try {
+          if (operation === "request") {
+            const parsed = publicEmail.safeParse(req.body);
+            const address = parsed.success && canonicalIdentityRecipient(parsed.data.email);
+            if (!address) { invalid(); return; }
+            const admitted = await admission.admitPublicIntake(peer, address);
+            if (admitted === "limited") { limited(); return; }
+            if (admitted === "admitted") await service.request(address, String(res.getHeader("X-Request-Id")));
+            res.status(202).json({ accepted: true });
+          } else {
+            const completion = operation === "complete" ? completionBody.safeParse(req.body) : undefined;
+            const parsed = completion ?? publicToken.safeParse(req.body);
+            if (!parsed.success) { invalid(); return; }
+            const { token } = parsed.data;
+            if (!await admission.admitProof(peer, completion ? token : undefined)) { limited(); return; }
+            if (!isCanonicalIdentityToken(token)) throw invalidEmailProof();
+            if (completion?.success && await hasBrowserSession(req)) {
+              fail(res, 409, "SESSION_ACTIVE", sessionMessage); return;
+            }
+            const subject = await service.check(token);
+            if (!await admission.admitProofSubject(subject)) { limited(); return; }
+            if (completion?.success) {
+              if (!await admission.admitPasswordWork()) { limited(); return; }
+              await service.complete(completion.data, String(res.getHeader("X-Request-Id")));
+              completed(res);
+            } else res.status(204).end();
           }
-          const address = await registration.check(token);
-          if (!await admission.admitProofSubject({ email: address })) { limited(); return; }
-          if (completion?.success) {
-            if (!await admission.admitPasswordWork()) { limited(); return; }
-            await registration.complete(completion.data, String(res.getHeader("X-Request-Id")));
-            res.status(201).json({ registered: true });
-          } else res.status(204).end();
+        } catch (error) {
+          if (error instanceof DomainError) fail(res, error.status, error.code, error.message);
+          else if (error instanceof IdentityAdmissionUnavailableError || error instanceof PasswordVerificationBusyError) {
+            res.set("Retry-After", "60"); fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable.");
+          } else next(error);
         }
-      } catch (error) {
-        if (error instanceof DomainError) fail(res, error.status, error.code, error.message);
-        else if (error instanceof IdentityAdmissionUnavailableError || error instanceof PasswordVerificationBusyError) {
-          res.set("Retry-After", "60"); fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable.");
-        } else next(error);
-      }
-    });
+      });
+    }
   }
+  publicProofRoutes("registration", registrationCompletion, registration && { ...registration,
+    check: async token => ({ email: await registration.check(token) }),
+  }, res => { res.status(201).json({ registered: true }); }, "Sign out before creating an account.");
+  publicProofRoutes("password-reset", publicToken.extend({ newPassword: z.string().refine(isValidPasswordLength) }),
+    recovery, res => { res.status(204).end(); }, "Sign out or use a private window to reset your password.");
   const verificationPath = "/account/email-verification";
   router.use(verificationPath, (_req, res, next) => {
     res.set("Referrer-Policy", "no-referrer");

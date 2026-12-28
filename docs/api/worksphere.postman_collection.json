@@ -117,6 +117,11 @@
       "key": "registrationToken",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "passwordResetToken",
+      "value": "",
+      "type": "string"
     }
   ],
   "event": [
@@ -513,6 +518,90 @@
             "body": {
               "mode": "raw",
               "raw": "{\"token\":\"{{registrationToken}}\",\"displayName\":\"New WorkSphere account\",\"password\":\"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Request a password reset email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/request",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Queues encrypted intake for asynchronous eligibility and delivery. Eligible, unknown, ineligible and recipient-throttled addresses receive the same acknowledgement.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{email}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Check a password reset proof",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/check",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Checks purpose, expiry, account eligibility, current mailbox and credential version without consuming the proof.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{passwordResetToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset a password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/complete",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Consumes a usable proof, replaces the password, revokes all sessions and queues one token-free notice in the same transaction. Active or refreshable browser sessions block completion. Sends no authentication cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{passwordResetToken}}\",\"newPassword\":\"{{password}}\"}",
               "options": {
                 "raw": {
                   "language": "json"

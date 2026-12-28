@@ -51,3 +51,21 @@ node tests/e2e/run.mjs --integration --integration-file=tests/registration.integ
 npm.cmd run build:web
 node tests/e2e/run.mjs --registration
 ```
+
+## Public password recovery
+
+`PASSWORD_RECOVERY_ENABLED` defaults to `false` in the API and web. Local verification requires the API and upgraded email worker to share enabled identity email settings and versioned keys. Public rollout requires verified hosted sender and callback settings, disabled link tracking and rewriting, and a trusted ingress with per-client limits. The API uses the socket peer for admission and does not trust arbitrary forwarded addresses.
+
+The three JSON POSTs under `/api/v1/auth/password-reset` require the exact trusted Origin and a 4 KiB body limit. `request` accepts an email and returns generic `202` for valid addresses. The worker issues proofs only for enabled accounts with verified mailbox evidence and explicitly permitted `verified_email` recovery. Platform, operator, synthetic and review-required identities remain on controlled recovery. Legacy accounts need their own approved recovery classification.
+
+`check` accepts a token and returns `204` for a usable, version-bound proof without consuming it. `complete` accepts the token and new password, and returns `204` without authentication cookies. Use a signed-out browser or private window. Completion takes the account lock before challenge and delivery work. It writes the new credential and version, revokes sessions and refresh tokens, closes superseded proofs and queued deliveries, and records one global audit event and one token-free notice in the same transaction. The worker suppresses anonymous reset intake at or before the credential-change timestamp. Provider submissions already under a send lease can finish, and their obsolete proof fails redemption.
+
+Old access tokens fail subsequent authenticated requests and old refresh tokens cannot rotate. Existing SSE connections follow the configured session revalidation interval. Already-authorized requests can finish under their existing transaction rules.
+
+```powershell
+node tests/e2e/run.mjs --integration --integration-file=tests/password-recovery.integration.ts
+npm.cmd run build:web
+node tests/e2e/run.mjs --password-recovery
+```
+
+The focused browser run writes only under `test-results/password-recovery-playwright` with traces, screenshots and video disabled.

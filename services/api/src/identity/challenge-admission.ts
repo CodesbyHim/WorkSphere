@@ -33,7 +33,7 @@ export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise
     }
   }
   return {
-    async admitRegistrationIntake(remoteAddress: string | undefined, canonicalEmail: string) {
+    async admitPublicIntake(remoteAddress: string | undefined, canonicalEmail: string) {
       if (!await allow(intakeIngress(remoteAddress))) return "limited";
       return await allow([intakeRecipient(canonicalEmail)]) ? "admitted" : "suppressed";
     },

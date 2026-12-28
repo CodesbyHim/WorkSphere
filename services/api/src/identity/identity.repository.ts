@@ -48,6 +48,19 @@ export function findTransferCredential(db: PrismaClient | Prisma.TransactionClie
   return db.user.findUnique({ where: { id }, select: { passwordHash: true, disabledAt: true, credentialVersion: true } });
 }
 
+// The caller holds the account lock used by login, refresh and other session writes.
+export async function replaceAccountCredential(tx: Prisma.TransactionClient, id: string, credentialVersion: number,
+  passwordHash: string, changedAt: Date, reason: "password_reset" | "password_changed") {
+  const { count } = await tx.user.updateMany({ where: { id, disabledAt: null, credentialVersion },
+    data: { passwordHash, credentialVersion: { increment: 1 }, credentialChangedAt: changedAt } });
+  if (count !== 1) return false;
+  await tx.$executeRaw`UPDATE auth_sessions SET revoked_at=GREATEST(${changedAt},created_at),revoke_reason=${reason}
+    WHERE user_id=${id}::uuid AND revoked_at IS NULL`;
+  await tx.$executeRaw`UPDATE refresh_tokens r SET used_at=GREATEST(${changedAt},r.issued_at) FROM auth_sessions s
+    WHERE r.session_id=s.id AND s.user_id=${id}::uuid AND r.used_at IS NULL`;
+  return true;
+}
+
 export function findEnabledAccountEmail(tx: Prisma.TransactionClient, id: string) {
   return tx.user.findFirst({ where: { id, disabledAt: null }, select: { normalizedEmail: true } });
 }

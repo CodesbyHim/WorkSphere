@@ -31,6 +31,7 @@ const base = z.object({
   TRUST_INVITATION_MAILBOX_PROOF: bool,
   ACCOUNT_EMAIL_VERIFICATION_ENABLED: bool,
   REGISTRATION_ENABLED: bool,
+  PASSWORD_RECOVERY_ENABLED: bool,
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
   OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2", "supabase"]).default("disabled"),
@@ -56,7 +57,7 @@ const base = z.object({
       config.EMAIL_PROVIDER !== "resend" || config.INVITATION_VERIFICATION_MODE !== "email")) {
     ctx.addIssue({ code: "custom", path: ["TRUST_INVITATION_MAILBOX_PROOF"], message: "Mailbox proof requires trusted production email invitations." });
   }
-  for (const flag of ["ACCOUNT_EMAIL_VERIFICATION_ENABLED", "REGISTRATION_ENABLED"] as const) {
+  for (const flag of ["ACCOUNT_EMAIL_VERIFICATION_ENABLED", "REGISTRATION_ENABLED", "PASSWORD_RECOVERY_ENABLED"] as const) {
     if (config[flag] && !enabled) ctx.addIssue({ code: "custom", path: [flag], message: "This feature requires email delivery." });
   }
   if (config.INVITATION_VERIFICATION_MODE === "email" && !enabled) {

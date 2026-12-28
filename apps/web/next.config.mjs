@@ -20,7 +20,7 @@ const nextConfig = {
         { key: "Cache-Control", value: "no-store" },
         { key: "Referrer-Policy", value: "no-referrer" },
       ],
-    }, ...["/account/verify-email", "/register/verify"].map(source => ({
+    }, ...["/account/verify-email", "/register/verify", "/reset-password"].map(source => ({
       source,
       headers: [
         { key: "Cache-Control", value: "no-store" },

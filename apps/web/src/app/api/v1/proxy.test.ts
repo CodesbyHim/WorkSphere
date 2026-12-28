@@ -57,6 +57,9 @@ it.each([
   ["auth", "registration", "request"],
   ["auth", "registration", "check"],
   ["auth", "registration", "complete"],
+  ["auth", "password-reset", "request"],
+  ["auth", "password-reset", "check"],
+  ["auth", "password-reset", "complete"],
 ].map(path => ({ path })))("rejects oversized bodies at $path before forwarding credentials", async ({ path }) => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
