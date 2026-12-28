@@ -49,19 +49,21 @@ export function createResendWebhookRoutes(prisma: PrismaClient, redis: Redis,
     if (!Number.isFinite(created.getTime()) || created.getTime() > Date.now() + 300_000) return reject(400, "INVALID_BODY");
     try {
       await prisma.$transaction(async tx => {
-        const delivery = await tx.$queryRaw<Array<{ id: string; organization_id: string }>>`
-          SELECT id, organization_id FROM email_deliveries WHERE provider='resend'
+        const delivery = await tx.$queryRaw<Array<{ id: string; organization_id: string | null; scope: string }>>`
+          SELECT id, organization_id, scope FROM email_deliveries WHERE provider='resend'
           AND provider_message_id=${data.email_id} AND state<>'compacted' LIMIT 1 FOR UPDATE`;
         const linked = delivery[0];
         const inserted = await tx.$queryRaw<Array<{ id: string }>>`
-          INSERT INTO email_webhook_events (organization_id, event_id_digest, event_type,
+          INSERT INTO email_webhook_events (organization_id, scope, event_id_digest, event_type,
             provider_message_id, provider_created_at, delivery_id, state)
-          VALUES (${linked?.organization_id ?? null}::uuid, ${digest(id)}, ${type},
+          VALUES (${linked?.organization_id ?? null}::uuid, ${linked?.scope ?? "tenant"}, ${digest(id)}, ${type},
             ${data.email_id}, ${created}, ${linked?.id ?? null}::uuid, ${linked ? "pending" : "unmatched"})
           ON CONFLICT (provider, event_id_digest) DO NOTHING RETURNING id`;
         if (linked && inserted[0]) {
-          await tx.$executeRaw`INSERT INTO outbox_events (organization_id, email_webhook_event_id, kind, payload)
-            VALUES (${linked.organization_id}::uuid, ${inserted[0].id}::uuid, 'email.provider_event_received',
+          const identity = linked.scope === "identity";
+          await tx.$executeRaw`INSERT INTO outbox_events (organization_id, scope, email_webhook_event_id, identity_webhook_id, kind, payload_version, payload)
+            VALUES (${linked.organization_id}::uuid, ${linked.scope}, ${identity ? null : inserted[0].id}::uuid,
+              ${identity ? inserted[0].id : null}::uuid, ${identity ? "identity.email_webhook" : "email.provider_event_received"}, ${identity ? 2 : 1},
               jsonb_build_object('eventId', ${inserted[0].id}::uuid::text, 'eventType', ${type}::text))`;
         }
       });

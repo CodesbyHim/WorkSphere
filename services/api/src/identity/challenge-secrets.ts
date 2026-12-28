@@ -22,7 +22,7 @@ export function canonicalIdentityRecipient(value: string) {
 }
 
 type KeySet = { currentVersion: string; versions: Readonly<Record<string, string>> };
-type IdentityKeyConfig = { fingerprints: KeySet; encryption: KeySet };
+export type IdentityKeyConfig = { fingerprints: KeySet; encryption: KeySet };
 function readKeys({ currentVersion, versions }: KeySet) {
   const keys = new Map<string, Buffer>();
   const entries = Object.entries(versions);
@@ -37,6 +37,7 @@ function readKeys({ currentVersion, versions }: KeySet) {
 }
 
 type RecipientScope = { kind: "intake" | "challenge"; id: string; purpose: IdentityPurpose };
+type DeliveryScope = { deliveryId: string; challengeId: string; purpose: IdentityPurpose };
 export type EncryptedRecipient = {
   recipientCiphertext: Uint8Array<ArrayBuffer>;
   recipientNonce: Uint8Array<ArrayBuffer>;
@@ -44,6 +45,8 @@ export type EncryptedRecipient = {
 };
 const associatedData = ({ kind, id, purpose }: RecipientScope) =>
   Buffer.from(JSON.stringify(["worksphere:identity-recipient:v1", kind, purpose, id]));
+const deliveryData = ({ deliveryId, challengeId, purpose }: DeliveryScope) =>
+  Buffer.from(JSON.stringify(["worksphere:identity-delivery:v1", purpose, challengeId, deliveryId]));
 
 export function createIdentityChallengeSecrets(config: IdentityKeyConfig) {
   const fingerprints = readKeys(config.fingerprints);
@@ -58,7 +61,26 @@ export function createIdentityChallengeSecrets(config: IdentityKeyConfig) {
     if (!key) throw new Error("Identity fingerprint key unavailable.");
     return createHmac("sha256", key).update(JSON.stringify(["worksphere:identity-hmac:v1", version, scope, value])).digest();
   }
+  function seal(context: Buffer, value: string) {
+    const keyVersion = encryption.currentVersion;
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", encryption.keys.get(keyVersion)!, nonce);
+    cipher.setAAD(context);
+    return { keyVersion, nonce, ciphertext: Buffer.concat([cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]) };
+  }
+  function open(context: Buffer, secret: { keyVersion: string; nonce: Uint8Array; ciphertext: Uint8Array }) {
+    try {
+      const key = encryption.keys.get(secret.keyVersion);
+      if (!key) throw new Error();
+      const bytes = Buffer.from(secret.ciphertext);
+      const decipher = createDecipheriv("aes-256-gcm", key, secret.nonce);
+      decipher.setAAD(context);
+      decipher.setAuthTag(bytes.subarray(-16));
+      return Buffer.concat([decipher.update(bytes.subarray(0, -16)), decipher.final()]).toString("utf8");
+    } catch { throw new Error("Identity encrypted data unavailable."); }
+  }
   return {
+    encryptionKeyVersion: encryption.currentVersion,
     recipientFingerprint(recipient: string, version = fingerprints.currentVersion) {
       const canonical = canonicalIdentityRecipient(recipient);
       if (!canonical) throw new Error("Invalid identity recipient.");
@@ -68,25 +90,23 @@ export function createIdentityChallengeSecrets(config: IdentityKeyConfig) {
       return keyedDigest(`admission:${scope}`, value, fingerprints.currentVersion).toString("hex");
     },
     encryptRecipient(scope: RecipientScope, recipient: string): EncryptedRecipient {
-      const encryptionKeyVersion = encryption.currentVersion;
-      const recipientNonce = randomBytes(12);
-      const cipher = createCipheriv("aes-256-gcm", encryption.keys.get(encryptionKeyVersion)!, recipientNonce);
-      cipher.setAAD(associatedData(scope));
-      return { encryptionKeyVersion, recipientNonce,
-        recipientCiphertext: Buffer.concat([cipher.update(recipient, "utf8"), cipher.final(), cipher.getAuthTag()]) };
+      const { keyVersion, nonce, ciphertext } = seal(associatedData(scope), recipient);
+      return { encryptionKeyVersion: keyVersion, recipientNonce: nonce, recipientCiphertext: ciphertext };
     },
     decryptRecipient(scope: RecipientScope, encrypted: EncryptedRecipient) {
       try {
-        const key = encryption.keys.get(encrypted.encryptionKeyVersion);
-        if (!key) throw new Error();
-        const bytes = Buffer.from(encrypted.recipientCiphertext);
-        const decipher = createDecipheriv("aes-256-gcm", key, encrypted.recipientNonce);
-        decipher.setAAD(associatedData(scope));
-        decipher.setAuthTag(bytes.subarray(-16));
-        return Buffer.concat([decipher.update(bytes.subarray(0, -16)), decipher.final()]).toString("utf8");
+        return open(associatedData(scope), { keyVersion: encrypted.encryptionKeyVersion,
+          nonce: encrypted.recipientNonce, ciphertext: encrypted.recipientCiphertext });
       } catch {
         throw new Error("Identity recipient data unavailable.");
       }
+    },
+    encryptDeliveryToken(scope: DeliveryScope, token: string) {
+      if (!isCanonicalIdentityToken(token)) throw new Error("Invalid identity delivery token.");
+      return seal(deliveryData(scope), token);
+    },
+    decryptDeliveryToken(scope: DeliveryScope, encrypted: Parameters<typeof open>[1]) {
+      return open(deliveryData(scope), encrypted);
     },
   };
 }

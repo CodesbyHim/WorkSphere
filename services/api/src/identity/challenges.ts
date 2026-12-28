@@ -26,7 +26,8 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && tim
 const recipientKey = (row: RecipientData) => row.fingerprintKeyVersion && row.recipientFingerprint
   ? { fingerprintKeyVersion: row.fingerprintKeyVersion, recipientFingerprint: row.recipientFingerprint } : null;
 
-function accountEligible(account: Account | null, purpose: IdentityPurpose): account is Account {
+export function identityAccountEligible<T extends Pick<Account, "disabledAt" | "emailVerifiedAt" |
+  "emailRecoveryPolicy" | "platformAdmin" | "identityOrigin">>(account: T | null, purpose: IdentityPurpose): account is T {
   return account !== null && account.disabledAt === null && (purpose !== "password_reset" ||
     (account.emailVerifiedAt !== null && account.emailRecoveryPolicy === "verified_email" && !account.platformAdmin
       && account.identityOrigin !== "operator" && account.identityOrigin !== "synthetic"));
@@ -62,7 +63,7 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
       const existing = await db.user.findUnique({ where: { normalizedEmail: email }, select: { id: true } });
       return existing ? null : { email };
     }
-    if (!accountEligible(account, purpose) || account.credentialVersion !== challenge.credentialVersion
+    if (!identityAccountEligible(account, purpose) || account.credentialVersion !== challenge.credentialVersion
       || !matchesRecipient(challenge, account.normalizedEmail)) return null;
     return { userId: account.id, credentialVersion: account.credentialVersion };
   }
@@ -75,15 +76,17 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
       let binding = {};
       if (input.purpose === "verify_existing_email") {
         const account = await lockIdentityAccount(tx, input.userId);
-        if (!accountEligible(account, input.purpose) || account.credentialVersion !== input.credentialVersion
+        if (!identityAccountEligible(account, input.purpose) || account.credentialVersion !== input.credentialVersion
           || account.normalizedEmail !== email) return null;
         binding = { userId: account.id, credentialVersion: account.credentialVersion };
       }
       const id = randomUUID();
+      const key = secrets.recipientFingerprint(email);
+      await lockIdentityRecipient(tx, key);
       const createdAt = await identityDatabaseTime(tx);
       return tx.identityEmailRequest.create({ data: {
         id, purpose: input.purpose, requestId, createdAt, expiresAt: after(createdAt, policy.intakeTtlSeconds), ...binding,
-        ...secrets.recipientFingerprint(email), ...secrets.encryptRecipient({ id, purpose: input.purpose, kind: "intake" }, email),
+        ...key, ...secrets.encryptRecipient({ id, purpose: input.purpose, kind: "intake" }, email),
       }, select: { id: true, expiresAt: true } });
     },
 
@@ -115,7 +118,7 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
       const existingRegistration = purpose === "registration" &&
         await tx.user.findUnique({ where: { normalizedEmail: email }, select: { id: true } });
       if (existingRegistration || (purpose !== "registration" &&
-        (!accountEligible(account, purpose) || account.normalizedEmail !== email ||
+        (!identityAccountEligible(account, purpose) || account.normalizedEmail !== email ||
           (purpose === "verify_existing_email" && account.credentialVersion !== intake.credentialVersion) ||
           (purpose === "password_reset" && account.credentialChangedAt && account.credentialChangedAt >= intake.createdAt)))) {
         await finishIdentityRequest(tx, intakeId, "suppressed", now);
@@ -135,7 +138,7 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
         tokenDigest: identityTokenDigest(purpose, token)!, issuedAt: now, expiresAt,
       }, select: { id: true } });
       await finishIdentityRequest(tx, intakeId, "processed", now);
-      return { id, purpose, token, recipient: email, expiresAt };
+      return { id, purpose, token, recipient: email, issuedAt: now, expiresAt };
     },
 
     // A point-in-time check for admission before password work. Only consumeProof authorizes a commit.

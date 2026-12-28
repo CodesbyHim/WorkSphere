@@ -65,6 +65,7 @@ afterEach(async () => {
     WHERE organization_id = ANY($1::uuid[]) AND state NOT IN ('completed', 'failed')
   `, [ids]);
   for (const { organizationId, id: eventId } of events) {
+    if (!organizationId) throw new Error("Expected tenant notification work.");
     await bull.remove(outboxJobId({ organizationId, eventId, version: 1 }));
   }
   await pool.query("UPDATE organizations SET archived_at = clock_timestamp() WHERE id = ANY($1::uuid[]) AND archived_at IS NULL", [ids]);

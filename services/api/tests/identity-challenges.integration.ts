@@ -198,11 +198,15 @@ it("rejects proof that expires while its row is locked, then permits explicit in
 
 it("expires intake with the database clock and clears its private fields without issuing proof", async () => {
   const recipient = email(), id = randomUUID(), now = await identityDatabaseTime(db);
-  await db.identityEmailRequest.create({ data: {
-    id, purpose: "registration", requestId: randomUUID(), createdAt: new Date(now.getTime() - 2000),
-    expiresAt: new Date(now.getTime() - 1000), ...secrets.recipientFingerprint(recipient),
-    ...secrets.encryptRecipient({ kind: "intake", id, purpose: "registration" }, recipient),
-  } });
+  await db.$transaction(async tx => {
+    const key = secrets.recipientFingerprint(recipient);
+    await lockIdentityRecipient(tx, key);
+    await tx.identityEmailRequest.create({ data: {
+      id, purpose: "registration", requestId: randomUUID(), createdAt: new Date(now.getTime() - 2000),
+      expiresAt: new Date(now.getTime() - 1000), ...key,
+      ...secrets.encryptRecipient({ kind: "intake", id, purpose: "registration" }, recipient),
+    } });
+  });
   expect(await db.$transaction(tx => expireIdentityRequest(tx, id))).toBe(true);
   expect(await issue(id)).toBeNull();
   expect(await db.identityEmailRequest.findUniqueOrThrow({ where: { id } })).toMatchObject({

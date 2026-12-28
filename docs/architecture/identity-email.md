@@ -1,0 +1,29 @@
+# Account lifecycle email
+
+Identity delivery uses the existing dispatcher, email and webhook queues, provider adapters and workers. Tenant jobs keep their version 1 payloads and stable IDs. Identity jobs use version 2, an explicit identity scope and a kind-specific stable ID. Their durable payloads contain only intake, delivery or webhook identifiers and the supported webhook event type. The dispatcher sends identity work only to the email or webhook queue. Tenant notification, audit and SSE readers retain their organization predicates.
+
+## Transactions and delivery scope
+
+Internal intake creation commits one request and one outbox event. The worker rechecks pending intake and checks deployment reservation admission before opening the issuance transaction. It resolves account eligibility asynchronously, locks the user first when bound, then the recipient and intake, and applies the existing durable recipient limits. Accepted issuance commits the challenge, delivery, encrypted retry copy, send outbox event and terminal intake state together. Unknown, superseded and ineligible requests are suppressed. Resend leaves other valid challenges intact.
+
+Identity delivery has either a matching challenge and purpose or a global credential-mutation audit event and its user. A credential notice records a keyed recipient fingerprint for rechecking at send time. Notice creation belongs in the caller's credential/audit transaction. The caller can use deployment reservation admission before entering that transaction. Recovery and verification proofs are reevaluated against the account, canonical address and credential version just before a send lease is reserved. Registration proofs also recheck canonical account availability. The worker locks the user, recipient and challenge before the delivery and outbox rows, then releases those locks before calling the provider.
+
+Proof links use the trusted frontend origin and fixed fragments at `/register/verify`, `/reset-password` and `/account/verify-email`. Security notices are token-free. The sender, origin, provider and template version are frozen per identity delivery. Incompatible configuration terminates the pending delivery. The AES-GCM retry copy is bound to the challenge, delivery and purpose in its own context. The existing provider adapter gets a stable delivery idempotency key. Verify hosted sender-domain click tracking and link rewriting are disabled before admitting public proof traffic. Provider acceptance and callbacks only update delivery state.
+
+## Retry and retention
+
+Proof emails have a 15-minute delivery deadline and need at least five minutes of proof validity after the configured provider timeout. Notices have a 24-hour deadline. Four total attempts are allowed, with delays of 30 seconds, two minutes and five minutes for definite transient failures. Redis provider admission uses a shared per-provider minute window with initial partitions of 40 attempts for invitations, 20 for password recovery and 20 for other identity mail. Retries use the same partition. Admission failures leave work queued within its durable deadline. An uncertain result or expired sending lease becomes terminal `unknown`. Late results cannot update a different or expired lease.
+
+The email worker erases identity retry secrets on submission, cancellation, failure or uncertainty. Its bounded sweep expires intake and challenges, ends unavailable deliveries, retires quota fingerprints after the rolling window, and compacts aged deliveries. Signed callbacks resolve provider and message ID under the delivery lock, inherit that row's scope, and use the existing global deduplication key. Webhook compaction keeps deduplication tombstones. The database maintenance function retires eligible terminal identity outbox records, then aged unreferenced challenge deliveries, challenges, intake receipts and unused recipient rows. Compacted notice IDs retain deduplication against the source audit event. The runtime role can execute this function and lacks general outbox DELETE permission.
+
+## Local verification and rollout
+
+Apply the migration and runtime-role grants to isolated PostgreSQL first. Use disposable Redis and Mailpit and the existing delivery workers. The identity worker reads `IDENTITY_EMAIL_ENABLED`, which defaults to `false`. `IDENTITY_EMAIL_KEYS` accepts an object with `fingerprints` and `encryption` entries. Each entry has a `currentVersion` and a `versions` object mapping versions to distinct 32-byte base64url keys. Supply key values in ignored local configuration or the deployment secret store.
+
+```powershell
+node tests/e2e/run.mjs --integration --integration-file=tests/identity-email.integration.ts
+```
+
+Deploy the dispatcher and both email workers with version 2 support before allowing identity producers. Keep public account endpoints gated through the integrated release check. To pause identity traffic, stop producers and set `IDENTITY_EMAIL_ENABLED=false` on the email worker while retaining the keyset and upgraded workers. Keep callback and cleanup processing active. Before removing an old encryption key, deploy overlapping versions and run the existing `email:rotate-secrets` command. That command rotates live invitation and identity delivery copies. Retain old versions while pending intake or registration proofs still reference them. Coordinate fingerprint-version changes after draining active intake, proofs and quota windows.
+
+See the [invitation email runbook](invitation-email.md), [callback lifecycle](email-webhooks.md) and [identity database lock order](identity-database.md) for the shared operational contract.

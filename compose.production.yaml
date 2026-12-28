@@ -222,6 +222,8 @@ services:
     command: [node, services/api/dist/email-worker.js]
     environment:
       <<: [*database, *queue, *integrations]
+      IDENTITY_EMAIL_ENABLED: ${IDENTITY_EMAIL_ENABLED:-false}
+      IDENTITY_EMAIL_KEYS: ${IDENTITY_EMAIL_KEYS:-}
     networks: [infrastructure, egress]
 
   webhook-worker:

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { DispatcherEnvironment } from "./config.js";
-import { eventContractError, outboxJobPayload } from "./contract.js";
+import { eventContractError, identityOutboxJobPayload, outboxJobPayload } from "./contract.js";
 import type { OutboxQueue, QueueStatus } from "./queue.js";
 import type { ClaimedEvent, FailureCode, OutboxRepository } from "./repository.js";
 
@@ -28,13 +28,15 @@ export function createDispatcher(
 
     const invalid = eventContractError(event);
     if (invalid) return fail(invalid);
-    const destination = event.kind === "email.delivery_requested" ? emailQueue :
-      event.kind === "email.provider_event_received" ? webhookQueue :
+    const destination = ["email.delivery_requested", "identity.email_intake", "identity.email_delivery"].includes(event.kind) ? emailQueue :
+      ["email.provider_event_received", "identity.email_webhook"].includes(event.kind) ? webhookQueue :
       event.kind === "attachment.delete_requested" ? attachmentQueue : queue;
     if (!destination) return fail("EVENT_CONTRACT_UNSUPPORTED");
-    const payload = outboxJobPayload.parse({
-      organizationId: event.organizationId, eventId: event.id, version: 1,
-    });
+    const parsed = event.scope === "identity"
+      ? identityOutboxJobPayload.safeParse({ scope: event.scope, kind: event.kind, eventId: event.id, version: 2 })
+      : outboxJobPayload.safeParse({ organizationId: event.organizationId, eventId: event.id, version: 1 });
+    if (!parsed.success) return fail("EVENT_CONTRACT_UNSUPPORTED");
+    const payload = parsed.data;
     let status: QueueStatus;
     try {
       status = await destination.inspect(payload);
