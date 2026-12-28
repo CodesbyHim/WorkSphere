@@ -14,7 +14,7 @@ import { lockMemberAccounts } from "../authorization/organization.js";
 import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../identity/password.js";
 import { normalizeEmail } from "../identity/email.js";
 import {
-  findCurrentPasswordHash, findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveTransferSession,
+  findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveTransferSession,
   lockEnabledAccount,
 } from "../identity/identity.repository.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
@@ -230,17 +230,19 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
       }
       return db.$transaction(async tx => {
         await lock(tx, id);
-        if (!await lockActiveTransferSession(tx, sessionId, userId)) throw credentialFailure();
         const initial = await actor(tx, userId, id);
         await lockMemberAccounts(tx, id, initial.id, targetId);
+        if (!await lockActiveTransferSession(tx, sessionId, userId)) throw credentialFailure();
         const a = await actor(tx, userId, id);
         if (a.id !== expected.actorMembershipId) throw reviewedConflict();
         await reviewedTarget(tx, id, a.id, expected.actor);
         const target = await reviewedTarget(tx, id, targetId, expected.target);
         if (target.id === a.id) throw conflict("Select another active member.");
         if (target.user.disabledAt) throw missing();
-        const current = await findCurrentPasswordHash(tx, userId);
-        if (current?.passwordHash !== credential.passwordHash) throw credentialFailure();
+        const current = await findTransferCredential(tx, userId);
+        if (!current || current.credentialVersion !== credential.credentialVersion || current.passwordHash !== credential.passwordHash) {
+          throw credentialFailure();
+        }
         const updated = await updateMemberRole(tx, target.id, "owner");
         await updateFormerOwnerRole(tx, a.id, "manager");
         await revokeSponsorship(tx, id, a.id, a.id, reqId);
@@ -354,7 +356,9 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
           if (!locked || !eligible(locked) || invitationState(locked, await invitationDatabaseTime(tx)) !== "pending") throw provisioningUnavailable();
           // PostgreSQL resolves concurrent inserts across organizations. Existing accounts,
           // including disabled accounts, are never updated by this insert.
-          const [user] = await insertInvitedAccount(tx, { normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash });
+          const [user] = await insertInvitedAccount(tx, {
+            normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash,
+          }, locked.verificationMode === "legacy");
           if (!user) throw provisioningUnavailable();
           const membership = await redeem(tx, locked, user.id, reqId);
           await audit(tx, null, null, user.id, reqId, "user.created", "user", user.id,

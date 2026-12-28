@@ -50,9 +50,17 @@ export async function provisionDemoData(tx: Prisma.TransactionClient, passwordHa
       (emailOwner && emailOwner.id !== ids.user) || user?.disabledAt) {
     throw new DemoProvisioningError("Demo user conflicts with existing data.");
   }
-  await tx.user.upsert({ where: { id: ids.user }, update: { passwordHash }, create: {
-    id: ids.user, normalizedEmail: demoEmail, displayName: "Demo Owner", passwordHash, platformAdmin: false,
-  } });
+  if (user) {
+    const updated = await tx.$executeRaw`UPDATE users SET password_hash = ${passwordHash},
+      credential_version = credential_version + 1, credential_changed_at = clock_timestamp()
+      WHERE id = ${ids.user}::uuid AND normalized_email = ${demoEmail} AND disabled_at IS NULL AND NOT platform_admin`;
+    if (updated !== 1) throw new DemoProvisioningError("Demo user conflicts with existing data.");
+  } else {
+    await tx.user.create({ data: {
+      id: ids.user, normalizedEmail: demoEmail, displayName: "Demo Owner", passwordHash,
+      identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only",
+    } });
+  }
 
   const membership = await tx.membership.findUnique({ where: { id: ids.membership } });
   const pair = await tx.membership.findUnique({ where: { organizationId_userId: {

@@ -22,10 +22,14 @@ it("provisions repeatable demo data and a valid Argon2id verifier without persis
   await expect(client.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(20020)`;
     await provisionDemoData(tx, hash);
+    const initial = await tx.user.findUniqueOrThrow({ where: { normalizedEmail: demoEmail } });
+    expect(initial).toMatchObject({ identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only",
+      emailVerifiedAt: null, emailVerificationMethod: null, credentialVersion: 0, credentialChangedAt: null });
     await provisionDemoData(tx, hash);
     const user = await tx.user.findUniqueOrThrow({ where: { normalizedEmail: demoEmail } });
     expect(await verifyPassword(user.passwordHash, password)).toBe(true);
     expect(user.passwordHash).not.toBe(password);
+    expect(user).toMatchObject({ id: initial.id, credentialVersion: 1, credentialChangedAt: expect.any(Date) });
     const membership = await tx.membership.findUniqueOrThrow({ where: { organizationId_userId: {
       organizationId: "00000000-020a-4000-8000-000000000001", userId: user.id,
     } } });

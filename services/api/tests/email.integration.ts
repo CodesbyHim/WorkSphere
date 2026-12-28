@@ -231,6 +231,8 @@ it("atomically resolves duplicate accounts across organizations without overwrit
   const outcomes = await Promise.allSettled([a, b].map(offer => service.provision({ token: offer.token, displayName: "Recipient", password }, "email-test", async () => {})));
   expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
   const user = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
+  expect(user).toMatchObject({ identityOrigin: "legacy", emailRecoveryPolicy: "review_required",
+    emailVerifiedAt: null, emailVerificationMethod: null });
   expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(1);
   expect(await prisma.auditEvent.count({ where: { action: "user.created", subjectKey: user.id } })).toBe(1);
 });

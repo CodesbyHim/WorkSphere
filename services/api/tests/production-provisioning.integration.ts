@@ -31,7 +31,10 @@ it("atomically creates scoped accounts, grants, sample data and audit records, t
     const members = await tx.membership.findMany({ where: { organizationId: id }, include: { user: true } });
     expect(members.map(m => m.role).sort()).toEqual(["manager", "member", "owner"]);
     expect(await verifyPassword(members[0].user.passwordHash, password)).toBe(true);
-    expect(members.every(m => m.user.platformAdmin === false)).toBe(true);
+    for (const { user } of members) {
+      expect(user).toMatchObject({ platformAdmin: false, identityOrigin: "operator", emailRecoveryPolicy: "operator_only",
+        emailVerifiedAt: null, emailVerificationMethod: null, credentialVersion: 0, credentialChangedAt: null });
+    }
     const project = await tx.project.findFirstOrThrow({ where: { organizationId: id } });
     expect(await tx.projectMembership.count({ where: { organizationId: id, projectId: project.id } })).toBe(3);
     expect(await tx.milestone.count({ where: { organizationId: id } })).toBe(1);

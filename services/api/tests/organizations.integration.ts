@@ -157,6 +157,29 @@ it("requires the transfer operation to grant an owner role", async () => {
   expect((await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).role).toBe("member");
 });
 
+it.each([false, true])("rejects stale ownership transfer after a credential write (session revoked: %s)", async revoke => {
+  const { org, actor, target, expected, session } = await transferFixture();
+  const requestId = `transfer-credential-race-${revoke}`;
+  let result: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    await tx.user.update({ where: { id: actor.userId }, data: { credentialVersion: { increment: 1 } } });
+    result = service.transfer(actor.userId, session.id, org.id, target.id, expected, password, requestId).catch(error => error);
+    await expect.poll(async () => {
+      const [{ blocked }] = await tx.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE NOT granted AND ${pid}::integer = ANY(pg_blocking_pids(pid))
+      ) AS blocked`;
+      return blocked;
+    }, { timeout: 3000 }).toBe(true);
+    await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id=${session.id}::uuid FOR UPDATE NOWAIT`;
+    if (revoke) await tx.authSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+  });
+  expect(await result).toMatchObject({ code: "CREDENTIAL_VERIFICATION_FAILED" });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: actor.id } })).toMatchObject({ role: "owner" });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ role: "member" });
+  expect(await prisma.auditEvent.count({ where: { requestId } })).toBe(0);
+});
+
 it("protects the last active owner from demotion and removal", async () => {
   const org = await createOrg(); const member = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id } });
   await expect(service.changeRole(users.owner, org.id, member.id, "manager", review(member), "last-owner"))
@@ -344,7 +367,8 @@ it("provisions a hashed credential, consumes the offer once and issues no sessio
   expect(response.headers["set-cookie"]).toBeUndefined();
   expect(published).toEqual([{ version: 1, type: "access.changed", organizationId: org.id }]);
   const identity = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
-  expect(identity).toMatchObject({ displayName: "New member", platformAdmin: false });
+  expect(identity).toMatchObject({ displayName: "New member", platformAdmin: false, identityOrigin: "synthetic",
+    emailRecoveryPolicy: "operator_only", emailVerifiedAt: null, emailVerificationMethod: null });
   expect(identity.passwordHash.startsWith("$argon2id$") && await verifyPassword(identity.passwordHash, newPassword)).toBe(true);
   expect(await prisma.authSession.count({ where: { userId: identity.id } })).toBe(0);
   const membership = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id, userId: identity.id } });

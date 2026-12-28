@@ -112,7 +112,17 @@ Every write locks the organization row and rechecks the actor, target membership
 
 New passwords must contain 15–128 Unicode characters. They are used exactly as supplied: no trimming, case conversion or truncation. `hashPassword` produces Argon2id PHC verifiers with an independent 16-byte random salt, 19,456 KiB memory, two iterations and one lane. The API pins `argon2` 0.45.2 and verifies the native package in its compiled Linux image. Stored verifiers are checked for type, format and bounded cost before native verification; malformed verifiers fail closed. Hashing and verification share a queue with at most two native jobs running and 16 waiting. Excess work receives a capacity error.
 
-The internal credential service trims and lowercases email before a Prisma lookup. It checks the password and rejects disabled users. Unknown users run a synthetic dummy verifier to reduce timing-based enumeration. Unknown users, wrong passwords, locked fixture verifiers and disabled users all produce the same generic authentication failure. Successful results contain only user ID, canonical email, display name and the platform administrator flag. No public registration is available.
+The internal credential service trims and lowercases email before a Prisma lookup. It checks the password and rejects disabled users. Unknown users run a synthetic dummy verifier to reduce timing-based enumeration. Unknown users, wrong passwords, locked fixture verifiers and disabled users all produce the same generic authentication failure. The verifier returns the observed credential version separately from the safe identity fields used by the API.
+
+The account identity migration sets existing users to `legacy` origin, `review_required` recovery policy and credential version zero. Email verification and credential-change timestamps are null. Existing email addresses, password verifiers, memberships and sessions retain their stored values. PostgreSQL checks paired email proof fields, supported metadata values, nonnegative credential versions and proof for public-registration identities. New operator-provisioned accounts use `operator` origin. New seed, demo and manual invitation accounts use `synthetic` origin. Both use `operator_only` recovery policy. Existing email invitation flows leave account proof unset.
+
+### Account and session lock order
+
+Password verification runs before the transaction. Login takes a PostgreSQL `FOR SHARE` lock on the user, then checks enablement and the verified credential version before creating the session, refresh token and audit event together. Refresh and logout resolve the session owner with a read when needed, then lock the user `FOR SHARE` and the scoped session `FOR UPDATE`. They recheck session and token state before writing refresh tokens or audit events. Independent sessions can share the user lock.
+
+Ownership transfer locks the organization first, then the actor and target user rows `FOR SHARE` in user ID order, then the actor session `FOR SHARE`. It rechecks the session, reviewed membership state and credential version before changing ownership. Credential writers that revoke sessions must update or exclusively lock the user first, then lock affected sessions before writing refresh tokens and audit. The development demo provisioner increments the credential version and records the database change time when replacing its password verifier. Existing demo sessions retain their established behavior.
+
+The five account lifecycle audit actions for email verification, password reset, password change, profile update and recovery policy change are allowed in the global audit log. PostgreSQL rejects tenant-scoped events with those actions. The tenant audit contract remains scoped to organization and project activity.
 
 ## Authentication and browser contract
 
@@ -126,7 +136,7 @@ Access JWTs use pinned `jose` 6.2.18, HS256 only, a separate random 32-byte-or-l
 
 ## Implemented relationships
 
-This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The current [Prisma schema](../../services/api/prisma/schema.prisma) represents all ten migrations. Later migrations add [task comment storage and its scoped API](task-comments.md), durable notifications, provider integrations and attachment metadata.
+This diagram focuses on identity, sessions, and audit events. The sections below cover project, work, and processing relationships. The [Prisma schema](../../services/api/prisma/schema.prisma) includes [task comment storage and its scoped API](task-comments.md), durable notifications, provider integrations and attachment metadata.
 
 ```mermaid
 erDiagram
@@ -148,7 +158,7 @@ erDiagram
 | User and organization | Unique canonical email and slug. Writes must supply trimmed, lowercase email without whitespace. Platform administrator is a global flag. | Normalize email on entry. Verify user identity, email syntax and credential hashes. A platform administrator needs a separate authorized membership to read private tenant content. |
 | Membership | Unique organization/user pair, stable user and tenant identity, restricted role values. Foreign keys preserve referenced history when a member leaves. | Check active user, organization and membership on each request. Lock the organization for transfer, demotion or removal, and commit the successor owner and audit entry together. Protect each tenant's last active owner when disabling a global user. |
 | Invitation | Sponsor and optional accepter reference (organization, membership). State checks require the accepter on acceptance. Unique 32-byte token digest and one pending offer per canonical address per organization. | Generate and hash an unpredictable token. Verify identity, email, expiry and authority and consume the offer atomically. Explicitly resolve an expired pending offer before reissue. |
-| Session and refresh token | One session belongs to one user. Unique digest, same-session predecessor, immutable lineage, one successor per predecessor, and at most one unspent token per session. | Persist only a digest of a high-entropy token. Lock the session, consume the current token and insert its successor atomically. Revoke on reuse and retain spent digests throughout the applicable session lifetime and reuse-detection window. A 32-byte check validates representation. The issuing service must perform the hashing. |
+| Session and refresh token | One session belongs to one user. Unique digest, same-session predecessor, immutable lineage, one successor per predecessor, and at most one unspent token per session. | Persist only a digest of a high-entropy token. Lock the user before the session, consume the current token and insert its successor atomically. Revoke on reuse and retain spent digests throughout the applicable session lifetime and reuse-detection window. A 32-byte check validates representation. The issuing service must perform the hashing. |
 | Audit event | Member actors require both tenant and scoped membership. User/platform actors require a global user. System events carry neither actor FK. Global actions are allowlisted. A trigger rejects UPDATE, DELETE and TRUNCATE, including owner-issued ordinary DML. | Derive the actor, subject and tenant from the authorized mutation, allowlist details and commit the event with the change. Use a separate runtime login with SELECT/INSERT on audit and without DDL or table ownership. A privileged administrator can alter triggers. |
 
 Tenant FKs enforce relationship integrity. Scoped queries must independently enforce read and write permissions, including on nested resources. PostgreSQL RLS is deferred. Hard deletes and key updates on referenced rows are restricted. Membership removal preserves the original author reference.
@@ -285,6 +295,16 @@ npm.cmd run test:api
 ```
 
 The seed serializes concurrent runs and uses stable IDs in one transaction. Expect two organizations, six users, six memberships covering all four roles, one expired invitation and one audit event. The fixtures include a former member and a platform administrator with no tenant grant. One user is a manager in Cobalt and a member in Willow. Seeded identities have a locked password verifier. The expired invitation contains only a digest. The suite rolls back individual test writes and retains the synthetic fixtures.
+
+For account identity upgrade coverage, apply migrations through `20261216100000_job_recovery` to an empty disposable `worksphere_test` database using the previous revision's migration tree. Apply the fixture before deploying the current migration, then provision the test writer as above. Use fresh fixture data for each upgrade run because the compatibility test rotates the legacy refresh token.
+
+```powershell
+Get-Content -Raw services/api/tests/account-identity-upgrade-fixture.sql | docker exec -i worksphere-schema-check psql -X -v ON_ERROR_STOP=1 -U postgres -d worksphere_test
+npm.cmd run db:deploy -w @worksphere/api
+$env:TEST_IDENTITY_UPGRADE = '1'
+npm.cmd run test:db -w @worksphere/api -- tests/auth.integration.ts
+Remove-Item Env:TEST_IDENTITY_UPGRADE
+```
 
 4. **Deploy to a retained database.** After isolated verification, check the direct target with `SELECT current_database(), current_user` and match host, port and cluster to the intended deployment. Inspect existing tables and migration history. Run deploy once and check status in a serialized migration job before rolling out the API. For Docker, build the API Dockerfile with `--target migrate` and run that image on the database network with MIGRATION_DATABASE_URL injected. Its default command deploys committed migrations. The API runtime image starts the server independently.
 

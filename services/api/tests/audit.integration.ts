@@ -147,6 +147,8 @@ it("projects historical/deleted/unknown events safely and resolves comment, work
     subjectType: "workflow_rule", subjectKey: rule.id, detail: { projectId: hidden.id } } });
   await db.auditEvent.create({ data: { organizationId: f.org.id, actorKind: "user", actorUserId: f.owner.userId,
     requestId: "fixture", action: "session.created", subjectType: "session", subjectKey: randomUUID(), detail: { token: "CANARY" } } });
+  const globalAccountEvent = await db.auditEvent.create({ data: { actorKind: "user", actorUserId: f.owner.userId,
+    requestId: "fixture", action: "user.profile_updated", subjectType: "user", subjectKey: f.owner.userId } });
   const projectPage = await f.owner.get(f.projectPath + "/audit-events").expect(200);
   expect(projectPage.headers["cache-control"]).toBe("no-store");
   const data = projectPage.body.data as AuditPageResponse["data"];
@@ -158,6 +160,8 @@ it("projects historical/deleted/unknown events safely and resolves comment, work
   const co = await f.member("owner");
   const page = (await co.get(f.path).expect(200)).body as AuditPageResponse;
   expect(JSON.stringify(page)).not.toContain("CANARY");
+  expect(page.data.some(row => row.id === globalAccountEvent.id)).toBe(false);
+  await co.get(f.path + "?action=user.profile_updated").expect(400);
   expect(page.data.some(row => row.action === ("session.created" as string))).toBe(false);
   expect(page.data.find(row => row.id === unknown.id)).toMatchObject({ action: "unknown", subject: null, actor: null, details: {} });
   expect(page.data.find(row => row.id === deleted.id)?.subject?.id).toBe(deleted.subjectKey);

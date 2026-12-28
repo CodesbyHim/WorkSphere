@@ -1,12 +1,13 @@
 import { randomUUID, createHmac } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../src/generated/prisma/client.js";
+import { PrismaClient, type Prisma } from "../src/generated/prisma/client.js";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { parseEnvironment } from "../src/config/env.js";
 import type { AuthDependencies } from "../src/routes/auth.routes.js";
 import { localDatabase } from "../prisma/targets.js";
+import { AuthenticationError } from "../src/identity/credentials.js";
 import { hashPassword } from "../src/identity/password.js";
 import { createSessionService } from "../src/identity/sessions.js";
 import { tokenDigest } from "../src/identity/tokens.js";
@@ -22,6 +23,15 @@ const csrf = (sessionId: string) => createHmac("sha256", Buffer.from(secret, "ba
   .update(`csrf:${sessionId}`).digest("base64url");
 const refresh = (token: string, sessionId: string) => sessions.refresh(token, "auth-integration", csrf(sessionId), csrf(sessionId));
 
+async function expectBlockedBy(tx: Prisma.TransactionClient, blocker: number) {
+  await expect.poll(async () => {
+    const [{ waiting }] = await tx.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (
+      SELECT 1 FROM pg_locks WHERE NOT granted AND ${blocker}::integer = ANY(pg_blocking_pids(pid))
+    ) AS waiting`;
+    return waiting;
+  }, { timeout: 3000 }).toBe(true);
+}
+
 beforeAll(async () => {
   const [{ name }] = await prisma.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
   expect(name).toBe("worksphere_test");
@@ -31,9 +41,34 @@ beforeAll(async () => {
 });
 afterAll(async () => { await prisma.$disconnect(); });
 
+it.runIf(process.env.TEST_IDENTITY_UPGRADE === "1")("preserves legacy credentials, membership and refresh sessions on upgrade", async () => {
+  const legacyPassword = "synthetic-upgrade-password";
+  const activeId = "00000000-0000-4000-8000-000000000901";
+  const legacySession = "00000000-0000-4000-8000-000000000920";
+  const accounts = await prisma.user.findMany({ where: { id: { in: [activeId, "00000000-0000-4000-8000-000000000902",
+    "00000000-0000-4000-8000-000000000903"] } }, orderBy: { id: "asc" }, include: { memberships: true } });
+  expect(accounts).toHaveLength(3);
+  for (const account of accounts) {
+    expect(account).toMatchObject({ identityOrigin: "legacy", emailRecoveryPolicy: "review_required",
+      emailVerifiedAt: null, emailVerificationMethod: null, credentialVersion: 0, credentialChangedAt: null });
+  }
+  expect(accounts[0].memberships).toMatchObject([{ id: "00000000-0000-4000-8000-000000000911", role: "manager", removedAt: null }]);
+  expect(accounts[1]).toMatchObject({ disabledAt: expect.any(Date), memberships: [{ role: "owner", removedAt: null }] });
+  expect(accounts[2]).toMatchObject({ platformAdmin: true, memberships: [] });
+  expect(await prisma.invitation.count({ where: { normalizedEmail: accounts[0].normalizedEmail, state: "accepted", verificationMode: "email" } })).toBe(1);
+  expect(await prisma.auditEvent.count({ where: { actorUserId: activeId, action: "user.created", requestId: "identity-upgrade-fixture" } })).toBe(1);
+  const restored = await refresh(Buffer.alloc(32, 51).toString("base64url"), legacySession);
+  await expect(sessions.authenticate(restored.accessToken)).resolves.toMatchObject({ identity: { id: activeId }, sessionId: legacySession });
+  await expect(sessions.login(" UPGRADE-ACTIVE@example.test ", legacyPassword, "upgrade-login"))
+    .resolves.toMatchObject({ identity: { id: activeId } });
+  await expect(sessions.login(accounts[1].normalizedEmail, legacyPassword, "upgrade-disabled")).rejects.toThrow(AuthenticationError);
+  await expect(sessions.login(accounts[2].normalizedEmail, legacyPassword, "upgrade-admin"))
+    .resolves.toMatchObject({ identity: { platformAdmin: true } });
+});
+
 it("creates a session, rotates once, and preserves its absolute expiration", async () => {
   const first = await sessions.login(email, password, "auth-integration");
-  expect(first.identity.id).toBe(userId);
+  expect(first.identity).toEqual({ id: userId, normalizedEmail: email, displayName: "Synthetic", platformAdmin: false });
   const root = await prisma.refreshToken.findUniqueOrThrow({ where: { digest: tokenDigest(first.refreshToken) } });
   expect(Buffer.from(root.digest)).toEqual(tokenDigest(first.refreshToken));
   const second = await refresh(first.refreshToken, first.sessionId);
@@ -41,6 +76,83 @@ it("creates a session, rotates once, and preserves its absolute expiration", asy
   expect(second.refreshToken).not.toBe(first.refreshToken);
   expect((await prisma.refreshToken.findUniqueOrThrow({ where: { id: root.id } })).usedAt).not.toBeNull();
   expect(await sessions.authenticate(second.accessToken)).toMatchObject({ sessionId: first.sessionId });
+});
+
+it.each(["credential version", "disabled state"])("rejects login when the verified snapshot loses to a %s write", async change => {
+  const requestId = `stale-login-${change}`;
+  const before = await prisma.authSession.count({ where: { userId } });
+  let result: Promise<unknown> | undefined;
+  try {
+    await prisma.$transaction(async tx => {
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      await tx.user.update({ where: { id: userId }, data: change === "credential version"
+        ? { credentialVersion: { increment: 1 } } : { disabledAt: new Date() } });
+      result = sessions.login(email, password, requestId).catch(error => error);
+      await expectBlockedBy(tx, pid);
+    });
+    expect(await result).toBeInstanceOf(AuthenticationError);
+    expect(await prisma.authSession.count({ where: { userId } })).toBe(before);
+    expect(await prisma.auditEvent.count({ where: { requestId } })).toBe(0);
+    if (change === "disabled state") await expect(sessions.login(email, password, requestId)).rejects.toThrow(AuthenticationError);
+  } finally {
+    await result;
+    if (change === "disabled state") await prisma.user.update({ where: { id: userId }, data: { disabledAt: null } });
+  }
+});
+
+it("lets a credential writer revoke the session when login commits first", async () => {
+  const requestId = "login-before-credential-write";
+  let mutation: Promise<number> | undefined;
+  const observed = prisma.$extends({ query: { auditEvent: {
+    async create({ args, query }) {
+      const event = await query(args);
+      if (args.data.requestId !== requestId) return event;
+      mutation = prisma.$transaction(async tx => {
+        await tx.$executeRaw`UPDATE users /* auth_test_credential_write */
+          SET credential_version=credential_version+1, credential_changed_at=clock_timestamp() WHERE id=${userId}::uuid`;
+        await tx.$executeRaw`UPDATE auth_sessions SET revoked_at=GREATEST(clock_timestamp(),created_at),
+          revoke_reason='test_credential_change' WHERE user_id=${userId}::uuid AND revoked_at IS NULL`;
+        return tx.$executeRaw`UPDATE refresh_tokens SET used_at=GREATEST(clock_timestamp(),issued_at)
+          WHERE used_at IS NULL AND session_id IN (SELECT id FROM auth_sessions WHERE user_id=${userId}::uuid)`;
+      });
+      // The audit insert runs inside login's transaction. Wait for PostgreSQL to observe the writer blocked there.
+      await expect.poll(async () => {
+        const [{ waiting }] = await prisma.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE query LIKE ${"%auth_test_credential_write%"}
+          AND cardinality(pg_blocking_pids(pid)) > 0
+        ) AS waiting`;
+        return waiting;
+      }).toBe(true);
+      return event;
+    },
+  } } });
+  const first = await createSessionService(observed as unknown as PrismaClient, secret).login(email, password, requestId);
+  expect(await mutation).toBeGreaterThan(0);
+  expect(await prisma.authSession.findUniqueOrThrow({ where: { id: first.sessionId } })).toMatchObject({ revokeReason: "test_credential_change" });
+  expect(await prisma.auditEvent.count({ where: { requestId, action: "session.created" } })).toBe(1);
+  await expect(sessions.authenticate(first.accessToken)).rejects.toThrow(AuthenticationError);
+  await expect(refresh(first.refreshToken, first.sessionId)).rejects.toThrow(AuthenticationError);
+});
+
+it.each(["refresh", "logout", "refresh logout"])("locks the user before the session during %s", async operation => {
+  const first = await sessions.login(email, password, "session-lock-order");
+  const proof = csrf(first.sessionId);
+  let result: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    await tx.user.update({ where: { id: userId }, data: { credentialVersion: { increment: 1 } } });
+    const write = operation === "refresh" ? refresh(first.refreshToken, first.sessionId)
+      : operation === "logout" ? sessions.logout(first.sessionId, userId, "session-lock-order")
+      : sessions.logoutWithRefresh(first.refreshToken, "session-lock-order", proof, proof);
+    result = write.catch(error => error);
+    await expectBlockedBy(tx, pid);
+    await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id=${first.sessionId}::uuid FOR UPDATE NOWAIT`;
+  });
+  if (operation === "refresh") expect(await result).toMatchObject({ sessionId: first.sessionId });
+  else {
+    expect(await result).toBeUndefined();
+    await expect(sessions.authenticate(first.accessToken)).rejects.toThrow(AuthenticationError);
+  }
 });
 
 it("commits reuse revocation and invalidates even an unexpired access token", async () => {
@@ -86,6 +198,16 @@ it("revokes logout atomically", async () => {
   await sessions.logout(first.sessionId, userId, "auth-integration");
   expect((await prisma.authSession.findUniqueOrThrow({ where: { id: first.sessionId } })).revokeReason).toBe("logout");
   await expect(sessions.authenticate(first.accessToken)).rejects.toThrow("Invalid credentials.");
+});
+
+it("rolls back session revocation and token consumption when logout or reuse audit fails", async () => {
+  const first = await sessions.login(email, password, "revocation-rollback");
+  await expect(sessions.logout(first.sessionId, userId, "")).rejects.toThrow();
+  const rotated = await refresh(first.refreshToken, first.sessionId);
+  const proof = csrf(first.sessionId);
+  await expect(sessions.refresh(first.refreshToken, "", proof, proof)).rejects.toThrow();
+  await expect(sessions.authenticate(rotated.accessToken)).resolves.toMatchObject({ sessionId: first.sessionId });
+  await expect(refresh(rotated.refreshToken, first.sessionId)).resolves.toMatchObject({ sessionId: first.sessionId });
 });
 
 it("logs out through a browser cookie jar after access expiry without rotating refresh", async () => {

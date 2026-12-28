@@ -7,6 +7,7 @@ export interface CredentialRecord {
   platformAdmin: boolean;
   disabledAt: Date | null;
   passwordHash: string;
+  credentialVersion: number;
 }
 
 export interface IdentityRepository {
@@ -18,9 +19,17 @@ export function createIdentityRepository(prisma: PrismaClient): IdentityReposito
     findByEmail: (normalizedEmail) => prisma.user.findUnique({
       where: { normalizedEmail },
       select: { id: true, normalizedEmail: true, displayName: true,
-        platformAdmin: true, disabledAt: true, passwordHash: true },
+        platformAdmin: true, disabledAt: true, passwordHash: true, credentialVersion: true },
     }),
   };
+}
+
+export async function lockSessionAccount(tx: Prisma.TransactionClient, userId: string) {
+  // Stabilize account state against writes while allowing independent sessions to proceed.
+  const [account] = await tx.$queryRaw<{ disabledAt: Date | null; credentialVersion: number }[]>`
+    SELECT disabled_at AS "disabledAt", credential_version AS "credentialVersion"
+    FROM users WHERE id = ${userId}::uuid FOR SHARE`;
+  return account;
 }
 
 export async function lockEnabledAccount(tx: Prisma.TransactionClient, userId: string) {
@@ -35,12 +44,8 @@ export async function lockActiveTransferSession(tx: Prisma.TransactionClient, se
   return rows.length > 0;
 }
 
-export function findTransferCredential(db: PrismaClient, id: string) {
-  return db.user.findUnique({ where: { id }, select: { passwordHash: true, disabledAt: true } });
-}
-
-export function findCurrentPasswordHash(tx: Prisma.TransactionClient, id: string) {
-  return tx.user.findUnique({ where: { id }, select: { passwordHash: true } });
+export function findTransferCredential(db: PrismaClient | Prisma.TransactionClient, id: string) {
+  return db.user.findUnique({ where: { id }, select: { passwordHash: true, disabledAt: true, credentialVersion: true } });
 }
 
 export function findEnabledAccountEmail(tx: Prisma.TransactionClient, id: string) {
@@ -49,6 +54,7 @@ export function findEnabledAccountEmail(tx: Prisma.TransactionClient, id: string
 
 export function insertInvitedAccount(tx: Prisma.TransactionClient, user: {
   normalizedEmail: string; displayName: string; passwordHash: string;
-}) {
-  return tx.user.createManyAndReturn({ data: [user], select: { id: true }, skipDuplicates: true });
+}, synthetic: boolean) {
+  const data = synthetic ? { ...user, identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only" } : user;
+  return tx.user.createManyAndReturn({ data: [data], select: { id: true }, skipDuplicates: true });
 }

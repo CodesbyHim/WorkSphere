@@ -30,16 +30,22 @@ enum TaskPriority {
 }
 
 model User {
-  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  normalizedEmail String       @unique @map("normalized_email")
-  displayName     String       @map("display_name")
-  passwordHash    String       @map("password_hash")
-  platformAdmin   Boolean      @default(false) @map("platform_admin")
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  disabledAt      DateTime?    @map("disabled_at") @db.Timestamptz(3)
-  memberships     Membership[]
-  sessions        AuthSession[]
-  auditEvents     AuditEvent[]
+  id                      String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  normalizedEmail         String        @unique @map("normalized_email")
+  displayName             String        @map("display_name")
+  passwordHash            String        @map("password_hash")
+  platformAdmin           Boolean       @default(false) @map("platform_admin")
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  disabledAt              DateTime?     @map("disabled_at") @db.Timestamptz(3)
+  emailVerifiedAt         DateTime?     @map("email_verified_at") @db.Timestamptz(3)
+  emailVerificationMethod String?       @map("email_verification_method")
+  identityOrigin          String        @default("legacy") @map("identity_origin")
+  emailRecoveryPolicy     String        @default("review_required") @map("email_recovery_policy")
+  credentialVersion       Int           @default(0) @map("credential_version")
+  credentialChangedAt     DateTime?     @map("credential_changed_at") @db.Timestamptz(3)
+  memberships             Membership[]
+  sessions                AuthSession[]
+  auditEvents             AuditEvent[]
 
   @@map("users")
 }
