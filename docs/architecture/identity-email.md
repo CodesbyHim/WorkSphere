@@ -35,3 +35,19 @@ Enable the API gate `ACCOUNT_EMAIL_VERIFICATION_ENABLED` only when the API and u
 Completion locks the enabled account and current session, consumes the challenge and closes sibling verification work in the same transaction as the mailbox-proof update and global audit. Verification preserves the existing recovery policy. Legacy accounts retain their prior access. Synthetic accounts are ineligible for this flow.
 
 Enable `TRUST_INVITATION_MAILBOX_PROOF` only in an approved production Resend deployment. It records eligibility on new email invitations at issuance. Redeeming a marked invitation by creating the recipient's account records email proof and the verified-email recovery classification. The flag must still be enabled at redemption. Signed-in acceptance preserves existing account metadata. Manual and local email onboarding produce unverified synthetic accounts. Provider callbacks record delivery status only.
+
+## Public registration
+
+`REGISTRATION_ENABLED` defaults to `false` in the API and web. Set it on both for a local registration test. The API and email worker require enabled identity email and the same versioned keys. The web uses its own server setting for the sign-in link and registration pages. Keep the flag off in production until the integrated identity release, supported recovery procedures and first-organization routing have been verified.
+
+The three JSON POSTs under `/api/v1/auth/registration` require an exact trusted Origin and have a 4 KiB body limit. `request` returns the same `202` for valid addresses regardless of eligibility or recipient throttling. `check` returns an empty `204` for a usable registration proof. `complete` returns `201` after atomically creating the verified global account, closing applicable proofs and intake, and appending a global audit event. An existing browser session blocks completion. The new account signs in through the normal flow and starts without tenant memberships or project and platform privileges.
+
+Use the trusted same-origin web proxy or an explicitly approved ingress. Keep the API privately reachable and unrestricted proxy trust disabled. API per-peer admission uses the socket peer, so traffic through one proxy shares that budget. Before public rollout, configure per-client request limits at the trusted edge, strip untrusted forwarding headers, and verify capacity with the deployed ingress. Keep proof fragments, request bodies, cookies and recipient addresses out of ingress logs and telemetry.
+
+Roll out version 2-compatible dispatcher, email worker and webhook worker before enabling the public producer. Align the worker sender and frontend origin with the API. The hosted sender requires an approved verified domain, disabled link rewriting and click tracking, and verified signed callback handling. To stop new registration intake, disable the API and web flags. Keep workers and keys available to finish processing existing identity work within its deadlines.
+
+```powershell
+node tests/e2e/run.mjs --integration --integration-file=tests/registration.integration.ts
+npm.cmd run build:web
+node tests/e2e/run.mjs --registration
+```

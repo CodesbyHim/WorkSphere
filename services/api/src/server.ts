@@ -28,12 +28,12 @@ function startServer() {
 
   const { API_HOST: host, API_PORT: port } = environment.data;
   let settings;
-  if (integrations.data.ACCOUNT_EMAIL_VERIFICATION_ENABLED) {
+  if (integrations.data.ACCOUNT_EMAIL_VERIFICATION_ENABLED || integrations.data.REGISTRATION_ENABLED) {
     try {
       settings = readIdentityEmailSettings(process.env);
       if (!settings?.enabled) throw new Error();
     } catch {
-      console.error("Account email verification requires enabled identity email and valid keys.");
+      console.error("Account lifecycle features require enabled identity email and valid keys.");
       process.exitCode = 1;
       return;
     }

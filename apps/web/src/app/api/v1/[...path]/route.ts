@@ -3,7 +3,7 @@ import { apiOrigin } from "@/lib/api-origin";
 
 export const dynamic = "force-dynamic";
 
-async function readInvitationBody(request: NextRequest) {
+async function readBoundedJson(request: NextRequest) {
   const limit = 4096;
   if (Number(request.headers.get("content-length")) > limit) return null;
   const reader = request.body?.getReader();
@@ -65,8 +65,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       && path[2] === "events";
     const invitationWrite = request.method === "POST" && path.length === 3 && path[1] === "invitations" &&
       ((path[0] === "auth" && path[2] === "provision") || (path[0] === "organizations" && path[2] === "accept"));
-    const verificationWrite = request.method === "POST" && path.length >= 3 &&
-      path.slice(0, 3).join("/").toLowerCase() === "auth/account/email-verification";
+    const normalizedPath = path.join("/").toLowerCase();
+    const identityWrite = request.method === "POST" &&
+      (normalizedPath.startsWith("auth/account/email-verification/") || normalizedPath.startsWith("auth/registration/"));
     let body: BodyInit | null | undefined;
     if (!["GET", "HEAD"].includes(request.method)) {
       if (binaryUpload && request.body) {
@@ -82,7 +83,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
             controller.enqueue(chunk);
           },
         }));
-      } else body = invitationWrite || verificationWrite ? await readInvitationBody(request) : await request.arrayBuffer();
+      } else body = invitationWrite || identityWrite ? await readBoundedJson(request) : await request.arrayBuffer();
     }
     if (body === null) {
       return NextResponse.json({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large." } },

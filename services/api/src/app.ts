@@ -40,6 +40,13 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
     }
     next();
   }, express.json({ limit: "4kb", inflate: false }));
+  app.use("/api/v1/auth/registration", (_req, res, next) => {
+    res.set("Referrer-Policy", "no-referrer");
+    if (!auth?.integrations?.REGISTRATION_ENABLED || !auth.identityEmail?.enabled || !auth.prisma) {
+      next({ type: "route.not-found" }); return;
+    }
+    next();
+  }, express.json({ limit: "4kb", inflate: false }));
   app.use(express.json({ limit: "100kb" }));
   app.use(createRoutes(checks, isReady, auth, realtime));
   app.use(notFound);

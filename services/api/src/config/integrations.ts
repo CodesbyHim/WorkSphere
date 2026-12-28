@@ -30,6 +30,7 @@ const base = z.object({
   INVITATION_VERIFICATION_MODE: z.enum(["legacy", "email"]).default("legacy"),
   TRUST_INVITATION_MAILBOX_PROOF: bool,
   ACCOUNT_EMAIL_VERIFICATION_ENABLED: bool,
+  REGISTRATION_ENABLED: bool,
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
   OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2", "supabase"]).default("disabled"),
@@ -55,8 +56,8 @@ const base = z.object({
       config.EMAIL_PROVIDER !== "resend" || config.INVITATION_VERIFICATION_MODE !== "email")) {
     ctx.addIssue({ code: "custom", path: ["TRUST_INVITATION_MAILBOX_PROOF"], message: "Mailbox proof requires trusted production email invitations." });
   }
-  if (config.ACCOUNT_EMAIL_VERIFICATION_ENABLED && !enabled) {
-    ctx.addIssue({ code: "custom", path: ["ACCOUNT_EMAIL_VERIFICATION_ENABLED"], message: "Account verification requires email delivery." });
+  for (const flag of ["ACCOUNT_EMAIL_VERIFICATION_ENABLED", "REGISTRATION_ENABLED"] as const) {
+    if (config[flag] && !enabled) ctx.addIssue({ code: "custom", path: [flag], message: "This feature requires email delivery." });
   }
   if (config.INVITATION_VERIFICATION_MODE === "email" && !enabled) {
     ctx.addIssue({ code: "custom", path: ["EMAIL_PROVIDER"], message: "Email verification requires a delivery provider." });

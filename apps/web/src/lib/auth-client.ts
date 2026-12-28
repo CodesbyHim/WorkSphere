@@ -221,6 +221,12 @@ export async function apiUpload<T>(path: string, file: File, filename: string, c
 }
 
 export const auth = {
+  requestRegistration: (email: string, signal?: AbortSignal) =>
+    raw<{ accepted: true }>("auth/registration/request", "POST", { email }, signal),
+  checkRegistration: (token: string, signal?: AbortSignal) =>
+    raw<void>("auth/registration/check", "POST", { token }, signal),
+  completeRegistration: (token: string, displayName: string, password: string, signal?: AbortSignal) =>
+    raw<{ registered: true }>("auth/registration/complete", "POST", { token, displayName, password }, signal),
   login: async (email: string, password: string) => {
     const started = generation;
     if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);

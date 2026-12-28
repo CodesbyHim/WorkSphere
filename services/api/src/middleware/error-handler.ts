@@ -46,7 +46,8 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, next
   const type = typeof error === "object" && error && "type" in error ? error.type : undefined;
   const details = type === "entity.too.large" && req.path.startsWith("/api/v1/webhooks/resend")
     ? { status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 32 KB limit." }
-    : type === "entity.too.large" && req.path.toLowerCase().startsWith("/api/v1/auth/account/email-verification")
+    : type === "entity.too.large" && ["/api/v1/auth/account/email-verification", "/api/v1/auth/registration"]
+      .some(path => req.path.toLowerCase().startsWith(path))
       ? { status: 413, code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds the 4 KB limit." }
     : (typeof type === "string" ? errors.get(type) : undefined) ?? internalError;
 

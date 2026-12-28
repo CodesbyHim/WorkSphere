@@ -15,6 +15,16 @@ export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise
   policy: IdentityChallengePolicy, secrets: IdentityChallengeSecrets) {
   const peerKey = (remoteAddress: string | undefined) => secrets.admissionFingerprint("peer", remoteAddress ?? "unknown");
   const accountKey = (userId: string) => secrets.admissionFingerprint("account", userId.toLowerCase());
+  const intakeIngress = (remoteAddress: string | undefined) => {
+    const peer = peerKey(remoteAddress);
+    return [
+      budget(`intake:peer:${peer}`, policy.intakePerPeerMinute, minute),
+      budget(`intake:peer:${peer}`, policy.intakePerPeerHour, hour),
+      budget("intake:deployment", policy.intakePerDeploymentMinute, minute),
+    ];
+  };
+  const intakeRecipient = (email: string) =>
+    budget(`intake:recipient:${secrets.admissionFingerprint("recipient", email)}`, policy.intakePerRecipientHour, hour);
   async function allow(budgets: AuthBudget[]) {
     try {
       return await allowAuthBudgets(redis, ensureReady, budgets);
@@ -23,16 +33,14 @@ export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise
     }
   }
   return {
+    async admitRegistrationIntake(remoteAddress: string | undefined, canonicalEmail: string) {
+      if (!await allow(intakeIngress(remoteAddress))) return "limited";
+      return await allow([intakeRecipient(canonicalEmail)]) ? "admitted" : "suppressed";
+    },
     admitIntake(remoteAddress: string | undefined, email: string) {
       const recipient = canonicalIdentityRecipient(email);
       if (!recipient) return Promise.resolve(false);
-      const peer = peerKey(remoteAddress);
-      return allow([
-        budget(`intake:peer:${peer}`, policy.intakePerPeerMinute, minute),
-        budget(`intake:peer:${peer}`, policy.intakePerPeerHour, hour),
-        budget("intake:deployment", policy.intakePerDeploymentMinute, minute),
-        budget(`intake:recipient:${secrets.admissionFingerprint("recipient", recipient)}`, policy.intakePerRecipientHour, hour),
-      ]);
+      return allow([...intakeIngress(remoteAddress), intakeRecipient(recipient)]);
     },
     admitProof(remoteAddress: string | undefined, completionToken?: string) {
       const budgets = [budget(`proof:peer:${peerKey(remoteAddress)}`, policy.proofPerPeerMinute, minute)];

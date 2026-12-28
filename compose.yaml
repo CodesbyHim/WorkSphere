@@ -9,6 +9,7 @@ services:
     stop_grace_period: 15s
     environment:
       CORE_API_BASE_URL: http://api:4000
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     networks:
@@ -42,6 +43,7 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set a random JWT secret in .env}
       ACCOUNT_EMAIL_VERIFICATION_ENABLED: ${ACCOUNT_EMAIL_VERIFICATION_ENABLED:-false}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
       IDENTITY_EMAIL_ENABLED: ${IDENTITY_EMAIL_ENABLED:-false}
       IDENTITY_EMAIL_KEYS: ${IDENTITY_EMAIL_KEYS:-}
       AUTH_TRUSTED_ORIGIN: ${AUTH_TRUSTED_ORIGIN:?Set the browser origin in .env}

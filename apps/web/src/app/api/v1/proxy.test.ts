@@ -54,6 +54,9 @@ it("accepts the trusted loopback Host when Next normalizes its request URL", asy
 it.each([
   ["auth", "invitations", "provision"],
   ["auth", "account", "email-verification", "complete"],
+  ["auth", "registration", "request"],
+  ["auth", "registration", "check"],
+  ["auth", "registration", "complete"],
 ].map(path => ({ path })))("rejects oversized bodies at $path before forwarding credentials", async ({ path }) => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);

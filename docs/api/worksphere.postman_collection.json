@@ -112,6 +112,11 @@
     {
       "key": "emailVerificationToken",
       "value": ""
+    },
+    {
+      "key": "registrationToken",
+      "value": "",
+      "type": "string"
     }
   ],
   "event": [
@@ -424,6 +429,90 @@
             "body": {
               "mode": "raw",
               "raw": "{\"token\":\"{{emailVerificationToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Request a registration email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/request",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Queues encrypted intake for asynchronous eligibility and delivery. The same generic response covers eligible, existing, disabled and recipient-throttled addresses.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{email}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Check a registration proof",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/check",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Checks registration purpose, expiration and eligibility. A successful check leaves the proof usable and returns an empty body.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{registrationToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create a verified account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/complete",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Consumes a usable registration proof and creates a verified, unprivileged account atomically. An active or refreshable browser session blocks completion. Sends no authentication cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{registrationToken}}\",\"displayName\":\"New WorkSphere account\",\"password\":\"{{password}}\"}",
               "options": {
                 "raw": {
                   "language": "json"
