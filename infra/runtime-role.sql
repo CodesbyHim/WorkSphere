@@ -21,4 +21,5 @@ GRANT SELECT, INSERT, UPDATE ON email_deliveries TO worksphere_runtime;
 GRANT SELECT, INSERT, UPDATE ON email_webhook_events TO worksphere_runtime;
 GRANT SELECT, INSERT, UPDATE ON task_attachments TO worksphere_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON invitation_delivery_secrets TO worksphere_runtime;
+GRANT SELECT, INSERT, UPDATE ON identity_challenges, identity_challenge_recipients, identity_email_requests TO worksphere_runtime;
 COMMIT;

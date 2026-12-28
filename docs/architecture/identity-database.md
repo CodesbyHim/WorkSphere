@@ -124,6 +124,28 @@ Ownership transfer locks the organization first, then the actor and target user 
 
 The five account lifecycle audit actions for email verification, password reset, password change, profile update and recovery policy change are allowed in the global audit log. PostgreSQL rejects tenant-scoped events with those actions. The tenant audit contract remains scoped to organization and project activity.
 
+### Identity proof persistence and admission
+
+PostgreSQL stores three identity purposes: registration, password reset and existing-account email verification. Intake stores an encrypted canonical recipient while pending. Verification intake also binds the authenticated user and observed credential version. Anonymous reset intake remains unbound until issuance. A request can issue one challenge, and the database verifies its purpose, recipient and verification account against the pending intake. Terminal intake keeps the request and correlation IDs, purpose, state and timestamps. Apply the runtime-role grants after running the migration.
+
+Challenges store the purpose-separated SHA-256 digest of a canonical 32-byte token. The issuer returns the opaque token in memory for the future delivery transaction. AES-GCM binds encrypted recipients to the row ID, purpose and intake or challenge context. Only live registration challenges retain encrypted recipient data. Consuming or invalidating a challenge clears the digest and ciphertext. The versioned recipient HMAC stays available for the rolling reservation window. Keep fingerprint and encryption keys separate. Retain overlapping decryption and fingerprint key versions for live data, and drain active intake, proof and quota windows before switching the fingerprint version used for new admission.
+
+The caller owns the transaction. Account-bound issuance and completion lock the user first with `FOR NO KEY UPDATE`, then the recipient and the intake or challenge. Registration serializes through the recipient lock. Terminal intake expiry acquires only the intake lock. Issuance rechecks the database clock, current user, recipient and credential version after locking. Completion additionally checks the bound user and conditionally consumes the exact unexpired digest. Reset requires a verified recovery-eligible account and an intake newer than any recorded credential change. The point-in-time proof check is suitable for admission before password work. Commit authorization comes from consumption in the same transaction as the future account mutation. Keep Redis admission, Argon2id work and provider calls outside those transactions.
+
+Configure the internal components with the validated overrides to `createIdentityChallengePolicy`. Redis atomically checks each group of counters and charges it only when every budget admits the operation. Counters expire after the listed window from their first admitted event. PostgreSQL enforces rolling recipient reservations across purposes, including reservations for proofs that have since been consumed or invalidated.
+
+| Control | Default |
+| --- | --- |
+| Proof lifetime | Registration and verification 60 minutes, reset 30 minutes |
+| Pending intake | 10 minutes |
+| Recipient issuance | 90 seconds between reservations per purpose, three live proofs per purpose, three reservations per rolling hour and six per rolling day across purposes |
+| Anonymous intake | 10/minute and 30/hour per transport peer, 120/minute deployment-wide, six/hour per recipient |
+| Proof | 20/minute per peer, five completions per token per 15 minutes, six per recipient or account per 15 minutes after the cheap proof check |
+| Password work | 20 Argon2id operations/minute deployment-wide and five confirmations per account per 15 minutes. Charge each hash or verification separately and reuse the existing password pool. |
+| New delivery reservations | 30/minute and 500/day deployment-wide. The future worker can check this admission before opening the reservation transaction. |
+
+Redis admission errors fail closed. Use the socket peer for transport admission. Public release requires the ingress to strip client-supplied forwarding headers, isolate the upstream API and accept a client address only from the known proxy path. Endpoint wiring, provider-attempt budgets, delivery retries and scheduled expiry and retention cleanup belong to the delivery and account integrations. Cleanup must keep recipient rows through active requests, proofs and their rolling quota windows.
+
 ## Authentication and browser contract
 
 `POST /api/v1/auth/login` accepts JSON `{ "email": "...", "password": "..." }` and returns `{ "user": { "id", "normalizedEmail", "displayName", "platformAdmin" } }`. `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` accept an empty JSON object and return 204. `GET /api/v1/auth/me` returns the same safe user shape. All auth responses use `Cache-Control: no-store`; tokens never appear in JSON. Errors use the API's `{ error: { code, message, requestId } }` format. Authentication failures are generic 401; rate limits return 429 with `Retry-After: 60`; Redis failure returns a safe 503 and blocks authentication.

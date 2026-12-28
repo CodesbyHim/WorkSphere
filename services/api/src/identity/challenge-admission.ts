@@ -1,0 +1,67 @@
+import type { Redis } from "ioredis";
+import { allowAuthBudgets, type AuthBudget } from "./attempt-limit.js";
+import type { IdentityChallengePolicy } from "./challenge-policy.js";
+import { canonicalIdentityRecipient, isCanonicalIdentityToken, type IdentityChallengeSecrets } from "./challenge-secrets.js";
+
+export class IdentityAdmissionUnavailableError extends Error {
+  constructor() { super("Identity admission temporarily unavailable."); }
+}
+
+const minute = 60, quarterHour = 900, hour = 3600, day = 86_400;
+const budget = (key: string, max: number, windowSeconds: number): AuthBudget =>
+  ({ key: `identity:{identity}:${key}:${windowSeconds}`, max, windowSeconds });
+
+export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise<void>,
+  policy: IdentityChallengePolicy, secrets: IdentityChallengeSecrets) {
+  const peerKey = (remoteAddress: string | undefined) => secrets.admissionFingerprint("peer", remoteAddress ?? "unknown");
+  const accountKey = (userId: string) => secrets.admissionFingerprint("account", userId.toLowerCase());
+  async function allow(budgets: AuthBudget[]) {
+    try {
+      return await allowAuthBudgets(redis, ensureReady, budgets);
+    } catch {
+      throw new IdentityAdmissionUnavailableError();
+    }
+  }
+  return {
+    admitIntake(remoteAddress: string | undefined, email: string) {
+      const recipient = canonicalIdentityRecipient(email);
+      if (!recipient) return Promise.resolve(false);
+      const peer = peerKey(remoteAddress);
+      return allow([
+        budget(`intake:peer:${peer}`, policy.intakePerPeerMinute, minute),
+        budget(`intake:peer:${peer}`, policy.intakePerPeerHour, hour),
+        budget("intake:deployment", policy.intakePerDeploymentMinute, minute),
+        budget(`intake:recipient:${secrets.admissionFingerprint("recipient", recipient)}`, policy.intakePerRecipientHour, hour),
+      ]);
+    },
+    admitProof(remoteAddress: string | undefined, completionToken?: string) {
+      const budgets = [budget(`proof:peer:${peerKey(remoteAddress)}`, policy.proofPerPeerMinute, minute)];
+      if (completionToken && isCanonicalIdentityToken(completionToken)) {
+        budgets.push(budget(`proof:token:${secrets.admissionFingerprint("token", completionToken)}`,
+          policy.completionsPerTokenQuarterHour, quarterHour));
+      }
+      return allow(budgets);
+    },
+    admitProofSubject(subject: { userId: string } | { email: string }) {
+      if ("userId" in subject) return allow([
+        budget(`proof:account:${accountKey(subject.userId)}`, policy.proofPerSubjectQuarterHour, quarterHour),
+      ]);
+      const recipient = canonicalIdentityRecipient(subject.email);
+      if (!recipient) return Promise.resolve(false);
+      return allow([budget(`proof:recipient:${secrets.admissionFingerprint("recipient", recipient)}`,
+        policy.proofPerSubjectQuarterHour, quarterHour)]);
+    },
+    admitPasswordWork(confirmationUserId?: string) {
+      const budgets = [budget("password:deployment", policy.passwordWorkPerDeploymentMinute, minute)];
+      if (confirmationUserId) budgets.push(budget(`password:account:${accountKey(confirmationUserId)}`,
+        policy.confirmationsPerAccountQuarterHour, quarterHour));
+      return allow(budgets);
+    },
+    admitDeliveryReservation() {
+      return allow([
+        budget("reservation:deployment", policy.reservationsPerDeploymentMinute, minute),
+        budget("reservation:deployment", policy.reservationsPerDeploymentDay, day),
+      ]);
+    },
+  };
+}

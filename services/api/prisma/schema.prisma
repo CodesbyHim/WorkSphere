@@ -46,8 +46,68 @@ model User {
   memberships             Membership[]
   sessions                AuthSession[]
   auditEvents             AuditEvent[]
+  identityChallenges      IdentityChallenge[]
+  identityEmailRequests   IdentityEmailRequest[]
 
   @@map("users")
+}
+
+model IdentityChallengeRecipient {
+  fingerprintKeyVersion String @map("fingerprint_key_version")
+  recipientFingerprint Bytes @map("recipient_fingerprint")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  challenges IdentityChallenge[]
+
+  @@id([fingerprintKeyVersion, recipientFingerprint])
+  @@map("identity_challenge_recipients")
+}
+
+model IdentityEmailRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purpose String
+  fingerprintKeyVersion String? @map("fingerprint_key_version")
+  recipientFingerprint Bytes? @map("recipient_fingerprint")
+  recipientCiphertext Bytes? @map("recipient_ciphertext")
+  recipientNonce Bytes? @map("recipient_nonce")
+  encryptionKeyVersion String? @map("encryption_key_version")
+  userId String? @map("user_id") @db.Uuid
+  credentialVersion Int? @map("credential_version")
+  requestId String @map("request_id") @db.Uuid
+  status String @default("pending")
+  createdAt DateTime @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  challenges IdentityChallenge[]
+
+  @@unique([id, purpose])
+  @@index([userId])
+  @@map("identity_email_requests")
+}
+
+model IdentityChallenge {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  intakeId String @unique @map("intake_id") @db.Uuid
+  purpose String
+  fingerprintKeyVersion String? @map("fingerprint_key_version")
+  recipientFingerprint Bytes? @map("recipient_fingerprint")
+  recipientCiphertext Bytes? @map("recipient_ciphertext")
+  recipientNonce Bytes? @map("recipient_nonce")
+  encryptionKeyVersion String? @map("encryption_key_version")
+  userId String? @map("user_id") @db.Uuid
+  credentialVersion Int? @map("credential_version")
+  tokenDigest Bytes? @unique @map("token_digest")
+  issuedAt DateTime @map("issued_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(3)
+  intake IdentityEmailRequest @relation(fields: [intakeId, purpose], references: [id, purpose], onDelete: Restrict, onUpdate: Restrict)
+  recipient IdentityChallengeRecipient? @relation(fields: [fingerprintKeyVersion, recipientFingerprint], references: [fingerprintKeyVersion, recipientFingerprint], onDelete: Restrict, onUpdate: Restrict, map: "identity_challenges_recipient_fkey")
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([fingerprintKeyVersion, recipientFingerprint, issuedAt], map: "identity_challenges_recipient_issued_idx")
+  @@index([userId])
+  @@map("identity_challenges")
 }
 
 model Organization {
