@@ -45,17 +45,18 @@ export function OwnerGettingStarted({ organizationId }: { organizationId: string
     { label: "Create and assign a task", done: data.taskAssigned, href: project ? `${project}/tasks/new` : `${base}/project-administration` },
   ];
   const completed = steps.filter(step => step.done).length;
+  const next = steps.find(step => !step.done);
   return <section className="workspace-panel" aria-labelledby="workspace-onboarding-heading">
     <div className="workspace-panel-heading">
       <div><h2 id="workspace-onboarding-heading">Getting started</h2><p>{completed} of {steps.length} steps complete</p></div>
       <progress className="workspace-progress" aria-label="Getting started progress" value={completed} max={steps.length} />
     </div>
-    <ul className="workspace-steps">{steps.map(({ label, done, href, help }) => <li key={label}>
+    <ol className="workspace-steps">{steps.map(({ label, done, href, help }) => <li key={label} data-next={label === next?.label}>
       <div className="min-w-0">
         {!done && href ? <Link className="font-medium text-teal-800 underline underline-offset-4 hover:text-teal-950" href={href}>{label}</Link> : <span className="font-medium">{label}</span>}
         {!done && help && <p className="mt-1 text-sm text-stone-600">{help}</p>}
       </div>
-      <span className="workspace-step-status" data-complete={done}>{done ? "Done" : "To do"}</span>
-    </li>)}</ul>
+      <span className="workspace-step-status" data-complete={done}>{done ? "Done" : label === next?.label ? "Next up" : "To do"}</span>
+    </li>)}</ol>
   </section>;
 }

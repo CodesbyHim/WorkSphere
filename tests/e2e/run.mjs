@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve, dirname } from "node:path";
 import { createServer } from "node:net";
@@ -26,6 +26,15 @@ const redisPort = resolvePort("E2E_REDIS_PORT", 55381);
 const rustfsPort = resolvePort("E2E_RUSTFS_PORT", 19000);
 const registrationJourney = process.argv.includes("--registration");
 const recoveryJourney = process.argv.includes("--password-recovery");
+const verificationJourney = process.argv.includes("--account-email-verification");
+const identityJourney = registrationJourney || recoveryJourney || verificationJourney;
+const outputArgument = process.argv.find(argument => argument.startsWith("--e2e-output="));
+const outputName = outputArgument?.slice("--e2e-output=".length);
+if (outputArgument && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(outputName ?? "")) {
+  throw new Error("Use a unique, lowercase, hyphenated name for --e2e-output.");
+}
+const browserOutput = outputName ? resolve(root, "test-results", outputName) : undefined;
+if (browserOutput && existsSync(browserOutput)) throw new Error("Choose a new --e2e-output directory to preserve existing evidence.");
 const browserIntegrations = process.argv.includes("--browser-integrations");
 const hostedInvitation = process.argv.includes("--hosted-invitation");
 const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
@@ -49,8 +58,10 @@ env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.
 env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
 env.E2E_REGISTRATION = registrationJourney ? "1" : "0";
 env.E2E_PASSWORD_RECOVERY = recoveryJourney ? "1" : "0";
+env.E2E_ACCOUNT_EMAIL_VERIFICATION = verificationJourney ? "1" : "0";
 env.E2E_BROWSER_INTEGRATIONS = browserIntegrations ? "1" : "0";
 env.E2E_HOSTED_INVITATION = hostedInvitation ? "1" : "0";
+if (browserOutput) env.PLAYWRIGHT_LAST_RUN_OUTPUT_FILE = resolve(browserOutput, ".last-run.json");
 function docker(args, input) {
   const result = spawnSync("docker", args, { env, input, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`Docker operation failed: ${args[0]}: ${(result.stderr || result.error?.message || "unknown error").replaceAll(password, "[redacted]")}`);
@@ -119,7 +130,7 @@ async function startMailpit() {
 }
 try {
   // Refuse an existing listener, rather than accidentally testing another stack.
-  for (const port of [3400, 4400, postgresPort, redisPort, ...(registrationJourney || recoveryJourney ? [] : [8000])]) {
+  for (const port of [3400, 4400, postgresPort, redisPort, ...(identityJourney ? [] : [8000])]) {
     await new Promise((done, fail) => {
       const probe = createServer();
       probe.once("error", () => fail(new Error(`Dedicated test port unavailable: ${port}`)));
@@ -241,7 +252,7 @@ try {
       ...(integrationFile ? [integrationFile] : []),
       ...(reminderName ? ["--testNamePattern", reminderName] : []),
     ], resolve(root, "services/api"));
-  } else if (registrationJourney || recoveryJourney) {
+  } else if (identityJourney) {
     await startMailpit();
     const keyset = () => ({ currentVersion: "v1", versions: { v1: randomBytes(32).toString("base64url") } });
     Object.assign(env, {
@@ -249,7 +260,7 @@ try {
       MAILPIT_HOST: "127.0.0.1", MAILPIT_PORT: String(smtpPort), E2E_MAILPIT_HTTP_URL: `http://127.0.0.1:${httpPort}`,
       INVITATION_VERIFICATION_MODE: "email", INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: "v1",
       INVITATION_TOKEN_ENCRYPTION_KEYS: JSON.stringify(keyset().versions),
-      IDENTITY_EMAIL_ENABLED: "true", ACCOUNT_EMAIL_VERIFICATION_ENABLED: "false",
+      IDENTITY_EMAIL_ENABLED: "true", ACCOUNT_EMAIL_VERIFICATION_ENABLED: String(verificationJourney),
       REGISTRATION_ENABLED: String(registrationJourney), PASSWORD_RECOVERY_ENABLED: String(recoveryJourney),
       IDENTITY_EMAIL_KEYS: JSON.stringify({ fingerprints: keyset(), encryption: keyset() }),
       OBJECT_STORAGE_PROVIDER: "disabled", NEXT_TELEMETRY_DISABLED: "1",
@@ -258,15 +269,20 @@ try {
       env.E2E_NEW_PASSWORD = randomBytes(24).toString("hex");
       await node(["--import", "tsx", "tests/e2e/seed-password-recovery.ts"]);
     }
+    if (verificationJourney) await node(["--import", "tsx", "tests/e2e/seed.ts"]);
     const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
     await ready("http://127.0.0.1:4400/health", api);
     await readyWorker("services/api/src/dispatcher.ts", '"component":"outbox-dispatcher","event":"worker.started"');
     await readyWorker("services/api/src/email-worker.ts", '"component":"email-worker","event":"worker.started"');
     const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
     await ready("http://127.0.0.1:3400/login", web);
-    const journey = recoveryJourney ? "password-recovery" : "registration";
-    await node([require.resolve("@playwright/test/cli"), "test", `tests/e2e/${journey}.spec.ts`,
-      "--output", `test-results/${journey}-playwright`]);
+    const journeys = [
+      ...(registrationJourney ? ["registration"] : []),
+      ...(recoveryJourney ? ["password-recovery"] : []),
+      ...(verificationJourney ? ["account-email-verification"] : []),
+    ];
+    await node([require.resolve("@playwright/test/cli"), "test", ...journeys.map(journey => `tests/e2e/${journey}.spec.ts`),
+      "--output", browserOutput ?? `test-results/${journeys[0]}-playwright`]);
   } else if (hostedInvitation) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.RESEND_TEST_RECIPIENT ?? "")) {
       throw new Error("Set RESEND_TEST_RECIPIENT to a controlled test inbox before hosted invitation verification.");
@@ -299,7 +315,8 @@ try {
     await preflightWebhook(publicUrl);
     for (const worker of workers) if (worker.exitCode !== null) throw new Error("Required worker stopped before invitation dispatch.");
     console.log("Public webhook POST preflight received the API's expected HTTP 401; required workers are running.");
-    await node([require.resolve("@playwright/test/cli"), "test", "tests/e2e/hosted-invitation.spec.ts"]);
+    await node([require.resolve("@playwright/test/cli"), "test", "tests/e2e/hosted-invitation.spec.ts",
+      ...(browserOutput ? ["--output", browserOutput] : [])]);
   } else {
     await node(["--import", "tsx", "tests/e2e/seed.ts"]);
     const analytics = spawn(process.env.PYTHON ?? "python", ["tests/e2e_service.py"], {
@@ -326,6 +343,7 @@ try {
         require.resolve("@playwright/test/cli"), "test",
         ...(e2eFiles ? e2eFiles.split(",").map(file => `tests/e2e/${file}`) : e2eFile ? [`tests/e2e/${e2eFile}`] : []),
         ...(e2eName ? ["--grep", e2eName] : []),
+        ...(browserOutput ? ["--output", browserOutput] : []),
       ]);
     }
   }

@@ -4,10 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { apiRequest, ApiError, auth, type User } from "@/lib/auth-client";
-
-const input = "mt-1 block w-full rounded-lg border border-stone-400 px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700";
-const button = "rounded-lg bg-teal-800 px-4 py-2 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60";
-const linkStyle = "font-medium text-teal-800 underline underline-offset-2";
+import { AuthFrame, authButton as button, authInput as input, authLink as linkStyle } from "../../auth-frame";
 type Action = "login" | "logout" | "accept" | "provision";
 
 function failure(cause: unknown, action: Action) {
@@ -162,9 +159,7 @@ export function InvitationContinuation() {
     }
   }
 
-  return <main className="grid min-h-dvh place-items-center px-5 py-10">
-    <section className="w-full max-w-md space-y-5 rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
-      <h1 className="text-3xl font-semibold">Workspace invitation</h1>
+  return <AuthFrame title="Workspace invitation">
       {provisioned ? <>
         <p role="status">Your account is ready. Sign in with your invited email address and new password.</p>
         <Link href="/login" className={linkStyle}>Go to sign in</Link>
@@ -186,19 +181,19 @@ export function InvitationContinuation() {
           <form key={setup ? "setup" : "sign-in"} method="post" className="space-y-4" onSubmit={event => void perform(setup ? "provision" : "login", event)}>
             <div>
               <label htmlFor="invitation-identity">{setup ? "Display name" : "Email"}</label>
-              <input id="invitation-identity" ref={identityInput} required disabled={busy} className={input}
-                type={setup ? "text" : "email"} autoComplete={setup ? "name" : "username"} maxLength={setup ? 120 : 320} />
+              <input id="invitation-identity" name={setup ? "name" : "email"} ref={identityInput} required disabled={busy} className={input}
+                type={setup ? "text" : "email"} spellCheck={setup ? undefined : false} autoComplete={setup ? "name" : "username"} maxLength={setup ? 120 : 320} />
             </div>
             <div>
               <label htmlFor="invitation-password">Password</label>
-              <input id="invitation-password" ref={passwordInput} required disabled={busy} type="password" className={input}
+              <input id="invitation-password" name="password" ref={passwordInput} required disabled={busy} type="password" className={input}
                 aria-describedby={setup ? "invitation-password-help" : undefined}
                 autoComplete={setup ? "new-password" : "current-password"} maxLength={256} />
               {setup && <p id="invitation-password-help" className="mt-1 text-sm text-stone-700">Use 15 to 128 characters.</p>}
             </div>
             {setup && <div>
               <label htmlFor="invitation-password-confirmation">Confirm password</label>
-              <input id="invitation-password-confirmation" required disabled={busy} type="password" className={input}
+              <input id="invitation-password-confirmation" name="confirmation" required disabled={busy} type="password" className={input}
                 autoComplete="new-password" maxLength={256} />
             </div>}
             <button type="submit" className={button} disabled={busy}>{setup ? "Set up account" : "Sign in"}</button>
@@ -207,6 +202,5 @@ export function InvitationContinuation() {
             onClick={() => { setError(""); setSetup(value => !value); }}>{setup ? "Use an existing account" : "Set up a new account"}</button>
         </>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    </section>
-  </main>;
+  </AuthFrame>;
 }

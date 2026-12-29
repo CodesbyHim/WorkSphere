@@ -49,6 +49,8 @@ Run `node tests/e2e/run.mjs --e2e-file=frontend-readiness.spec.ts` to check the 
 
 On 2026-12-29, the workspace redesign passed all 34 core Playwright journeys in installed Edge with disposable PostgreSQL and Redis. An earlier run exposed two regressions from removing the account email from the header and a Windows worker exit in the two-tab session test. The email was restored, and all three journeys passed on rerun. After the final narrow-header CSS adjustment, `node tests/e2e/run.mjs --e2e-files=frontend-readiness.spec.ts,teams.spec.ts` passed all three focused journeys. The frontend suite passed 214 tests. Frontend lint, type checking, production build, browser test type checking, and `git diff --check` passed.
 
+For public experience verification, pass a unique name such as `--e2e-output=public-experience-review`. The runner places the Playwright output and last-run state under that new directory in `test-results/` and rejects an existing name. The public journey expects registration to be disabled. Run `--registration --password-recovery --account-email-verification` to check all three opt-in account lifecycle journeys on one disposable Mailpit stack. See the [public experience report](public-experience.md).
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

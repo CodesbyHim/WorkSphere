@@ -1,6 +1,23 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--type-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--type-manrope), var(--type-geist), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --brand-obsidian: #080d0b;
+  --brand-forest: #142b26;
+  --brand-emerald: #10b981;
+  --brand-mint: #bcefd0;
+  --brand-ivory: #f5faf7;
+}
+
 @layer base {
+  h1, h2, h3 {
+    font-family: var(--font-display);
+  }
+
   html {
     scroll-padding-block: 1rem;
   }
@@ -26,4 +43,23 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+@layer components {
+  .brand-lockup {
+    display: inline-flex;
+    inline-size: fit-content;
+    min-block-size: 2.75rem;
+    align-items: center;
+    gap: 0.65rem;
+    border-radius: 0.35rem;
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+  }
+
+  .brand-lockup[data-variant="light"] { color: #183f34; }
+  .brand-lockup[data-variant="dark"] { color: var(--brand-ivory); }
+  .brand-lockup:hover { text-decoration: underline; text-underline-offset: 0.28em; }
 }

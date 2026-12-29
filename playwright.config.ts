@@ -8,6 +8,7 @@ export default defineConfig({
     ...(process.env.E2E_HOSTED_INVITATION === "1" ? [] : ["hosted-invitation.spec.ts"]),
     ...(process.env.E2E_REGISTRATION === "1" ? [] : ["registration.spec.ts"]),
     ...(process.env.E2E_PASSWORD_RECOVERY === "1" ? [] : ["password-recovery.spec.ts"]),
+    ...(process.env.E2E_ACCOUNT_EMAIL_VERIFICATION === "1" ? [] : ["account-email-verification.spec.ts"]),
   ],
   timeout: 60_000, expect: { timeout: 10_000 }, reporter: "list",
   use: { baseURL: "http://127.0.0.1:3400", browserName: "chromium",

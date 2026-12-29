@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, auth, type User } from "@/lib/auth-client";
+import { BrandLockup } from "../../brand";
 import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
 import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
@@ -161,10 +162,10 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
       }
     }}>
       <div className="flex items-center justify-between gap-3">
-        <Link href={base} translate="no" onNavigate={event => {
+        <BrandLockup href={base} onNavigate={event => {
           if (pathname !== base && !allowNavigation()) event.preventDefault();
           else setNavigationOpen(false);
-        }} className="workspace-brand"><span className="workspace-brand-mark" aria-hidden="true">W</span>WorkSphere</Link>
+        }} />
         <button ref={menuButton} type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
           aria-label={navigationOpen ? "Close main navigation" : "Open main navigation"}
           onClick={() => setNavigationOpen(value => !value)}
