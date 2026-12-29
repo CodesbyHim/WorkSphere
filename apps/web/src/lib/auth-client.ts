@@ -5,6 +5,15 @@ export interface User {
   platformAdmin: boolean;
 }
 
+export interface AccountProfile {
+  id: string;
+  normalizedEmail: string;
+  displayName: string;
+  emailVerifiedAt: string | null;
+  selfServiceRecoveryAvailable: boolean;
+  canRequestEmailVerification: boolean;
+}
+
 export class ApiError extends Error {
   constructor(public readonly status: number, public readonly code: string,
     public readonly requestId?: string) {
@@ -245,6 +254,36 @@ export const auth = {
     });
   },
   me: async () => (await apiRequest<{ user: User }>("auth/me")).user,
+  account: async (signal?: AbortSignal) => (await apiRequest<{ account: AccountProfile }>(
+    "auth/account", "GET", undefined, { signal })).account,
+  updateAccount: async (displayName: string) => (await apiRequest<{ account: AccountProfile }>(
+    "auth/account", "PATCH", { displayName })).account,
+  requestEmailVerification: (currentPassword: string) => apiRequest<{ accepted: true }>(
+    "auth/account/email-verification/request", "POST", { currentPassword }),
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    if (signingOut) throw new ApiError(401, "SESSION_ENDED");
+    assertWorkspaceSession();
+    const started = generation;
+    const csrf = workspaceSession ? workspaceSession.csrf : csrfToken();
+    const signal = sessionRequests.signal;
+    if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);
+    try {
+      await withSessionLock(async () => {
+        assertGeneration(started);
+        assertWorkspaceSession();
+        await raw<void>("auth/account/password", "POST", { currentPassword, newPassword }, signal, csrf);
+        // A successful response clears cookies before fetch resolves.
+        assertGeneration(started);
+        announceSessionChange("logout");
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "AUTHENTICATION_FAILED" && started === generation) {
+        // Reconcile an expired or revoked session without replaying the password write.
+        await apiRequest("auth/me");
+      }
+      throw error;
+    }
+  },
   invitationSession: async (signal?: AbortSignal) => (await (csrfToken()
     ? apiRequest<{ user: User }>("auth/me", "GET", undefined, { signal })
     : raw<{ user: User }>("auth/me", "GET", undefined, signal))).user,

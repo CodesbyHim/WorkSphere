@@ -1,5 +1,6 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { IdentityEmailRuntime } from "../email/identity-intake.js";
+import { retireCredentialProofs } from "../email/identity-credential-work.js";
 import { invalidEmailProof } from "./account-email-verification.js";
 import { createIdentityChallengePolicy } from "./challenge-policy.js";
 import { identityDatabaseTime } from "./challenge.repository.js";
@@ -30,7 +31,7 @@ export function createPasswordRecovery(db: PrismaClient, email: IdentityEmailRun
         if (!await replaceAccountCredential(tx, proof.userId, proof.credentialVersion, passwordHash, now, purpose)) {
           throw invalidEmailProof();
         }
-        await email.retireCredentialProofs(tx, proof.userId, now);
+        await retireCredentialProofs(tx, proof.userId, now);
         const audit = await tx.auditEvent.create({ data: {
           actorKind: "system", action: "user.password_reset", subjectType: "user", subjectKey: proof.userId, requestId,
         }, select: { id: true } });

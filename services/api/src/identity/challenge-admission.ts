@@ -12,7 +12,7 @@ const budget = (key: string, max: number, windowSeconds: number): AuthBudget =>
   ({ key: `identity:{identity}:${key}:${windowSeconds}`, max, windowSeconds });
 
 export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise<void>,
-  policy: IdentityChallengePolicy, secrets: IdentityChallengeSecrets) {
+  policy: IdentityChallengePolicy, secrets: Pick<IdentityChallengeSecrets, "admissionFingerprint">) {
   const peerKey = (remoteAddress: string | undefined) => secrets.admissionFingerprint("peer", remoteAddress ?? "unknown");
   const accountKey = (userId: string) => secrets.admissionFingerprint("account", userId.toLowerCase());
   const intakeIngress = (remoteAddress: string | undefined) => {
@@ -59,10 +59,12 @@ export function createIdentityAdmission(redis: Redis, ensureReady: () => Promise
       return allow([budget(`proof:recipient:${secrets.admissionFingerprint("recipient", recipient)}`,
         policy.proofPerSubjectQuarterHour, quarterHour)]);
     },
-    admitPasswordWork(confirmationUserId?: string) {
+    admitPasswordWork(confirmationUserId?: string, changePeer?: { remoteAddress: string | undefined }) {
       const budgets = [budget("password:deployment", policy.passwordWorkPerDeploymentMinute, minute)];
       if (confirmationUserId) budgets.push(budget(`password:account:${accountKey(confirmationUserId)}`,
         policy.confirmationsPerAccountQuarterHour, quarterHour));
+      if (changePeer) budgets.push(budget(`password:peer:${peerKey(changePeer.remoteAddress)}`,
+        policy.passwordChangesPerPeerMinute, minute));
       return allow(budgets);
     },
     admitDeliveryReservation() {

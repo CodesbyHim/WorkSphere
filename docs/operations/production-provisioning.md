@@ -55,3 +55,9 @@ through command arguments or Compose environment variables. Use distinct lower-c
 database name, host, port, runtime login and the connected PostgreSQL identity before
 writing. It prints only the new organization ID on success. Do not pipe its input or
 expanded Compose configuration into logs.
+
+## Controlled account recovery
+
+An enabled user who knows their password can change it from **Account settings**, including users with controlled recovery. Ask the user to sign in again afterward. A suspected unauthorized change should go to the deployment’s security or account-support contact for investigation. Use the global audit request ID and event time when correlating the report. Keep passwords and proof links out of support tickets, logs and audit notes.
+
+If the user cannot sign in and settings show that self-service recovery is unavailable, direct them to the WorkSphere support contact or the administrator who set up the account. The designated operator must establish identity and authorization independently using trusted account or provisioning records and the deployment’s approved support process. Mailbox access alone is insufficient for controlled recovery. Escalate unresolved cases to the account owner or security team. Keep recovery policy and verification evidence intact during the handoff. This release provides no operator credential-reset command or UI. The deployment owner must establish the supported operator handoff before enabling public account lifecycle features.

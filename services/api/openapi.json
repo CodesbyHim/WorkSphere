@@ -2383,6 +2383,45 @@
           "delivery"
         ],
         "additionalProperties": false
+      },
+      "AccountProfile": {
+        "type": "object",
+        "required": [
+          "id",
+          "normalizedEmail",
+          "displayName",
+          "emailVerifiedAt",
+          "selfServiceRecoveryAvailable",
+          "canRequestEmailVerification"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "normalizedEmail": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "emailVerifiedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "selfServiceRecoveryAvailable": {
+            "type": "boolean",
+            "description": "Self-service password recovery is enabled and available to this account."
+          },
+          "canRequestEmailVerification": {
+            "type": "boolean",
+            "description": "The current unverified mailbox can receive a verification request."
+          }
+        }
       }
     },
     "responses": {
@@ -12798,6 +12837,360 @@
         },
         "operationId": "post__api_v1_webhooks_resend",
         "x-registration": "auth.prisma + Resend provider + signing secret"
+      }
+    },
+    "/api/v1/auth/account": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Read own account settings",
+        "description": "Requires an enabled account and current access session. Replies use no-store. Organization membership is optional.",
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated account profile",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "account": {
+                      "$ref": "#/components/schemas/AccountProfile"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get__api_v1_auth_account",
+        "x-registration": "auth"
+      },
+      "patch": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Update own display name",
+        "description": "Requires the exact trusted Origin, current access session, session-bound CSRF and JSON of at most 4 KiB. Trims and validates the name. Actual edits record a global audit event. Replies use no-store.",
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfHeader": [],
+            "csrfCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated account profile",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "account": {
+                      "$ref": "#/components/schemas/AccountProfile"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or invalid display name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "description": "JSON body exceeds 4 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UNSUPPORTED_BODY: unsupported body encoding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Admission limit reached. Retry-After is 60 seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "const": 60
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication admission or password work temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "patch__api_v1_auth_account",
+        "x-registration": "auth",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "displayName"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Length is checked after trimming. Control characters and invalid Unicode are rejected."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/account/password": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Change own password",
+        "description": "Requires an enabled account, current access session and password, exact trusted Origin, session-bound CSRF and JSON of at most 4 KiB. A credential or session race returns 401. A successful change revokes all sessions and records a global audit event. Replies use no-store.",
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfHeader": [],
+            "csrfCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Password changed and all sessions revoked. Clears access, refresh (including the legacy path) and CSRF cookies. Sign in with the new password.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Set-Cookie": {
+                "description": "Expires all four cookie entries at their original paths.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or invalid input. Password changes also reject an unchanged password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Rejected"
+          },
+          "413": {
+            "description": "JSON body exceeds 4 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UNSUPPORTED_BODY: unsupported body encoding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Admission limit reached. Retry-After is 60 seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "const": 60
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication admission or password work temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "post__api_v1_auth_account_password",
+        "x-registration": "auth",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "currentPassword",
+                  "newPassword"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "currentPassword": {
+                    "type": "string",
+                    "minLength": 15,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "minLength": 15,
+                    "maxLength": 128,
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/auth/account/email-verification/request": {

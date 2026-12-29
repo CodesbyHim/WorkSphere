@@ -39,7 +39,8 @@ export function createApp(checks: DependencyChecks, isReady: () => boolean = () 
       next({ type: "route.not-found" }); return;
     }
     next();
-  }, express.json({ limit: "4kb", inflate: false }));
+  });
+  app.use("/api/v1/auth/account", express.json({ limit: "4kb", inflate: false }));
   for (const [path, gate] of [["registration", "REGISTRATION_ENABLED"], ["password-reset", "PASSWORD_RECOVERY_ENABLED"]] as const) {
     app.use(`/api/v1/auth/${path}`, (_req, res, next) => {
       res.set("Referrer-Policy", "no-referrer");

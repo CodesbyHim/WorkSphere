@@ -70,7 +70,7 @@ export function EmailVerification() {
       <label className="block">Password <input className="block w-full rounded border p-2" name="password" type="password" autoComplete="current-password" required /></label>
       <button className={button} disabled={busy}>Sign in</button>
     </form>}
-    {state === "done" && <p role="status">Your email is verified. <Link href="/" className="underline">Return to WorkSphere</Link></p>}
+    {state === "done" && <p role="status">Your email is verified. <Link href="/api/workspace/account" className="underline">Return to account settings</Link></p>}
     {state === "invalid" && <p role="status">This verification link is unavailable. Open a current link from your email.</p>}
     {error && <p role="alert">{error}</p>}
   </main>;

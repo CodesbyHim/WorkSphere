@@ -52,6 +52,16 @@ npm.cmd run build:web
 node tests/e2e/run.mjs --registration
 ```
 
+## Authenticated account settings
+
+`GET /api/v1/auth/account` returns `{ account }` with `id`, `normalizedEmail`, `displayName`, `emailVerifiedAt`, `selfServiceRecoveryAvailable` and `canRequestEmailVerification`. It requires an enabled account and current access session. Organization membership is optional. `PATCH /api/v1/auth/account` accepts only `{ displayName }` and returns the same shape. Names are trimmed and checked for length and unsupported characters. An actual edit and its global `user.profile_updated` audit event commit together. Submitting the stored name returns the current account without generating another event.
+
+`POST /api/v1/auth/account/password` accepts `{ currentPassword, newPassword }`. It confirms the current password, checks the 15–128 character policy and rejects an unchanged password. Profile and password writes require the exact trusted origin, session-bound CSRF, strict JSON with a 4 KiB limit and Redis admission. Profile saves allow 20 requests per account per minute. Password change shares the Argon2 queue, the five-per-account confirmation limit per 15 minutes and the 20-per-minute deployment budget. It allows 10 attempts per minute per transport peer, which may be the shared web proxy. All account responses use `Cache-Control: no-store`.
+
+Password verification and hashing run before the mutation transaction. Inside it, the API locks the account first, then rechecks the enabled account, initiating session and observed credential version. Replacement advances the credential version and database timestamp, revokes every session and outstanding refresh token, invalidates credential-bound proofs and retires pending proof-email work. The global `user.password_changed` audit event and any applicable mail outbox record commit in the same transaction. Success returns `204`, clears the authentication cookies and requires normal sign-in. Losing credential races and revoked sessions return the generic authentication failure. The existing SSE check closes revoked sessions when it next revalidates.
+
+A verified, deliverable account mailbox receives one token-free notice when identity email is enabled, including controlled-recovery accounts. Unverified and synthetic accounts use audit evidence alone. The API can produce notices with `IDENTITY_EMAIL_ENABLED=true` and valid mail settings and keys while all public identity feature gates remain off. Password changes themselves work with identity email disabled. [Controlled recovery](../operations/production-provisioning.md#controlled-account-recovery)
+
 ## Public password recovery
 
 `PASSWORD_RECOVERY_ENABLED` defaults to `false` in the API and web. Local verification requires the API and upgraded email worker to share enabled identity email settings and versioned keys. Public rollout requires verified hosted sender and callback settings, disabled link tracking and rewriting, and a trusted ingress with per-client limits. The API uses the socket peer for admission and does not trust arbitrary forwarded addresses.

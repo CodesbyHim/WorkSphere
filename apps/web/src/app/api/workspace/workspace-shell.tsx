@@ -105,12 +105,14 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const label = role ? role[0].toUpperCase() + role.slice(1) : user.platformAdmin ? "Platform administrator" : "No organization membership";
   const base = "/api/workspace";
   const creationPath = `${base}/new-organization`;
+  const accountPath = `${base}/account`;
   const routeOrganizationId = organizationRouteId(pathname);
   const routeAccessLost = routeOrganizationId && !loading &&
     !organizations.some(item => item.id === routeOrganizationId);
   const organizationPath = `${base}/organizations/${organizationId}`;
   const links = [
     { href: base, label: "Workspace" },
+    { href: accountPath, label: "Account settings" },
     ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration" }] : []),
     ...(role && !switching ? [
       { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
@@ -141,7 +143,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
     <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{discoveryError || "This organization is no longer available."}</p>
     {discoveryError && <button type="button" onClick={refresh} className="rounded-lg border border-stone-300 px-4 py-2">Try again</button>}
   </div>;
-  const workspaceKey = pathname === creationPath ? creationPath : loading ? lastOrganization.current : organizationId;
+  const workspaceKey = pathname === creationPath || pathname === accountPath ? pathname : loading ? lastOrganization.current : organizationId;
   return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="min-h-dvh md:flex">
     <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
       <div className="flex items-center justify-between gap-3">

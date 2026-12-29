@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import { canonicalIdentityRecipient, isCanonicalIdentityToken } from "../identit
 import { isValidPasswordLength, PasswordVerificationBusyError } from "../identity/password.js";
 import { createRegistration } from "../identity/registration.js";
 import { createPasswordRecovery } from "../identity/password-recovery.js";
+import { createAccountSettings } from "../identity/account-settings.js";
 
 export type PublishAccessChange = (event: { version: 1; type: "access.changed"; organizationId: string }) => void;
 
@@ -35,6 +36,10 @@ export interface AuthDependencies {
   identityEmail?: IdentityEmailRuntime;
 }
 const loginBody = z.object({ email: z.string().max(320), password: z.string() }).strict();
+const displayName = z.string().trim().min(1).max(120).refine(value => !/[\p{Cc}\p{Cf}]/u.test(value));
+const accountUpdate = z.strictObject({ displayName: displayName.refine(value => !/\p{Cs}/u.test(value)) });
+const currentPasswordBody = z.strictObject({ currentPassword: z.string().refine(isValidPasswordLength) });
+const passwordChange = currentPasswordBody.extend({ newPassword: z.string().refine(isValidPasswordLength) });
 const cookie = (req: Request, name: string) => req.get("cookie")?.split(";").map((part) => part.trim())
   .find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
 const csrfValue = (secret: string, sessionId: string) => createHmac("sha256", Buffer.from(secret, "base64url"))
@@ -82,15 +87,65 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     } catch { fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable."); return false; }
   };
   const requireAuth = requireAuthentication(sessions);
+  const requireOrigin: RequestHandler = (req, res, next) => { if (guard(req, res)) next(); };
+  const authSession = (res: Response) => {
+    const { identity, sessionId } = res.locals.auth as Awaited<ReturnType<typeof sessions.authenticate>>;
+    return { userId: identity.id, sessionId };
+  };
+  const requireCsrf: RequestHandler = (req, res, next) => {
+    const proof = csrfValue(config.AUTH_JWT_SECRET, authSession(res).sessionId);
+    if (!equal(req.get("X-CSRF-Token") ?? "", proof) || !equal(cookie(req, "ws_csrf") ?? "", proof)) {
+      fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return;
+    }
+    next();
+  };
+  const invalid = (res: Response) => fail(res, 400, "INVALID_BODY", "Request body is invalid.");
+  const denied = (res: Response) => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
+  const identityFailure = (error: unknown, res: Response, next: Parameters<RequestHandler>[2]) => {
+    if (error instanceof AuthenticationError) unauthorized(res);
+    else if (error instanceof DomainError) fail(res, error.status, error.code, error.message);
+    else if (error instanceof IdentityAdmissionUnavailableError || error instanceof PasswordVerificationBusyError) {
+      res.set("Retry-After", "60"); fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable.");
+    } else next(error);
+  };
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   const verification = prisma && identityEmail?.enabled && integrations?.ACCOUNT_EMAIL_VERIFICATION_ENABLED &&
     createAccountEmailVerification(prisma, identityEmail);
-  const admission = identityEmail?.enabled &&
-    createIdentityAdmission(redis, ensureRedisReady, createIdentityChallengePolicy(), identityEmail.secrets);
+  const admission = createIdentityAdmission(redis, ensureRedisReady, createIdentityChallengePolicy(), identityEmail?.secrets ?? {
+    admissionFingerprint: (scope, value) => createHmac("sha256", Buffer.from(config.AUTH_JWT_SECRET, "base64url"))
+      .update(JSON.stringify(["worksphere:identity-admission:v1", scope, value])).digest("hex"),
+  });
   const registration = prisma && identityEmail?.enabled && integrations?.REGISTRATION_ENABLED &&
     createRegistration(prisma, identityEmail);
   const recovery = prisma && identityEmail?.enabled && integrations?.PASSWORD_RECOVERY_ENABLED &&
     createPasswordRecovery(prisma, identityEmail);
+  const account = prisma && createAccountSettings(prisma, { recovery: Boolean(recovery), verification: Boolean(verification) }, identityEmail);
+  if (account) {
+    router.get("/account", requireAuth, async (_req, res, next) => {
+      try { res.json({ account: await account.read(authSession(res)) }); }
+      catch (error) { identityFailure(error, res, next); }
+    });
+    router.patch("/account", requireOrigin, requireAuth, requireCsrf, async (req, res, next) => {
+      const input = accountUpdate.safeParse(req.body);
+      if (!input.success) { invalid(res); return; }
+      const session = authSession(res);
+      if (!await limit(`profile:account:${digestAttemptKey(session.userId)}`, 20, res)) return;
+      try {
+        res.json({ account: await account.update(session, input.data.displayName, String(res.getHeader("X-Request-Id"))) });
+      } catch (error) { identityFailure(error, res, next); }
+    });
+    router.post("/account/password", requireOrigin, requireAuth, requireCsrf, async (req, res, next) => {
+      const input = passwordChange.safeParse(req.body);
+      if (!input.success) { invalid(res); return; }
+      const session = authSession(res);
+      try {
+        if (!await admission.admitPasswordWork(session.userId, { remoteAddress: req.socket.remoteAddress })) { denied(res); return; }
+        await account.changePassword(session, input.data, String(res.getHeader("X-Request-Id")));
+        clear(res);
+        res.status(204).end();
+      } catch (error) { identityFailure(error, res, next); }
+    });
+  }
   async function hasBrowserSession(req: Request) {
     const access = cookie(req, "ws_access");
     if (access && await sessions.authenticate(access).catch((error: unknown) => {
@@ -103,7 +158,7 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
   const publicEmail = z.strictObject({ email: z.string().max(320) });
   const publicToken = z.strictObject({ token: z.string() });
   const registrationCompletion = publicToken.extend({
-    displayName: z.string().trim().min(1).max(120).refine(value => !/[\p{Cc}\p{Cf}]/u.test(value)),
+    displayName,
     password: z.string().refine(isValidPasswordLength),
   });
   function publicProofRoutes<T extends { token: string }>(flow: string, completionBody: z.ZodType<T>,
@@ -112,7 +167,7 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     completed: (res: Response) => void, sessionMessage: string) {
     for (const operation of ["request", "check", "complete"] as const) {
       router.post(`/${flow}/${operation}`, async (req, res, next) => {
-        if (!service || !admission) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
+        if (!service) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
         if (!guard(req, res)) return;
         const invalid = () => fail(res, 400, "INVALID_BODY", "Request body is invalid.");
         const limited = () => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
@@ -164,43 +219,29 @@ export function createAuthRoutes({ sessions, redis, ensureRedisReady, config, pr
     if (!verification) { fail(res, 404, "NOT_FOUND", "Route not found."); return; }
     next();
   });
-  const currentPasswordBody = z.strictObject({ currentPassword: z.string().refine(isValidPasswordLength) });
   const proofBody = z.strictObject({ token: z.string() });
   for (const operation of ["request", "complete"] as const) {
-    router.post(`${verificationPath}/${operation}`, (req, res, next) => { if (guard(req, res)) next(); },
-      requireAuth, async (req, res, next) => {
-        if (!verification || !admission) return;
-        const { identity, sessionId } = res.locals.auth as Awaited<ReturnType<typeof sessions.authenticate>>;
-        const proof = csrfValue(config.AUTH_JWT_SECRET, sessionId);
-        if (!equal(req.get("X-CSRF-Token") ?? "", proof) || !equal(cookie(req, "ws_csrf") ?? "", proof)) {
-          fail(res, 403, "REQUEST_REJECTED", "Request rejected."); return;
+    router.post(`${verificationPath}/${operation}`, requireOrigin, requireAuth, requireCsrf, async (req, res, next) => {
+      if (!verification) return;
+      const session = authSession(res);
+      try {
+        if (operation === "request") {
+          const parsed = currentPasswordBody.safeParse(req.body);
+          if (!parsed.success) { invalid(res); return; }
+          if (!await admission.admitPasswordWork(session.userId)) { denied(res); return; }
+          await verification.request(session, parsed.data.currentPassword);
+          res.status(202).json({ accepted: true });
+        } else {
+          const parsed = proofBody.safeParse(req.body);
+          if (!parsed.success) { invalid(res); return; }
+          if (!await admission.admitProof(req.socket.remoteAddress, parsed.data.token) ||
+              !await admission.admitProofSubject(session)) { denied(res); return; }
+          if (!isCanonicalIdentityToken(parsed.data.token)) throw invalidEmailProof();
+          await verification.complete(session, parsed.data.token, String(res.getHeader("X-Request-Id")));
+          res.status(204).end();
         }
-        const session = { userId: identity.id, sessionId };
-        const denied = () => { res.set("Retry-After", "60"); fail(res, 429, "RATE_LIMITED", "Too many attempts."); };
-        try {
-          if (operation === "request") {
-            const parsed = currentPasswordBody.safeParse(req.body);
-            if (!parsed.success) { fail(res, 400, "INVALID_BODY", "Request body is invalid."); return; }
-            if (!await admission.admitPasswordWork(identity.id)) { denied(); return; }
-            await verification.request(session, parsed.data.currentPassword);
-            res.status(202).json({ accepted: true });
-          } else {
-            const parsed = proofBody.safeParse(req.body);
-            if (!parsed.success) { fail(res, 400, "INVALID_BODY", "Request body is invalid."); return; }
-            if (!await admission.admitProof(req.socket.remoteAddress, parsed.data.token) ||
-                !await admission.admitProofSubject(session)) { denied(); return; }
-            if (!isCanonicalIdentityToken(parsed.data.token)) throw invalidEmailProof();
-            await verification.complete(session, parsed.data.token, String(res.getHeader("X-Request-Id")));
-            res.status(204).end();
-          }
-        } catch (error) {
-          if (error instanceof AuthenticationError) unauthorized(res);
-          else if (error instanceof DomainError) fail(res, error.status, error.code, error.message);
-          else if (error instanceof IdentityAdmissionUnavailableError || error instanceof PasswordVerificationBusyError) {
-            res.set("Retry-After", "60"); fail(res, 503, "AUTH_UNAVAILABLE", "Authentication temporarily unavailable.");
-          } else next(error);
-        }
-      });
+      } catch (error) { identityFailure(error, res, next); }
+    });
   }
   const organizations = prisma && createOrganizationService(prisma, integrations);
   const emailProvisioning = Boolean(organizations && integrations?.INVITATION_VERIFICATION_MODE === "email" && integrations.EMAIL_PROVIDER !== "disabled");

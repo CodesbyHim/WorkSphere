@@ -227,7 +227,7 @@ try {
     env.TEST_SUPABASE_INTEGRATION = integrationFile === "tests/attachments-supabase.integration.ts" ? "1" : "0";
     if (!analyticsOnly && !reminderOnly && (!integrationFile ||
         ["tests/email.integration.ts", "tests/identity-email.integration.ts", "tests/account-email-verification.integration.ts",
-          "tests/password-recovery.integration.ts"].includes(integrationFile))) {
+          "tests/password-recovery.integration.ts", "tests/account-settings.integration.ts"].includes(integrationFile))) {
       await startMailpit();
     }
     const vitest = resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs");

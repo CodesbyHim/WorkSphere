@@ -53,6 +53,7 @@ it("accepts the trusted loopback Host when Next normalizes its request URL", asy
 
 it.each([
   ["auth", "invitations", "provision"],
+  ["auth", "account", "password"],
   ["auth", "account", "email-verification", "complete"],
   ["auth", "registration", "request"],
   ["auth", "registration", "check"],
@@ -77,6 +78,23 @@ it.each([
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   }
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("bounds account profile PATCH and forwards session proof on valid input", async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetcher);
+  const { PATCH } = await import("./[...path]/route");
+  const context = { params: Promise.resolve({ path: ["auth", "account"] }) };
+  const send = (body: string) => PATCH(new NextRequest("http://localhost:3000/api/v1/auth/account", {
+    method: "PATCH", headers: { host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json",
+      cookie: "ws_access=synthetic", "x-csrf-token": "synthetic-proof" }, body,
+  }), context);
+  expect((await send(" ".repeat(4097))).status).toBe(413);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await send(JSON.stringify({ displayName: "Fixture" }))).status).toBe(200);
+  const headers = fetcher.mock.calls[0][1].headers as Headers;
+  expect(headers.get("x-csrf-token")).toBe("synthetic-proof");
+  expect(headers.get("cookie")).toBe("ws_access=synthetic");
 });
 
 it("forwards an SSE body, headers and client cancellation without an ordinary timeout", async () => {

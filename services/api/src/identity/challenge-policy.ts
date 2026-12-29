@@ -22,6 +22,7 @@ const policy = z.strictObject({
   completionsPerTokenQuarterHour: limit(5),
   proofPerSubjectQuarterHour: limit(6),
   passwordWorkPerDeploymentMinute: limit(20),
+  passwordChangesPerPeerMinute: limit(10),
   confirmationsPerAccountQuarterHour: limit(5),
 });
 

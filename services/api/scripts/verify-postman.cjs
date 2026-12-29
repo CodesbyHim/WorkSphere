@@ -16,9 +16,9 @@ if (!analyticsCollection.item.some(item => item.request?.url === '{{baseUrl}}/ap
 for (const folder of collection.item) for (const item of folder.item) {
   if (!item.request.url.startsWith('{{baseUrl}}/')) throw new Error('Nonlocal request target');
   for (const header of item.request.header) if (/cookie|authorization/i.test(header.key)) throw new Error('Embedded credential header');
-  if (item.request.body?.mode === 'raw' && /"(?:password|token)"\s*:\s*"(?!\{\{)/.test(item.request.body.raw)) throw new Error('Embedded body credential');
+  if (item.request.body?.mode === 'raw' && /"(?:password|currentPassword|newPassword|token)"\s*:\s*"(?!\{\{)/.test(item.request.body.raw)) throw new Error('Embedded body credential');
 }
-for (const key of ['password', 'email', 'csrfToken', 'invitationToken', 'svix-signature']) {
+for (const key of ['password', 'newPassword', 'email', 'csrfToken', 'invitationToken', 'svix-signature']) {
   if (collection.variable.find(v => v.key === key).value !== '') throw new Error('Embedded credential variable');
   if (environment.values.find(v => v.key === key).value !== '') throw new Error('Embedded environment credential');
 }

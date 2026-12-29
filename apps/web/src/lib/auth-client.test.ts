@@ -126,6 +126,38 @@ describe("browser API client", () => {
     expect(fetcher.mock.calls[0][1].headers["X-CSRF-Token"]).toBe("proof");
   });
 
+  it("ends the workspace session after password change clears the CSRF cookie", async () => {
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.endsWith("auth/me")) return ok({ user });
+      document.cookie = "ws_csrf=; path=/; max-age=0";
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const ended = vi.fn();
+    window.addEventListener("worksphere-session-ended", ended);
+    try {
+      const { auth, getSessionGeneration } = await import("./auth-client");
+      await auth.verifyWorkspace(user.id, new AbortController().signal);
+      const generation = getSessionGeneration();
+      await auth.changePassword("synthetic-current", "synthetic-replacement");
+      expect(fetcher).toHaveBeenLastCalledWith("/api/v1/auth/account/password", expect.objectContaining({ method: "POST",
+        headers: expect.objectContaining({ "X-CSRF-Token": "proof" }) }));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(getSessionGeneration()).toBe(generation + 1);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally { window.removeEventListener("worksphere-session-ended", ended); }
+  });
+
+  it("keeps a valid session on failed password confirmation and never replays the secret body", async () => {
+    const fetcher = vi.fn(async (url: string) => url.endsWith("auth/me") ? ok({ user }) : error(401));
+    vi.stubGlobal("fetch", fetcher);
+    const { auth, getSessionGeneration } = await import("./auth-client");
+    const generation = getSessionGeneration();
+    await expect(auth.changePassword("synthetic-wrong", "synthetic-replacement")).rejects.toMatchObject({ code: "AUTHENTICATION_FAILED" });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/v1/auth/account/password", "/api/v1/auth/me"]);
+    expect(getSessionGeneration()).toBe(generation);
+  });
+
   it("rejects a stale in-flight response after logout", async () => {
     let resolve!: (value: Response) => void;
     const pending = new Promise<Response>((done) => { resolve = done; });

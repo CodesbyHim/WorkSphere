@@ -30,6 +30,12 @@ The workspace includes protected organization, project, milestone, and task rout
 
 Project people queries use session, generation, tenant, project, directory, filters, page size and cursor. Owner directories sit under the administration key. Queries consume cancellation signals and discard inactive pages. Access changes and existing stream reconciliation refresh discovery, grants and candidate lists. Denied reads clear sensitive data. See the [access API](identity-database.md#project-access-and-assignment).
 
+### Account settings
+
+The workspace navigation links to `/api/workspace/account` for every signed-in user, including users with zero memberships. The page reads `GET /api/v1/auth/account` through the existing same-origin proxy. The profile form updates the session-scoped account snapshot and refreshes the server-rendered shell after a successful save. A failed save keeps the display-name draft. The primary email is read-only.
+
+The page uses account capabilities to offer email verification and explain recovery. Verification asks for the current password, uses a generic acknowledgement and waits 90 seconds before offering resend. Password change requires explicit confirmation of the new value. The client clears submitted password inputs, keeps passwords out of the query cache and never replays the credential write. Success signals sign-out through the existing session channel, clears protected state and returns to normal sign-in. [API and transaction behavior](identity-email.md#authenticated-account-settings)
+
 ### Organization administration
 
 Signed-in users can open the organization creation form from workspace navigation or the empty-workspace page. After a confirmed POST, discovery refetches and the workspace selects the new tenant only after it appears in the authorized directory. Creation uses client-side navigation and offers a discovery retry if the new tenant is temporarily unavailable. If the write outcome is uncertain, the form retains the name and refreshes discovery before the user decides whether to retry.

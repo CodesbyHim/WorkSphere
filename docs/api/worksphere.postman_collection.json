@@ -66,6 +66,10 @@
       "value": ""
     },
     {
+      "key": "newPassword",
+      "value": ""
+    },
+    {
       "key": "csrfToken",
       "value": ""
     },
@@ -378,6 +382,77 @@
             }
           ],
           "response": []
+        },
+        {
+          "name": "Read own account settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/account",
+            "description": "Requires an active session. Returns profile, email status and recovery availability."
+          }
+        },
+        {
+          "name": "Update own display name",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account",
+            "description": "Requires the exact trusted Origin and cookie-derived session CSRF proof.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"displayName\":\"Updated synthetic account\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change own password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/password",
+            "description": "Use a disposable account and fill both passwords in unsynced variables. Success revokes all sessions. Sign in using the new password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"{{password}}\",\"newPassword\":\"{{newPassword}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         },
         {
           "name": "Request account email verification",
