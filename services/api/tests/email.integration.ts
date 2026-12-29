@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import { Redis } from "ioredis";
 import { Queue, Worker } from "bullmq";
 import request from "supertest";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { PrismaClient } from "../src/generated/prisma/client.js";
 import { localDatabase } from "../prisma/targets.js";
 import { parseEnvironment } from "../src/config/env.js";
@@ -53,6 +53,7 @@ const app = createApp(checks, () => true, { sessions, prisma, redis, ensureRedis
 const password = "synthetic-invitation-password";
 let ownerId: string;
 let orgId: string;
+const owners: string[] = [];
 const jobs: OutboxJobPayload[] = [];
 const addUser = (email = `${randomUUID()}@example.test`) => prisma.user.create({ data: { normalizedEmail: email, displayName: "Synthetic recipient", passwordHash: "!" } });
 async function issue(email = `${randomUUID()}@example.test`, organizationId = orgId) {
@@ -74,12 +75,15 @@ const submitted = async (): Promise<EmailOutcome> => ({ state: "submitted", mess
 beforeAll(async () => {
   expect((await pool.query("SELECT current_database() AS name")).rows[0].name).toBe("worksphere_test");
   await redis.connect();
+});
+beforeEach(async () => {
   ownerId = (await addUser()).id;
+  owners.push(ownerId);
   orgId = (await service.create(ownerId, `Mail ${randomUUID()}`, "email-test")).id;
 });
 afterAll(async () => {
   for (const payload of jobs) await bull.remove(outboxJobId(payload));
-  await prisma.invitationDeliverySecret.deleteMany({ where: { invitation: { inviter: { userId: ownerId } } } });
+  await prisma.invitationDeliverySecret.deleteMany({ where: { invitation: { inviter: { userId: { in: owners } } } } });
   await Promise.all([queue.close(), notificationQueue.close(), bull.close(), pool.end(), prisma.$disconnect()]);
   redis.disconnect();
 });
@@ -231,8 +235,40 @@ it("atomically resolves duplicate accounts across organizations without overwrit
   const outcomes = await Promise.allSettled([a, b].map(offer => service.provision({ token: offer.token, displayName: "Recipient", password }, "email-test", async () => {})));
   expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
   const user = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
+  expect(user).toMatchObject({ identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only",
+    emailVerifiedAt: null, emailVerificationMethod: null });
   expect(await prisma.membership.count({ where: { userId: user.id } })).toBe(1);
   expect(await prisma.auditEvent.count({ where: { action: "user.created", subjectKey: user.id } })).toBe(1);
+});
+
+it("records mailbox proof only when redeeming a newly trusted invitation to create the account", async () => {
+  const trusted = createOrganizationService(prisma, { ...config, NODE_ENV: "production", EMAIL_PROVIDER: "resend",
+    TRUST_INVITATION_MAILBOX_PROOF: true });
+  const issueTrusted = async (email: string) => {
+    const offer = await trusted.invite(ownerId, orgId, email, "member", "trusted-invitation");
+    const delivery = await prisma.emailDelivery.findFirstOrThrow({ where: { invitationId: offer.invitation.id } });
+    const encrypted = await prisma.invitationDeliverySecret.findUniqueOrThrow({ where: { deliveryId: delivery.id } });
+    expect(offer.token).toBeUndefined();
+    return decryptInvitationToken(config, encrypted, encrypted);
+  };
+  const email = `${randomUUID()}@example.test`;
+  const token = await issueTrusted(email);
+  expect(await prisma.user.count({ where: { normalizedEmail: email } })).toBe(0);
+  await trusted.provision({ token, password, displayName: "Trusted fixture" }, "trusted-redeem", async () => {});
+  expect(await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } })).toMatchObject({
+    identityOrigin: "email_invitation", emailVerificationMethod: "email_invitation",
+    emailVerifiedAt: expect.any(Date), emailRecoveryPolicy: "verified_email",
+  });
+  const legacy = await addUser();
+  await trusted.accept(legacy.id, await issueTrusted(legacy.normalizedEmail), "trusted-existing");
+  expect(await prisma.user.findUniqueOrThrow({ where: { id: legacy.id } })).toMatchObject({
+    identityOrigin: "legacy", emailRecoveryPolicy: "review_required", emailVerifiedAt: null,
+  });
+  const earlier = await issue();
+  await trusted.provision({ token: earlier.token, password, displayName: "Earlier fixture" }, "trusted-earlier", async () => {});
+  expect(await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: earlier.email } })).toMatchObject({
+    identityOrigin: "legacy", emailRecoveryPolicy: "review_required", emailVerifiedAt: null,
+  });
 });
 
 it("rotates live ciphertext in bounded batches and decrypts retained old versions; removed keys fail closed", async () => {
@@ -334,21 +370,18 @@ it("recovers exhausted dispatch and expired sending leases without requiring ano
   expect(send).not.toHaveBeenCalled();
 });
 
-it("cancels expired, revoked, archived and unauthorized sponsorship before provider access", async () => {
+it.each(["expired", "revoked", "archived", "sponsor"])("cancels an invitation in the %s case before provider access", async mode => {
   const send = vi.fn(submitted);
   const repo = repository(send);
-  for (const mode of ["expired", "revoked", "archived", "sponsor"]) {
-    const org = await service.create(ownerId, `Unavailable ${randomUUID()}`, "email-test");
-    const offer = await issue(undefined, org.id);
-    if (mode === "expired") await pool.query("UPDATE invitations SET created_at=clock_timestamp()-interval '2 days', expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [offer.result.invitation.id]);
-    if (mode === "revoked") await service.revoke(ownerId, org.id, offer.result.invitation.id, "email-test");
-    if (mode === "archived") await prisma.organization.update({ where: { id: org.id }, data: { archivedAt: new Date() } });
-    if (mode === "sponsor") await prisma.membership.updateMany({ where: { organizationId: org.id }, data: { role: "manager" } });
-    await repo.process(offer.job);
-    expect(await current(offer.delivery.id)).toMatchObject({ state: "cancelled", attempts: 0 });
-    expect(await prisma.invitationDeliverySecret.count({ where: { deliveryId: offer.delivery.id } })).toBe(0);
-    await provision(offer.token).expect(409);
-  }
+  const offer = await issue();
+  if (mode === "expired") await pool.query("UPDATE invitations SET created_at=clock_timestamp()-interval '2 days', expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [offer.result.invitation.id]);
+  if (mode === "revoked") await service.revoke(ownerId, orgId, offer.result.invitation.id, "email-test");
+  if (mode === "archived") await prisma.organization.update({ where: { id: orgId }, data: { archivedAt: new Date() } });
+  if (mode === "sponsor") await prisma.membership.updateMany({ where: { organizationId: orgId }, data: { role: "manager" } });
+  await repo.process(offer.job);
+  expect(await current(offer.delivery.id)).toMatchObject({ state: "cancelled", attempts: 0 });
+  expect(await prisma.invitationDeliverySecret.count({ where: { deliveryId: offer.delivery.id } })).toBe(0);
+  await provision(offer.token).expect(409);
   expect(send).not.toHaveBeenCalled();
 });
 

@@ -69,6 +69,8 @@ services:
     build: {context: ., dockerfile: apps/web/Dockerfile}
     environment:
       CORE_API_BASE_URL: http://api:4000
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
+      PASSWORD_RECOVERY_ENABLED: ${PASSWORD_RECOVERY_ENABLED:-false}
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
     networks: [frontend, edge]
     depends_on:
@@ -86,6 +88,12 @@ services:
       <<: [*database, *queue, *integrations]
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set the JWT signing secret}
       AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "false"
+      TRUST_INVITATION_MAILBOX_PROOF: ${TRUST_INVITATION_MAILBOX_PROOF:-false}
+      ACCOUNT_EMAIL_VERIFICATION_ENABLED: ${ACCOUNT_EMAIL_VERIFICATION_ENABLED:-false}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
+      PASSWORD_RECOVERY_ENABLED: ${PASSWORD_RECOVERY_ENABLED:-false}
+      IDENTITY_EMAIL_ENABLED: ${IDENTITY_EMAIL_ENABLED:-false}
+      IDENTITY_EMAIL_KEYS: ${IDENTITY_EMAIL_KEYS:-}
       ANALYTICS_BASE_URL: http://analytics:8000
       ANALYTICS_INTERNAL_SECRET: ${ANALYTICS_INTERNAL_SECRET:?Set the internal service secret}
       SSE_MAX_CONNECTIONS: ${SSE_MAX_CONNECTIONS:-100}
@@ -222,6 +230,8 @@ services:
     command: [node, services/api/dist/email-worker.js]
     environment:
       <<: [*database, *queue, *integrations]
+      IDENTITY_EMAIL_ENABLED: ${IDENTITY_EMAIL_ENABLED:-false}
+      IDENTITY_EMAIL_KEYS: ${IDENTITY_EMAIL_KEYS:-}
     networks: [infrastructure, egress]
 
   webhook-worker:

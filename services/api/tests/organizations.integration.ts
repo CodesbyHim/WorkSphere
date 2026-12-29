@@ -52,7 +52,13 @@ const app = createApp(checks, () => true, dependencies, realtime);
 const mutation = (method: "post" | "patch" | "delete", path: string, application = app) => request(application)[method](path).set("Origin", origin)
   .set("X-CSRF-Token", csrfToken()).set("Cookie", [`ws_access=fake`, `ws_csrf=${csrfToken()}`]).set("Content-Type", "application/json");
 const read = (path: string) => request(app).get(path).set("Cookie", "ws_access=fake");
-const createOrg = (userId = users.owner) => service.create(userId, `Integration ${randomUUID()}`, "organization-integration");
+const createOrg = (userId = users.owner) => prisma.organization.create({ data: {
+  name: "Organization fixture", slug: `fixture-${randomUUID()}`, memberships: { create: { userId, role: "owner" } },
+} });
+async function useCreateSession(userId: string) {
+  actingUser = userId;
+  sessionId = (await prisma.authSession.create({ data: { userId, expiresAt: new Date(Date.now() + 3_600_000) } })).id;
+}
 const addMember = (organizationId: string, userId: string, role = "member") => prisma.membership.create({ data: { organizationId, userId, role } });
 const addUser = (email = `${randomUUID()}@example.test`, displayName = "Test invitee", passwordHash = "!") =>
   prisma.user.create({ data: { normalizedEmail: email, displayName, passwordHash } });
@@ -90,7 +96,7 @@ beforeAll(async () => {
 afterAll(async () => { redis.disconnect(); await prisma.$disconnect(); });
 
 it("creates an organization with its initial owner and transactional audit event", async () => {
-  const result = await createOrg();
+  const result = await service.create(users.owner, `Integration ${randomUUID()}`, "organization-integration");
   const owner = await prisma.membership.findUniqueOrThrow({ where: { organizationId_userId: { organizationId: result.id, userId: users.owner } } });
   expect(owner.role).toBe("owner");
   expect(await prisma.auditEvent.count({ where: { organizationId: result.id, action: "organization.created" } })).toBe(1);
@@ -155,6 +161,29 @@ it("requires the transfer operation to grant an owner role", async () => {
   await expect(service.changeRole(users.owner, org.id, member.id, "owner", review(member), "role-escalation"))
     .rejects.toMatchObject({ status: 409 });
   expect((await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).role).toBe("member");
+});
+
+it.each([false, true])("rejects stale ownership transfer after a credential write (session revoked: %s)", async revoke => {
+  const { org, actor, target, expected, session } = await transferFixture();
+  const requestId = `transfer-credential-race-${revoke}`;
+  let result: Promise<unknown> | undefined;
+  await prisma.$transaction(async tx => {
+    const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    await tx.user.update({ where: { id: actor.userId }, data: { credentialVersion: { increment: 1 } } });
+    result = service.transfer(actor.userId, session.id, org.id, target.id, expected, password, requestId).catch(error => error);
+    await expect.poll(async () => {
+      const [{ blocked }] = await tx.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE NOT granted AND ${pid}::integer = ANY(pg_blocking_pids(pid))
+      ) AS blocked`;
+      return blocked;
+    }, { timeout: 3000 }).toBe(true);
+    await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id=${session.id}::uuid FOR UPDATE NOWAIT`;
+    if (revoke) await tx.authSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+  });
+  expect(await result).toMatchObject({ code: "CREDENTIAL_VERIFICATION_FAILED" });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: actor.id } })).toMatchObject({ role: "owner" });
+  expect(await prisma.membership.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ role: "member" });
+  expect(await prisma.auditEvent.count({ where: { requestId } })).toBe(0);
 });
 
 it("protects the last active owner from demotion and removal", async () => {
@@ -344,7 +373,8 @@ it("provisions a hashed credential, consumes the offer once and issues no sessio
   expect(response.headers["set-cookie"]).toBeUndefined();
   expect(published).toEqual([{ version: 1, type: "access.changed", organizationId: org.id }]);
   const identity = await prisma.user.findUniqueOrThrow({ where: { normalizedEmail: email } });
-  expect(identity).toMatchObject({ displayName: "New member", platformAdmin: false });
+  expect(identity).toMatchObject({ displayName: "New member", platformAdmin: false, identityOrigin: "synthetic",
+    emailRecoveryPolicy: "operator_only", emailVerifiedAt: null, emailVerificationMethod: null });
   expect(identity.passwordHash.startsWith("$argon2id$") && await verifyPassword(identity.passwordHash, newPassword)).toBe(true);
   expect(await prisma.authSession.count({ where: { userId: identity.id } })).toBe(0);
   const membership = await prisma.membership.findFirstOrThrow({ where: { organizationId: org.id, userId: identity.id } });
@@ -492,6 +522,7 @@ it("exercises endpoint authentication, CSRF, validation, isolation and owner aut
   await request(app).post("/api/v1/organizations").set("Origin", origin).set("Cookie", "ws_access=fake").send({ name: "CSRF test" }).expect(403);
   await mutation("post", "/api/v1/organizations").send({ name: "" }).expect(400);
   await mutation("post", "/api/v1/organizations").send({ name: "Invalid\0name" }).expect(400);
+  await useCreateSession(users.owner);
   const created = await mutation("post", "/api/v1/organizations").send({ name: `API ${randomUUID()}` }).expect(201);
   const orgId = created.body.organization.id as string;
   const listed = await request(app).get("/api/v1/organizations").set("Cookie", "ws_access=fake").expect(200);
@@ -517,7 +548,7 @@ it("exercises endpoint authentication, CSRF, validation, isolation and owner aut
 it("creates the first organization and authorizes, validates and audits settings edits", async () => {
   const owner = await addUser();
   const existing = await createOrg();
-  actingUser = owner.id;
+  await useCreateSession(owner.id);
   try {
     expect((await read("/api/v1/organizations").expect(200)).body.data).toEqual([]);
     const created = await mutation("post", "/api/v1/organizations").send({ name: `First ${randomUUID()}` }).expect(201);
@@ -750,3 +781,70 @@ it("rolls back both transfer roles, invitation revocation and audit on an inject
     expect(await prisma.auditEvent.count({ where: { organizationId: org.id, action: { in: ["organization.ownership_transferred", "invitation.revoked"] } } })).toBe(0);
   } finally { actingUser = users.owner; sessionId = originalSession; }
 });
+
+it("serializes first creation, scopes receipts, replays normalized input and enforces both attempt and creation limits", async () => {
+  const user = await addUser();
+  const slug = `first-${randomUUID()}`, key = randomUUID();
+  const path = "/api/v1/organizations";
+  const input = { name: " Founder ", slug, firstOrganization: true };
+  await useCreateSession(user.id);
+  const send = (id: string, body = input, application = app) =>
+    mutation("post", path, application).set("Idempotency-Key", id).send(body);
+  try {
+    await mutation("post", path).send(input).expect(400);
+    const failing = createApp(checks, () => true, { ...dependencies, ensureRedisReady: async () => { throw new Error("Fixture outage"); } });
+    await send(key, input, failing).expect(503);
+    const created = await send(key).expect(201);
+    const id = created.body.organization.id as string;
+    await send(key, { ...input, name: "Founder" }).expect(200, created.body);
+    const changed = await send(key, { ...input, name: "Other founder" }).expect(409);
+    expect(changed.body.error.code).toBe("IDEMPOTENCY_CONFLICT");
+    const stale = await send(randomUUID()).expect(409);
+    expect(stale.body.error.code).toBe("FIRST_ORGANIZATION_EXISTS");
+    await send(key).expect(200);
+    await send(key).expect(429).expect("Retry-After", "3600");
+    expect(await prisma.auditEvent.count({ where: { organizationId: id, action: "organization.created" } })).toBe(1);
+    expect(await prisma.organizationCreateReceipt.count({ where: { creatorId: user.id } })).toBe(1);
+    const other = await addUser();
+    await useCreateSession(other.id);
+    await send(key).expect(409);
+    const own = await send(key, { ...input, slug: `other-${randomUUID()}` }).expect(201);
+    expect(own.body.organization.id).not.toBe(id);
+    await read(`${path}/${id}/onboarding`).expect(404);
+    await addMember(id, other.id);
+    await read(`${path}/${id}/onboarding`).expect(403);
+    await useCreateSession(user.id);
+    await read(`${path}/${id}/onboarding`).expect(200, { onboarding: {
+      invited: true, teammateJoined: true, projectCreated: false, teammateGranted: false, taskAssigned: false, projectId: null,
+    } });
+    await service.create(user.id, `Second ${randomUUID()}`, randomUUID());
+    await service.create(user.id, `Third ${randomUUID()}`, randomUUID());
+    await expect(service.create(user.id, `Fourth ${randomUUID()}`, randomUUID())).rejects.toMatchObject({ code: "ORGANIZATION_CREATE_QUOTA" });
+  } finally { actingUser = users.owner; }
+}, 15_000);
+
+it("serializes invitation acceptance against first creation and rolls back a failed receipt", async () => {
+  const org = await createOrg(), invitee = await addUser();
+  const offer = await makeInvite(org.id, invitee.normalizedEmail);
+  if (!offer.token) throw new Error("Missing manual invitation fixture");
+  const outcome = await Promise.allSettled([
+    service.accept(invitee.id, offer.token, randomUUID()),
+    service.createOrganization(invitee.id, { name: `Race ${randomUUID()}`, firstOrganization: true }, randomUUID(), randomUUID()),
+  ]);
+  expect(outcome[0].status).toBe("fulfilled");
+  const memberships = await prisma.membership.findMany({ where: { userId: invitee.id, removedAt: null } });
+  expect(memberships).toHaveLength(outcome[1].status === "fulfilled" ? 2 : 1);
+  if (outcome[1].status === "rejected") expect(outcome[1].reason).toMatchObject({ code: "FIRST_ORGANIZATION_EXISTS" });
+  const founder = await addUser();
+  const results = await Promise.allSettled(["A", "B"].map(name => service.createOrganization(
+    founder.id, { name: `Founder ${name} ${randomUUID()}`, firstOrganization: true }, randomUUID(), randomUUID())));
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "FIRST_ORGANIZATION_EXISTS" } });
+  const fault = prisma.$extends({ query: { organizationCreateReceipt: { async create() { throw new Error("Fixture receipt failure"); } } } });
+  const rollback = await addUser();
+  const name = `Rollback ${randomUUID()}`, requestId = randomUUID();
+  await expect(createOrganizationService(fault as unknown as PrismaClient).create(rollback.id, name, requestId)).rejects.toThrow("Fixture receipt failure");
+  expect(await prisma.organization.count({ where: { name } })).toBe(0);
+  expect(await prisma.membership.count({ where: { userId: rollback.id } })).toBe(0);
+  expect(await prisma.auditEvent.count({ where: { requestId } })).toBe(0);
+}, 15_000);

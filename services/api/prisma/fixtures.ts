@@ -35,7 +35,7 @@ export async function seedFixtures(connectionString: string | undefined) {
         // This locked verifier cannot authenticate with a password.
         await tx.user.upsert({ where: { id }, update: {}, create: {
           id, normalizedEmail: normalizeEmail(`${name}@example.test`), displayName: name, passwordHash: "!",
-          platformAdmin: name === "platform-admin",
+          platformAdmin: name === "platform-admin", identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only",
         } });
       }
       for (const [index, member] of memberships.entries()) {

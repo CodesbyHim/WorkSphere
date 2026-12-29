@@ -2,7 +2,11 @@ import type { Pool } from "pg";
 
 export type ClaimedEvent = {
   id: string;
-  organizationId: string;
+  organizationId: string | null;
+  scope?: string;
+  identityIntakeId?: string | null;
+  identityDeliveryId?: string | null;
+  identityWebhookId?: string | null;
   activityId: string | null;
   reminderOccurrenceId?: string | null;
   commentId?: string | null;
@@ -28,7 +32,7 @@ type Outcome =
 const lockLease = `
   WITH locked AS MATERIALIZED (
     SELECT id, lease_until FROM outbox_events
-    WHERE organization_id = $1 AND id = $2 AND lease_token = $3 AND state = 'leased'
+    WHERE organization_id IS NOT DISTINCT FROM $1::uuid AND id = $2 AND lease_token = $3 AND state = 'leased'
     FOR UPDATE
   )
 `;
@@ -51,7 +55,8 @@ export function createOutboxRepository(pool: Pick<Pool, "query">) {
         SET state = 'leased', lease_token = gen_random_uuid(),
             lease_until = clock_timestamp() + $2::integer * interval '1 millisecond'
         FROM candidates WHERE event.id = candidates.id
-        RETURNING event.id, organization_id AS "organizationId", activity_id AS "activityId",
+        RETURNING event.id, organization_id AS "organizationId", scope, activity_id AS "activityId",
+          identity_intake_id AS "identityIntakeId", identity_delivery_id AS "identityDeliveryId", identity_webhook_id AS "identityWebhookId",
           reminder_occurrence_id AS "reminderOccurrenceId",
           comment_id AS "commentId",
           email_delivery_id AS "emailDeliveryId",

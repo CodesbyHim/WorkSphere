@@ -18,7 +18,7 @@ export class AuthenticationError extends Error {
 
 export function createCredentialService(repository: IdentityRepository) {
   return {
-    async verifyCredentials(email: string, password: string): Promise<SafeIdentity> {
+    async verifyCredentials(email: string, password: string): Promise<{ identity: SafeIdentity; credentialVersion: number }> {
       if (typeof email !== "string" || typeof password !== "string"
         || email.length > 320 || !isValidPasswordLength(password)) throw new AuthenticationError();
       const normalizedEmail = normalizeEmail(email);
@@ -27,8 +27,11 @@ export function createCredentialService(repository: IdentityRepository) {
       const matches = await verifyPassword(user?.passwordHash ?? DUMMY_HASH, password);
       if (!user || !matches || user.disabledAt !== null) throw new AuthenticationError();
       return {
-        id: user.id, normalizedEmail: user.normalizedEmail,
-        displayName: user.displayName, platformAdmin: user.platformAdmin,
+        identity: {
+          id: user.id, normalizedEmail: user.normalizedEmail,
+          displayName: user.displayName, platformAdmin: user.platformAdmin,
+        },
+        credentialVersion: user.credentialVersion,
       };
     },
   };

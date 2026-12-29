@@ -7,14 +7,14 @@ import { hashPassword } from "../src/identity/password.js";
 const password = "synthetic-secret-15";
 const identity: Omit<CredentialRecord, "passwordHash"> = {
   id: "synthetic-user", normalizedEmail: "case@example.test", displayName: "Synthetic User",
-  platformAdmin: false, disabledAt: null,
+  platformAdmin: false, disabledAt: null, credentialVersion: 3,
 };
 
 it("normalizes email by trimming and lowercasing", () => {
   expect(normalizeEmail("  CaSe@Example.Test\t")).toBe("case@example.test");
 });
 
-it("verifies credentials and returns only safe identity fields", async () => {
+it("returns the verified version separately from safe identity fields", async () => {
   let searched = "";
   const record = { ...identity, passwordHash: await hashPassword(password) };
   const repository: IdentityRepository = { findByEmail: async (email) => {
@@ -23,10 +23,8 @@ it("verifies credentials and returns only safe identity fields", async () => {
   } };
   const result = await createCredentialService(repository).verifyCredentials("  CASE@Example.Test ", password);
   expect(searched).toBe(identity.normalizedEmail);
-  expect(result).toEqual({ id: identity.id, normalizedEmail: identity.normalizedEmail,
-    displayName: identity.displayName, platformAdmin: false });
-  expect(result).not.toHaveProperty("passwordHash");
-  expect(result).not.toHaveProperty("disabledAt");
+  expect(result).toEqual({ identity: { id: identity.id, normalizedEmail: identity.normalizedEmail,
+    displayName: identity.displayName, platformAdmin: false }, credentialVersion: 3 });
 });
 
 it("returns the same generic failure for wrong, unknown and disabled accounts", async () => {

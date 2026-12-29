@@ -13,8 +13,23 @@ export const outboxJobPayload = z.strictObject({
 });
 export type OutboxJobPayload = z.infer<typeof outboxJobPayload>;
 
-export function outboxJobId({ organizationId, eventId }: OutboxJobPayload): string {
-  return "outbox-" + organizationId + "-" + eventId;
+const identityJobKind = z.enum(["identity.email_intake", "identity.email_delivery", "identity.email_webhook"]);
+export const identityOutboxJobPayload = z.strictObject({
+  scope: z.literal("identity"), kind: identityJobKind, eventId: z.guid(), version: z.literal(2),
+});
+export const dispatchJobPayload = z.union([outboxJobPayload, identityOutboxJobPayload]);
+export type IdentityOutboxJob = z.infer<typeof identityOutboxJobPayload>;
+export type DispatchJobPayload = z.infer<typeof dispatchJobPayload>;
+
+export function outboxJobId(payload: DispatchJobPayload): string {
+  return "scope" in payload ? `outbox-identity-${payload.kind}-${payload.eventId}`
+    : `outbox-${payload.organizationId}-${payload.eventId}`;
+}
+
+export function parseDispatchJob(job: { name: string; id?: string; data: unknown }): DispatchJobPayload | undefined {
+  const parsed = dispatchJobPayload.safeParse(job.data);
+  if (!parsed.success || job.name !== outboxJobName || job.id !== outboxJobId(parsed.data) || job.id !== job.id.toLowerCase()) return;
+  return parsed.data;
 }
 
 export function parseOutboxJob(job: { name: string; id?: string; data: unknown }): OutboxJobPayload | undefined {
@@ -42,6 +57,12 @@ const schemas = {
   "task_comment.created": commentCreated,
 };
 
+const identitySchemas = {
+  "identity.email_intake": z.strictObject({ intakeId: z.guid() }),
+  "identity.email_delivery": schemas["email.delivery_requested"],
+  "identity.email_webhook": schemas["email.provider_event_received"],
+};
+
 export function eventContractError(event: {
   kind: string;
   payloadVersion: number;
@@ -55,7 +76,20 @@ export function eventContractError(event: {
   emailDeliveryId?: string | null;
   emailWebhookEventId?: string | null;
   attachmentId?: string | null;
+  scope?: string;
+  identityIntakeId?: string | null;
+  identityDeliveryId?: string | null;
+  identityWebhookId?: string | null;
 }): "EVENT_CONTRACT_UNSUPPORTED" | "EVENT_PAYLOAD_INVALID" | undefined {
+  if (event.scope === "identity") {
+    if (event.payloadVersion !== 2 || !Object.hasOwn(identitySchemas, event.kind)) return "EVENT_CONTRACT_UNSUPPORTED";
+    const result = identitySchemas[event.kind as keyof typeof identitySchemas].safeParse(event.payload);
+    if (!result.success ||
+      ("intakeId" in result.data && result.data.intakeId !== event.identityIntakeId) ||
+      ("deliveryId" in result.data && result.data.deliveryId !== event.identityDeliveryId) ||
+      ("eventId" in result.data && result.data.eventId !== event.identityWebhookId)) return "EVENT_PAYLOAD_INVALID";
+    return;
+  }
   if (event.payloadVersion !== 1 || !Object.hasOwn(schemas, event.kind)) {
     return "EVENT_CONTRACT_UNSUPPORTED";
   }

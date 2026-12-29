@@ -53,7 +53,8 @@ test("organization roles get distinct workspaces and switching follows the activ
 
 test("platform flag opens a separate dashboard and tenant entry follows independent membership", async ({ page }) => {
   await login(page, "platform-admin@example.test");
-  await expect(page.getByRole("link", { name: "Platform administration", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })
+    .getByRole("link", { name: "Platform administration", exact: true })).toBeVisible();
   await page.goto("/api/workspace/platform");
   await expect(page.getByRole("heading", { name: "Platform administrator dashboard" })).toBeVisible();
   await expect(page.getByText(/does not grant access to organization data/)).toBeVisible();

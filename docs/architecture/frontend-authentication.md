@@ -30,6 +30,12 @@ The workspace includes protected organization, project, milestone, and task rout
 
 Project people queries use session, generation, tenant, project, directory, filters, page size and cursor. Owner directories sit under the administration key. Queries consume cancellation signals and discard inactive pages. Access changes and existing stream reconciliation refresh discovery, grants and candidate lists. Denied reads clear sensitive data. See the [access API](identity-database.md#project-access-and-assignment).
 
+### Account settings
+
+The workspace navigation links to `/api/workspace/account` for every signed-in user, including users with zero memberships. The page reads `GET /api/v1/auth/account` through the existing same-origin proxy. The profile form updates the session-scoped account snapshot and refreshes the server-rendered shell after a successful save. A failed save keeps the display-name draft. The primary email is read-only.
+
+The page uses account capabilities to offer email verification and explain recovery. Verification asks for the current password, uses a generic acknowledgement and waits 90 seconds before offering resend. Password change requires explicit confirmation of the new value. The client clears submitted password inputs, keeps passwords out of the query cache and never replays the credential write. Success signals sign-out through the existing session channel, clears protected state and returns to normal sign-in. [API and transaction behavior](identity-email.md#authenticated-account-settings)
+
 ### Organization administration
 
 Signed-in users can open the organization creation form from workspace navigation or the empty-workspace page. After a confirmed POST, discovery refetches and the workspace selects the new tenant only after it appears in the authorized directory. Creation uses client-side navigation and offers a discovery retry if the new tenant is temporarily unavailable. If the write outcome is uncertain, the form retains the name and refreshes discovery before the user decides whether to retry.
@@ -114,3 +120,9 @@ The shared organization landing page adapts its heading, explanation and entry p
 Platform administration is a separate `/api/workspace/platform` landing within the shared login and workspace shell. The server page forwards the session cookie to `GET /auth/me` with caching disabled and requires its current `platformAdmin` identity flag before rendering. Ordinary authenticated users are redirected to the regular workspace. The page identifies the verified account and explains that platform identity does not authorize tenant data. It reads only the sanitized `/health` liveness response for the service indicator; failed checks render unavailable without diagnostic details. Organization links use the existing authenticated membership directory and project grants, so a platform flag alone does not create tenant access. No platform account-management, impersonation, tenant-listing or cross-tenant API is provided.
 
 The shell continues to use its existing session-generation and tenant-scoped query keys, access-change SSE reconciliation, cache withdrawal and dirty-navigation guard. Role changes update the membership directory and current role-based navigation; the server remains authoritative for route and API access.
+
+## First workspace
+
+The protected workspace waits for the membership directory before opening first-organization setup. An empty directory offers the existing organization form with a retry key. Existing memberships keep the normal workspace, and platform administration remains reachable from the workspace shell. Invitation sign-in and acceptance stay on their existing continuation page. The first-organization screen and account settings remain reachable through the authenticated shell.
+
+The creation form refreshes discovery before selecting the newly created organization. Owners see a compact checklist on the organization dashboard with links to existing invitations, projects, access and task forms. The server derives every step from current organization data.

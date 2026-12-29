@@ -1,5 +1,5 @@
 import {
-  callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
+  organizationOnboarding, callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
   findMemberForReview, findOrganizationActor, findOrganizationMembership, findOtherEnabledOwner, findPendingInvitation,
   findScopedInvitation, insertInvitation, insertOrganization, insertOrganizationMember, invitationDatabaseTime,
   invitationFields, lockActiveOrganization, lockInvitationAccounts, lockInvitationRow, markMemberRemoved,
@@ -14,14 +14,14 @@ import { lockMemberAccounts } from "../authorization/organization.js";
 import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../identity/password.js";
 import { normalizeEmail } from "../identity/email.js";
 import {
-  findCurrentPasswordHash, findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveTransferSession,
-  lockEnabledAccount,
+  findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveAccountSession,
 } from "../identity/identity.repository.js";
+import { lockIdentityAccount } from "../identity/challenge.repository.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
 import { createProjectService } from "../projects/service.js";
 import type { MemberReview } from "./membership-contract.js";
 import { isInvitableRole } from "./invitation-contract.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IntegrationEnvironment } from "../config/integrations.js";
 import { encryptInvitationToken } from "../email/secrets.js";
 import {
@@ -131,17 +131,64 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
     });
     return { organizationId, membershipId: member.id, role: member.role };
   }
+  async function createOrganization(userId: string, input: { name: string; slug?: string; firstOrganization?: boolean },
+    reqId: string, key?: string, sessionId?: string) {
+    const name = input.name.trim();
+    const slug = slugify(input.slug ?? name);
+    if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization workspace identifier is invalid.");
+    if (input.firstOrganization && !key) throw new DomainError(400, "INVALID_BODY", "First organization creation requires an idempotency key.");
+    const operationId = key ?? randomUUID();
+    const fingerprint = createHash("sha256").update(JSON.stringify([name, slug, Boolean(input.firstOrganization)])).digest();
+    try {
+      return await db.$transaction(async tx => {
+        const account = await lockIdentityAccount(tx, userId);
+        if (!account || account.disabledAt || (sessionId && !await lockActiveAccountSession(tx, sessionId, userId))) throw missing();
+        if (account.identityOrigin === "public_registration" && !account.emailVerifiedAt) throw denied();
+        const membership = { userId, removedAt: null };
+        if (key) {
+          const receipt = await tx.organizationCreateReceipt.findUnique({ where: { creatorId_operationId: { creatorId: userId, operationId } } });
+          if (receipt) {
+            if (!fingerprint.equals(receipt.fingerprint)) throw new DomainError(409, "IDEMPOTENCY_CONFLICT", "This key was used for another organization request.");
+            const organization = await tx.organization.findFirst({
+              where: { id: receipt.organizationId, archivedAt: null, memberships: { some: membership } },
+            });
+            if (!organization) throw missing();
+            return { organization, replayed: true };
+          }
+        }
+        if (input.firstOrganization && await tx.membership.findFirst({ where: { ...membership, organization: { archivedAt: null } }, select: { id: true } })) {
+          throw new DomainError(409, "FIRST_ORGANIZATION_EXISTS", "You already belong to an active organization. Open your workspace to continue.");
+        }
+        const now = await invitationDatabaseTime(tx);
+        const today = new Date(now.getTime() - 86_400_000);
+        const month = new Date(now.getTime() - 30 * 86_400_000);
+        const recent = await tx.organizationCreateReceipt.findMany({
+          where: { creatorId: userId, createdAt: { gt: month } }, select: { createdAt: true }, take: 10,
+        });
+        if (recent.length >= 10 || recent.filter(row => row.createdAt > today).length >= 3) {
+          throw new DomainError(429, "ORGANIZATION_CREATE_QUOTA", "Organization creation limit reached. Try again later.");
+        }
+        const organization = await insertOrganization(tx, name, slug);
+        const owner = await insertOrganizationMember(tx, organization.id, userId, "owner");
+        await audit(tx, organization.id, owner.id, userId, reqId, "organization.created", "organization", organization.id, { name, slug });
+        await tx.organizationCreateReceipt.create({ data: { creatorId: userId, operationId, fingerprint, organizationId: organization.id, createdAt: now } });
+        return { organization, replayed: false };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use. Choose a different workspace identifier.");
+      throw error;
+    }
+  }
   return {
     async create(userId: string, name: string, reqId: string) {
-      const slug = slugify(name);
-      if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization name is invalid.");
-      try { return await db.$transaction(async tx => {
-        if (!await lockEnabledAccount(tx, userId)) throw missing();
-        const org = await insertOrganization(tx, name.trim(), slug);
-        const member = await insertOrganizationMember(tx, org.id, userId, "owner");
-        await audit(tx, org.id, member.id, userId, reqId, "organization.created", "organization", org.id, { name: org.name, slug });
-        return org;
-      }); } catch (e) { if ((e as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use."); throw e; }
+      return (await createOrganization(userId, { name }, reqId)).organization;
+    },
+    createOrganization,
+    async onboarding(userId: string, id: string) {
+      return db.$transaction(async tx => {
+        const owner = await actor(tx, userId, id);
+        return organizationOnboarding(tx, id, owner.id);
+      }, { isolationLevel: "RepeatableRead" });
     },
     async list(userId: string, cursor?: string, limit = 50) {
       return organizationDirectory(db, cursor, userId, limit);
@@ -230,17 +277,19 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
       }
       return db.$transaction(async tx => {
         await lock(tx, id);
-        if (!await lockActiveTransferSession(tx, sessionId, userId)) throw credentialFailure();
         const initial = await actor(tx, userId, id);
         await lockMemberAccounts(tx, id, initial.id, targetId);
+        if (!await lockActiveAccountSession(tx, sessionId, userId)) throw credentialFailure();
         const a = await actor(tx, userId, id);
         if (a.id !== expected.actorMembershipId) throw reviewedConflict();
         await reviewedTarget(tx, id, a.id, expected.actor);
         const target = await reviewedTarget(tx, id, targetId, expected.target);
         if (target.id === a.id) throw conflict("Select another active member.");
         if (target.user.disabledAt) throw missing();
-        const current = await findCurrentPasswordHash(tx, userId);
-        if (current?.passwordHash !== credential.passwordHash) throw credentialFailure();
+        const current = await findTransferCredential(tx, userId);
+        if (!current || current.credentialVersion !== credential.credentialVersion || current.passwordHash !== credential.passwordHash) {
+          throw credentialFailure();
+        }
         const updated = await updateMemberRole(tx, target.id, "owner");
         await updateFormerOwnerRole(tx, a.id, "manager");
         await revokeSponsorship(tx, id, a.id, a.id, reqId);
@@ -290,7 +339,10 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
           tokenDigest: tokenDigest(token), verificationMode: emailInvitations ? "email" : "legacy",
           createdAt: now, expiresAt: new Date(now.getTime() + invitationLifetimeMs),
         });
-        await audit(tx, id, sponsor.id, userId, reqId, "invitation.created", "invitation", row.id, { role });
+        const trusted = emailInvitations && integrations?.TRUST_INVITATION_MAILBOX_PROOF &&
+          integrations.NODE_ENV === "production" && integrations.EMAIL_PROVIDER === "resend";
+        await audit(tx, id, sponsor.id, userId, reqId, "invitation.created", "invitation", row.id,
+          { role, ...(trusted ? { mailboxProofEligible: true } : {}) });
         if (emailInvitations && integrations) {
           const deliveryId = randomUUID();
           await insertInvitationDelivery(tx, { id: deliveryId, organizationId: id, invitationId: row.id,
@@ -351,10 +403,21 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
       try {
         return await db.$transaction(async tx => {
           const locked = await lockInvitation(tx, offer);
-          if (!locked || !eligible(locked) || invitationState(locked, await invitationDatabaseTime(tx)) !== "pending") throw provisioningUnavailable();
+          const now = await invitationDatabaseTime(tx);
+          if (!locked || !eligible(locked) || invitationState(locked, now) !== "pending") throw provisioningUnavailable();
+          const synthetic = locked.verificationMode === "legacy" || integrations?.NODE_ENV === "development" || integrations?.NODE_ENV === "test";
+          const trusted = locked.verificationMode === "email" && integrations?.TRUST_INVITATION_MAILBOX_PROOF &&
+            integrations.NODE_ENV === "production" && integrations.EMAIL_PROVIDER === "resend" &&
+            await tx.auditEvent.findFirst({ where: { organizationId: locked.organizationId, action: "invitation.created",
+              subjectType: "invitation", subjectKey: locked.id, detail: { path: ["mailboxProofEligible"], equals: true } }, select: { id: true } });
           // PostgreSQL resolves concurrent inserts across organizations. Existing accounts,
           // including disabled accounts, are never updated by this insert.
-          const [user] = await insertInvitedAccount(tx, { normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash });
+          const [user] = await insertInvitedAccount(tx, {
+            normalizedEmail: locked.normalizedEmail, displayName: input.displayName, passwordHash,
+            ...(synthetic ? { identityOrigin: "synthetic", emailRecoveryPolicy: "operator_only" } :
+              trusted ? { identityOrigin: "email_invitation", emailRecoveryPolicy: "verified_email",
+                emailVerifiedAt: now, emailVerificationMethod: "email_invitation" } : {}),
+          });
           if (!user) throw provisioningUnavailable();
           const membership = await redeem(tx, locked, user.id, reqId);
           await audit(tx, null, null, user.id, reqId, "user.created", "user", user.id,

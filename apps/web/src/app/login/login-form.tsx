@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { ApiError, auth, safeDestination } from "@/lib/auth-client";
 
-export function LoginForm() {
+export function LoginForm({ registrationEnabled = false, recoveryEnabled = false }: {
+  registrationEnabled?: boolean; recoveryEnabled?: boolean;
+}) {
   const params = useSearchParams();
   const destination = safeDestination(params.get("next"));
   const [initializing, setInitializing] = useState(true);
@@ -70,7 +73,9 @@ export function LoginForm() {
             </div></div>
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <button type="submit" disabled={busy} className="w-full rounded-lg bg-teal-800 px-4 py-3 font-semibold text-white hover:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60">{busy ? "Signing in…" : "Sign in"}</button>
+          {recoveryEnabled && <Link href="/forgot-password" className="inline-block font-medium text-teal-800 underline">Forgot password?</Link>}
         </form>}
+      {!initializing && registrationEnabled && <Link href="/register" className="mt-5 inline-block font-medium text-teal-800 underline">Create an account</Link>}
     </div>
   </main>;
 }

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { apiRequest, ApiError } from "@/lib/auth-client";
 import type { Project, WorkspaceRole } from "./workspace-context";
 import { useLiveHint } from "./live-events";
+import { OwnerGettingStarted } from "./owner-getting-started";
 import { ProjectAccess } from "./project-access";
 import { AssigneePicker } from "./project-people";
 import { WorkflowRules } from "./workflow-rules";
@@ -89,6 +90,7 @@ export function OrganizationOverview({ organizationId }: { organizationId: strin
   if (!organization) return <Notice>Loading organization…</Notice>;
   const { role } = organization.membership;
   return <div className="space-y-6"><section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><p className="text-sm font-medium uppercase tracking-wide text-teal-800">Organization overview</p><h1 className="mt-2 text-2xl font-semibold">{organization.name}</h1><p className="mt-2 text-stone-600">{organization.slug} · Created {date(organization.createdAt)}</p><p className="mt-4 text-sm text-stone-700">Your membership role: <strong>{role ?? "Unavailable"}</strong></p></section>
+    {role === "owner" && <OwnerGettingStarted organizationId={organizationId} />}
     <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Projects</h2><p className="mt-1 text-sm text-stone-600">Only projects granted to your active membership are shown.</p></div>{role === "owner" && <Link className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</Link>}</div>{projects.length ? <ul className="mt-6 grid gap-3 sm:grid-cols-2">{projects.map(p => <li key={p.id} className="rounded-xl border border-stone-200 p-4"><a className="font-semibold text-teal-900 underline-offset-4 hover:underline" href={`/api/workspace/organizations/${organizationId}/projects/${p.id}`}><span className="text-xs uppercase tracking-wide">{p.projectKey}</span><span className="mt-1 block">{p.title}</span></a><p className="mt-2 text-sm text-stone-600">Created {date(p.createdAt)}</p></li>)}</ul> : <Notice>No authorized projects are available in this organization.</Notice>}</section>
   </div>;
 }

@@ -69,6 +69,7 @@ export async function provisionProductionData(tx: Prisma.TransactionClient, inpu
   for (const [index, account] of accounts.entries()) {
     const user = await tx.user.create({ data: {
       normalizedEmail: account.value.email, displayName: account.name, passwordHash: hashes[index],
+      identityOrigin: "operator", emailRecoveryPolicy: "operator_only",
     } });
     members.push(await tx.membership.create({ data: {
       organizationId: organization.id, userId: user.id, role: account.role,

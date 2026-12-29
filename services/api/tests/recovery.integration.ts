@@ -149,11 +149,12 @@ it("summarizes real queue states without changing rows", async () => {
 });
 
 it("retries a retained failed BullMQ job under the same stable ID", async () => {
-  const producer = createOutboxQueue(queueConfig);
-  const raw = new Queue<OutboxJobPayload>(outboxQueueName, { connection: redis });
+  const queueName = `${outboxQueueName}-recovery-${randomUUID()}`;
+  const producer = createOutboxQueue(queueConfig, queueName);
+  const raw = new Queue<OutboxJobPayload>(queueName, { connection: redis });
   const payload: OutboxJobPayload = { organizationId: org, eventId: randomUUID(), version: 1 };
   let runs = 0;
-  const worker = new Worker(outboxQueueName, async () => {
+  const worker = new Worker(queueName, async () => {
     runs += 1;
     if (runs === 1) throw new Error("synthetic failure");
   }, { connection: redis });
@@ -183,8 +184,11 @@ it("upgrades a representative nine-migration schema and defaults existing rows",
     await db.query(`SET search_path TO ${schema}`);
     const root = new URL("../prisma/migrations/", import.meta.url);
     const migrations = readdirSync(root).filter(name => /^\d{14}_/.test(name)).sort();
-    expect(migrations).toHaveLength(10);
-    for (const name of migrations.slice(0, 9))
+    const recoveryMigration = "20261216100000_job_recovery";
+    const previousMigrations = migrations.slice(0, migrations.indexOf(recoveryMigration));
+    expect(migrations).toContain(recoveryMigration);
+    expect(previousMigrations).toHaveLength(9);
+    for (const name of previousMigrations)
       await db.query(readFileSync(new URL(`${name}/migration.sql`, root), "utf8"));
     const organization = (await db.query<{ id: string }>(`INSERT INTO organizations(slug,name)
       VALUES ('recovery-upgrade','Recovery upgrade') RETURNING id`)).rows[0].id;
@@ -194,7 +198,7 @@ it("upgrades a representative nine-migration schema and defaults existing rows",
       (organization_id,project_id,snapshot_date,request_source,state,attempts,completed_at,error_code)
       VALUES ($1,$2,CURRENT_DATE,'scheduled','failed',8,clock_timestamp(),'TEST_FAILURE') RETURNING id`,
     [organization, projectId])).rows[0].id;
-    await db.query(readFileSync(new URL(`${migrations[9]}/migration.sql`, root), "utf8"));
+    await db.query(readFileSync(new URL(`${recoveryMigration}/migration.sql`, root), "utf8"));
     expect((await db.query(`SELECT recovery_count,prior_attempts_total,attempts FROM analytics_jobs WHERE id=$1`,
       [jobId])).rows[0]).toMatchObject({ recovery_count: 0, prior_attempts_total: 0, attempts: 8 });
   } finally {

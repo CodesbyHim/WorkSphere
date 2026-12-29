@@ -28,6 +28,10 @@ const base = z.object({
           (encoded.length - padding) % 4 === 3 : (encoded.length - padding) % 4 === 2));
     })),
   INVITATION_VERIFICATION_MODE: z.enum(["legacy", "email"]).default("legacy"),
+  TRUST_INVITATION_MAILBOX_PROOF: bool,
+  ACCOUNT_EMAIL_VERIFICATION_ENABLED: bool,
+  REGISTRATION_ENABLED: bool,
+  PASSWORD_RECOVERY_ENABLED: bool,
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
   OBJECT_STORAGE_PROVIDER: z.enum(["disabled", "rustfs", "r2", "supabase"]).default("disabled"),
@@ -49,6 +53,13 @@ const base = z.object({
 }).superRefine((config, ctx) => {
   const enabled = config.EMAIL_PROVIDER !== "disabled";
   const storage = config.OBJECT_STORAGE_PROVIDER !== "disabled";
+  if (config.TRUST_INVITATION_MAILBOX_PROOF && (config.NODE_ENV !== "production" ||
+      config.EMAIL_PROVIDER !== "resend" || config.INVITATION_VERIFICATION_MODE !== "email")) {
+    ctx.addIssue({ code: "custom", path: ["TRUST_INVITATION_MAILBOX_PROOF"], message: "Mailbox proof requires trusted production email invitations." });
+  }
+  for (const flag of ["ACCOUNT_EMAIL_VERIFICATION_ENABLED", "REGISTRATION_ENABLED", "PASSWORD_RECOVERY_ENABLED"] as const) {
+    if (config[flag] && !enabled) ctx.addIssue({ code: "custom", path: [flag], message: "This feature requires email delivery." });
+  }
   if (config.INVITATION_VERIFICATION_MODE === "email" && !enabled) {
     ctx.addIssue({ code: "custom", path: ["EMAIL_PROVIDER"], message: "Email verification requires a delivery provider." });
   }

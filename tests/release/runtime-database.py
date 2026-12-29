@@ -59,6 +59,43 @@ try:
     verify(False)
     sql("GRANT SELECT ON tasks TO worksphere_runtime;")
     print("PASS: missing required grant rejected")
+    sql("REVOKE DELETE ON identity_delivery_secrets FROM worksphere_runtime;")
+    verify(False)
+    sql("GRANT DELETE ON identity_delivery_secrets TO worksphere_runtime;")
+    print("PASS: missing identity secret retirement grant rejected")
+    for privilege in ("UPDATE", "DELETE"):
+        sql(f"GRANT {privilege} ON organization_create_receipts TO worksphere_runtime;")
+        verify(False)
+        sql(f"REVOKE {privilege} ON organization_create_receipts FROM worksphere_runtime;")
+    print("PASS: excess organization creation receipt grants rejected")
+    sql("""BEGIN;
+        INSERT INTO users (normalized_email, display_name, password_hash)
+        VALUES ('receipt-operator@example.test', 'Receipt Fixture', '!');
+        INSERT INTO organizations (slug, name)
+        SELECT 'receipt-' || n, 'Receipt Fixture' FROM generate_series(1, 1002) AS n;
+        INSERT INTO organization_create_receipts (creator_id, operation_id, fingerprint, organization_id, created_at)
+        SELECT u.id, gen_random_uuid(), decode(repeat('00', 32), 'hex'), o.id,
+          now() - CASE WHEN o.slug = 'receipt-1002' THEN interval '89 days' ELSE interval '91 days' END
+        FROM users u CROSS JOIN organizations o
+        WHERE u.normalized_email = 'receipt-operator@example.test' AND o.slug LIKE 'receipt-%';
+        DO $$
+        BEGIN
+          IF has_function_privilege('worksphere_runtime', 'retire_organization_create_receipts()', 'EXECUTE') THEN
+            RAISE EXCEPTION 'API role can invoke receipt retirement';
+          END IF;
+          IF retire_organization_create_receipts() <> 1000 THEN
+            RAISE EXCEPTION 'Unexpected first receipt retirement batch size';
+          END IF;
+          IF retire_organization_create_receipts() <> 1 THEN
+            RAISE EXCEPTION 'Unexpected second receipt retirement batch size';
+          END IF;
+          IF (SELECT count(*) FROM organization_create_receipts) <> 1 OR
+             (SELECT count(*) FROM organizations WHERE slug LIKE 'receipt-%') <> 1002 THEN
+            RAISE EXCEPTION 'Receipt retirement changed retained receipts or organizations';
+          END IF;
+        END $$;
+        ROLLBACK;""")
+    print("PASS: receipt retirement enforces 90 days, bounded batches and maintenance privileges")
     sql("ALTER ROLE worksphere_runtime SUPERUSER;")
     verify(False)
     sql("ALTER ROLE worksphere_runtime NOSUPERUSER;")

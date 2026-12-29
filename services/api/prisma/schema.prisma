@@ -30,18 +30,91 @@ enum TaskPriority {
 }
 
 model User {
-  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  normalizedEmail String       @unique @map("normalized_email")
-  displayName     String       @map("display_name")
-  passwordHash    String       @map("password_hash")
-  platformAdmin   Boolean      @default(false) @map("platform_admin")
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  disabledAt      DateTime?    @map("disabled_at") @db.Timestamptz(3)
-  memberships     Membership[]
-  sessions        AuthSession[]
-  auditEvents     AuditEvent[]
+  id                      String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  normalizedEmail         String        @unique @map("normalized_email")
+  displayName             String        @map("display_name")
+  passwordHash            String        @map("password_hash")
+  platformAdmin           Boolean       @default(false) @map("platform_admin")
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  disabledAt              DateTime?     @map("disabled_at") @db.Timestamptz(3)
+  emailVerifiedAt         DateTime?     @map("email_verified_at") @db.Timestamptz(3)
+  emailVerificationMethod String?       @map("email_verification_method")
+  identityOrigin          String        @default("legacy") @map("identity_origin")
+  emailRecoveryPolicy     String        @default("review_required") @map("email_recovery_policy")
+  credentialVersion       Int           @default(0) @map("credential_version")
+  credentialChangedAt     DateTime?     @map("credential_changed_at") @db.Timestamptz(3)
+  organizationCreateReceipts OrganizationCreateReceipt[]
+  memberships             Membership[]
+  sessions                AuthSession[]
+  auditEvents             AuditEvent[]
+  identityChallenges      IdentityChallenge[]
+  identityEmailRequests   IdentityEmailRequest[]
+  credentialNotices       EmailDelivery[]
 
   @@map("users")
+}
+
+model IdentityChallengeRecipient {
+  fingerprintKeyVersion String @map("fingerprint_key_version")
+  recipientFingerprint Bytes @map("recipient_fingerprint")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  challenges IdentityChallenge[]
+  requests IdentityEmailRequest[]
+
+  @@id([fingerprintKeyVersion, recipientFingerprint])
+  @@map("identity_challenge_recipients")
+}
+
+model IdentityEmailRequest {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purpose String
+  fingerprintKeyVersion String? @map("fingerprint_key_version")
+  recipientFingerprint Bytes? @map("recipient_fingerprint")
+  recipientCiphertext Bytes? @map("recipient_ciphertext")
+  recipientNonce Bytes? @map("recipient_nonce")
+  encryptionKeyVersion String? @map("encryption_key_version")
+  userId String? @map("user_id") @db.Uuid
+  credentialVersion Int? @map("credential_version")
+  requestId String @map("request_id") @db.Uuid
+  status String @default("pending")
+  createdAt DateTime @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient IdentityChallengeRecipient? @relation(fields: [fingerprintKeyVersion, recipientFingerprint], references: [fingerprintKeyVersion, recipientFingerprint], onDelete: Restrict, onUpdate: Restrict, map: "identity_email_requests_recipient_fkey")
+  challenges IdentityChallenge[]
+  outboxEvent OutboxEvent?
+
+  @@unique([id, purpose])
+  @@index([userId])
+  @@map("identity_email_requests")
+}
+
+model IdentityChallenge {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  intakeId String @unique @map("intake_id") @db.Uuid
+  purpose String
+  fingerprintKeyVersion String? @map("fingerprint_key_version")
+  recipientFingerprint Bytes? @map("recipient_fingerprint")
+  recipientCiphertext Bytes? @map("recipient_ciphertext")
+  recipientNonce Bytes? @map("recipient_nonce")
+  encryptionKeyVersion String? @map("encryption_key_version")
+  userId String? @map("user_id") @db.Uuid
+  credentialVersion Int? @map("credential_version")
+  tokenDigest Bytes? @unique @map("token_digest")
+  issuedAt DateTime @map("issued_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(3)
+  intake IdentityEmailRequest @relation(fields: [intakeId, purpose], references: [id, purpose], onDelete: Restrict, onUpdate: Restrict)
+  recipient IdentityChallengeRecipient? @relation(fields: [fingerprintKeyVersion, recipientFingerprint], references: [fingerprintKeyVersion, recipientFingerprint], onDelete: Restrict, onUpdate: Restrict, map: "identity_challenges_recipient_fkey")
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deliveries EmailDelivery[]
+
+  @@unique([id, purpose])
+  @@index([fingerprintKeyVersion, recipientFingerprint, issuedAt], map: "identity_challenges_recipient_issued_idx")
+  @@index([userId])
+  @@map("identity_challenges")
 }
 
 model Organization {
@@ -50,6 +123,7 @@ model Organization {
   name        String
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   archivedAt  DateTime?    @map("archived_at") @db.Timestamptz(3)
+  createReceipts OrganizationCreateReceipt[]
   memberships Membership[]
   invitations Invitation[]
   auditEvents AuditEvent[]
@@ -69,6 +143,21 @@ model Organization {
   taskAttachments TaskAttachment[]
 
   @@map("organizations")
+}
+
+model OrganizationCreateReceipt {
+  creatorId      String       @map("creator_id") @db.Uuid
+  operationId    String       @map("operation_id") @db.Uuid
+  fingerprint    Bytes
+  organizationId String       @unique @map("organization_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  creator        User         @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@id([creatorId, operationId])
+  @@index([creatorId, createdAt])
+  @@index([createdAt])
+  @@map("organization_create_receipts")
 }
 
 model Membership {
@@ -170,6 +259,7 @@ model AuditEvent {
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   actorMember    Membership?   @relation(fields: [organizationId, actorMemberId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   actorUser      User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  credentialNotice EmailDelivery?
 
   @@index([organizationId, occurredAt, id])
   @@index([actorUserId, occurredAt])
@@ -337,7 +427,11 @@ model Activity {
 
 model OutboxEvent {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId String @map("organization_id") @db.Uuid
+  organizationId String? @map("organization_id") @db.Uuid
+  scope String @default("tenant")
+  identityIntakeId String? @unique @map("identity_intake_id") @db.Uuid
+  identityDeliveryId String? @unique @map("identity_delivery_id") @db.Uuid
+  identityWebhookId String? @unique @map("identity_webhook_id") @db.Uuid
   activityId String? @map("activity_id") @db.Uuid
   reminderOccurrenceId String? @map("reminder_occurrence_id") @db.Uuid
   commentId String? @map("comment_id") @db.Uuid
@@ -357,12 +451,15 @@ model OutboxEvent {
   leaseToken String? @map("lease_token") @db.Uuid
   completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
   errorCode String? @map("error_code")
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   activity Activity? @relation(fields: [organizationId, activityId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   reminderOccurrence ReminderOccurrence? @relation(fields: [organizationId, reminderOccurrenceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_reminder_occurrence_fkey")
   comment TaskComment? @relation(fields: [organizationId, commentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_comment_fkey")
-  emailDelivery EmailDelivery? @relation(fields: [organizationId, emailDeliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_email_delivery_fkey")
-  emailWebhookEvent EmailWebhookEvent? @relation(fields: [organizationId, emailWebhookEventId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_webhook_event_fkey")
+  emailDelivery EmailDelivery? @relation("TenantEmailOutbox", fields: [organizationId, emailDeliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_email_delivery_fkey")
+  emailWebhookEvent EmailWebhookEvent? @relation("TenantWebhookOutbox", fields: [organizationId, emailWebhookEventId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_webhook_event_fkey")
+  identityIntake IdentityEmailRequest? @relation(fields: [identityIntakeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  identityDelivery EmailDelivery? @relation("IdentityEmailOutbox", fields: [scope, identityDeliveryId], references: [scope, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_identity_delivery_fkey")
+  identityWebhook EmailWebhookEvent? @relation("IdentityWebhookOutbox", fields: [scope, identityWebhookId], references: [scope, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_identity_webhook_fkey")
   attachment TaskAttachment? @relation(fields: [organizationId, attachmentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_events_attachment_fkey")
   notificationTargets NotificationTarget[]
   @@unique([organizationId, id])
@@ -377,8 +474,17 @@ model OutboxEvent {
 
 model EmailDelivery {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId String @map("organization_id") @db.Uuid
-  invitationId String @map("invitation_id") @db.Uuid
+  organizationId String? @map("organization_id") @db.Uuid
+  invitationId String? @map("invitation_id") @db.Uuid
+  scope String @default("tenant")
+  challengeId String? @unique @map("challenge_id") @db.Uuid
+  mutationAuditId String? @unique @map("mutation_audit_id") @db.Uuid
+  noticeUserId String? @map("notice_user_id") @db.Uuid
+  noticeFingerprint Bytes? @map("notice_fingerprint")
+  noticeFingerprintVersion String? @map("notice_fingerprint_version")
+  identitySender String? @map("identity_sender")
+  identityOrigin String? @map("identity_origin")
+  sendDeadline DateTime? @map("send_deadline") @db.Timestamptz(3)
   kind String @default("invitation")
   templateVersion Int @default(1) @map("template_version")
   state String @default("pending")
@@ -398,11 +504,19 @@ model EmailDelivery {
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
   terminalAt DateTime? @map("terminal_at") @db.Timestamptz(3)
   compactedAt DateTime? @map("compacted_at") @db.Timestamptz(3)
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  invitation Invitation @relation(fields: [organizationId, invitationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitation Invitation? @relation(fields: [organizationId, invitationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  challenge IdentityChallenge? @relation(fields: [challengeId, kind], references: [id, purpose], onDelete: Restrict, onUpdate: Restrict, map: "email_deliveries_challenge_fkey")
+  mutationAudit AuditEvent? @relation(fields: [mutationAuditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  noticeUser User? @relation(fields: [noticeUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   deliverySecret InvitationDeliverySecret?
-  webhookEvents EmailWebhookEvent[]
-  outboxEvents OutboxEvent[]
+  identitySecrets IdentityDeliverySecret[]
+  webhookEvents EmailWebhookEvent[] @relation("TenantWebhookDelivery")
+  scopedWebhookEvents EmailWebhookEvent[] @relation("ScopedWebhookDelivery")
+  outboxEvents OutboxEvent[] @relation("TenantEmailOutbox")
+  identityOutboxEvents OutboxEvent[] @relation("IdentityEmailOutbox")
+  @@unique([scope, id])
+  @@unique([id, challengeId, kind], map: "email_deliveries_id_challenge_kind_key")
   @@unique([organizationId, id])
   @@unique([organizationId, id, invitationId], map: "email_deliveries_organization_id_id_invitation_id_key")
   @@index([organizationId, invitationId, createdAt])
@@ -425,9 +539,21 @@ model InvitationDeliverySecret {
   @@map("invitation_delivery_secrets")
 }
 
+model IdentityDeliverySecret {
+  deliveryId String @id @map("delivery_id") @db.Uuid
+  challengeId String @map("challenge_id") @db.Uuid
+  purpose String
+  ciphertext Bytes
+  nonce Bytes
+  keyVersion String @map("key_version")
+  delivery EmailDelivery @relation(fields: [deliveryId, challengeId, purpose], references: [id, challengeId, kind], onDelete: Restrict, onUpdate: Restrict)
+  @@map("identity_delivery_secrets")
+}
+
 model EmailWebhookEvent {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId String? @map("organization_id") @db.Uuid
+  scope String @default("tenant")
   provider String @default("resend")
   eventIdDigest String @map("event_id_digest")
   eventType String? @map("event_type")
@@ -440,8 +566,11 @@ model EmailWebhookEvent {
   errorCode String? @map("error_code")
   compactedAt DateTime? @map("compacted_at") @db.Timestamptz(3)
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  delivery EmailDelivery? @relation(fields: [organizationId, deliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
-  outboxEvents OutboxEvent[]
+  delivery EmailDelivery? @relation("TenantWebhookDelivery", fields: [organizationId, deliveryId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  scopedDelivery EmailDelivery? @relation("ScopedWebhookDelivery", fields: [scope, deliveryId], references: [scope, id], onDelete: Restrict, onUpdate: Restrict, map: "email_webhook_events_scope_delivery_fkey")
+  outboxEvents OutboxEvent[] @relation("TenantWebhookOutbox")
+  identityOutboxEvents OutboxEvent[] @relation("IdentityWebhookOutbox")
+  @@unique([scope, id])
   @@unique([organizationId, id])
   @@unique([provider, eventIdDigest])
   @@index([providerMessageId, state, receivedAt])

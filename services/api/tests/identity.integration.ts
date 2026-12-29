@@ -71,6 +71,27 @@ it("represents a platform administrator without tenant grants and retains a remo
 it("rejects a direct write with a noncanonical email", async () => {
   await expect(insertUser(" Raw@Example.Test ")).rejects.toMatchObject({ code: "23514", constraint: "users_email_canonical" });
 });
+it("defaults unclassified users to unverified legacy accounts and accepts recorded registration proof", async () => {
+  const { rows: [{ id }] } = await insertUser("proof@example.test");
+  const { rows: [account] } = await db.query(`SELECT identity_origin, email_recovery_policy, email_verified_at,
+    email_verification_method, credential_version, credential_changed_at FROM users WHERE id=$1`, [id]);
+  expect(account).toEqual({ identity_origin: "legacy", email_recovery_policy: "review_required", email_verified_at: null,
+    email_verification_method: null, credential_version: 0, credential_changed_at: null });
+  expect((await db.query(`UPDATE users SET identity_origin='public_registration', email_verified_at=now(),
+    email_verification_method='registration', email_recovery_policy='verified_email' WHERE id=$1`, [id])).rowCount).toBe(1);
+});
+it.each([
+  ["email_verified_at=now()", "users_email_verification_pair"],
+  ["email_verification_method='registration'", "users_email_verification_pair"],
+  ["email_verified_at=now(), email_verification_method='message_delivered'", "users_email_verification_method"],
+  ["identity_origin='unknown'", "users_identity_origin"],
+  ["email_recovery_policy='unrestricted'", "users_email_recovery_policy"],
+  ["credential_version=-1", "users_credential_version"],
+  ["identity_origin='public_registration'", "users_public_registration_proof"],
+])("rejects invalid account metadata: %s", async (metadata, constraint) => {
+  const { rows: [{ id }] } = await insertUser("invalid-proof@example.test");
+  await expect(db.query(`UPDATE users SET ${metadata} WHERE id=$1`, [id])).rejects.toMatchObject({ code: "23514", constraint });
+});
 it("rejects a second membership of the same user in the same tenant", async () => {
   await expect(db.query("INSERT INTO memberships(organization_id,user_id,role) VALUES ($1,$2,'member')", [cobalt, sharedUser]))
     .rejects.toMatchObject({ code: "23505", constraint: "memberships_organization_id_user_id_key" });
@@ -127,6 +148,13 @@ it("rejects cross-tenant audit authorship", async () => {
 it("allows an explicitly global system audit event", async () => {
   expect((await db.query("INSERT INTO audit_events(actor_kind,action,subject_type,request_id) VALUES ('system','session.revoked','session','integration')")).rowCount).toBe(1);
 });
+it.each(["user.email_verified", "user.password_reset", "user.password_changed", "user.profile_updated", "user.recovery_policy_changed"])("allows %s exclusively as a global action", async action => {
+  const insert = (organizationId: string | null) => db.query(`INSERT INTO audit_events
+    (organization_id,actor_kind,action,subject_type,subject_key,request_id) VALUES ($1,'system',$2,'user',$3,'integration')`,
+  [organizationId, action, sharedUser]);
+  expect((await insert(null)).rowCount).toBe(1);
+  await expect(insert(cobalt)).rejects.toMatchObject({ code: "23514", constraint: "audit_events_account_lifecycle_global" });
+});
 it("preserves historical authorship after membership deactivation", async () => {
   await db.query("UPDATE memberships SET removed_at=now() WHERE id=$1", [sponsor]);
   const result = await db.query(`SELECT m.id FROM audit_events a JOIN memberships m
@@ -157,6 +185,10 @@ it("seeds twice without changing fixture cardinality or identifiers", async () =
   await seedFixtures(url.href);
   await seedFixtures(url.href);
   expect(await snapshot()).toEqual(before);
+  const { rows } = await db.query(`SELECT DISTINCT identity_origin, email_recovery_policy, email_verified_at, email_verification_method
+    FROM users WHERE id::text LIKE '00000000-013b-%'`);
+  expect(rows).toEqual([{ identity_origin: "synthetic", email_recovery_policy: "operator_only",
+    email_verified_at: null, email_verification_method: null }]);
 });
 it.each(["worksphere_dev", "worksphere_shadow", "production"])("refuses integration target %s", (name) => {
   expect(() => localDatabase(`postgresql://localhost/${name}`, ["worksphere_test"])).toThrow();

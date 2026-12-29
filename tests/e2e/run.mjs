@@ -24,6 +24,8 @@ function resolvePort(name, fallback) {
 const postgresPort = resolvePort("E2E_POSTGRES_PORT", 55434);
 const redisPort = resolvePort("E2E_REDIS_PORT", 55381);
 const rustfsPort = resolvePort("E2E_RUSTFS_PORT", 19000);
+const registrationJourney = process.argv.includes("--registration");
+const recoveryJourney = process.argv.includes("--password-recovery");
 const browserIntegrations = process.argv.includes("--browser-integrations");
 const hostedInvitation = process.argv.includes("--hosted-invitation");
 const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
@@ -45,6 +47,8 @@ const env = { ...process.env, NODE_ENV: "test", POSTGRES_HOST: "127.0.0.1", POST
   ANALYTICS_DISPATCHER_POLL_MS: "100", ANALYTICS_HTTP_TIMEOUT_MS: "5000" };
 env.TEST_DATABASE_URL = `postgresql://worksphere_fixture_writer:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
 env.MIGRATION_DATABASE_URL = `postgresql://postgres:${password}@127.0.0.1:${postgresPort}/worksphere_test`;
+env.E2E_REGISTRATION = registrationJourney ? "1" : "0";
+env.E2E_PASSWORD_RECOVERY = recoveryJourney ? "1" : "0";
 env.E2E_BROWSER_INTEGRATIONS = browserIntegrations ? "1" : "0";
 env.E2E_HOSTED_INVITATION = hostedInvitation ? "1" : "0";
 function docker(args, input) {
@@ -79,7 +83,7 @@ function readyWorker(script, marker) {
     child.stdout.on("data", chunk => {
       const value = chunk.toString();
       output = (output + value).slice(-1024);
-      if (output.includes(marker)) { console.log(marker); finish(); }
+      if (!settled && output.includes(marker)) { console.log(marker); finish(); }
     });
   });
 }
@@ -92,9 +96,30 @@ async function ready(url, child) {
   }
   throw new Error(`Service not ready: ${url}`);
 }
+async function startMailpit() {
+  for (const port of [smtpPort, httpPort]) {
+    await new Promise((done, fail) => {
+      const probe = createServer();
+      probe.once("error", () => fail(new Error(`Dedicated Mailpit port unavailable: ${port}`)));
+      probe.listen(port, "127.0.0.1", () => probe.close(done));
+    });
+  }
+  env.TEST_MAILPIT_SMTP_PORT = String(smtpPort);
+  env.TEST_MAILPIT_HTTP_PORT = String(httpPort);
+  const mailpit = `worksphere-e2e-mailpit-${suffix}`;
+  docker(["create", "--name", mailpit, "-p", `127.0.0.1:${smtpPort}:1025`, "-p", `127.0.0.1:${httpPort}:8025`,
+    "axllent/mailpit:v1.29.2@sha256:030f06031ce5c60913ac9363da1ab0d4be6fd2a78147dd0e1ca0fcac665d6b34", "--smtp-disable-rdns", "--disable-version-check"]);
+  containers.push(mailpit); docker(["start", mailpit]);
+  let mailReady = false;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try { if ((await fetch(`http://127.0.0.1:${httpPort}/api/v1/messages`, { signal: AbortSignal.timeout(1000) })).ok) { mailReady = true; break; } } catch { /* startup */ }
+    await pause(500);
+  }
+  if (!mailReady) throw new Error("Isolated Mailpit did not become ready");
+}
 try {
   // Refuse an existing listener, rather than accidentally testing another stack.
-  for (const port of [3400, 4400, postgresPort, redisPort, 8000]) {
+  for (const port of [3400, 4400, postgresPort, redisPort, ...(registrationJourney || recoveryJourney ? [] : [8000])]) {
     await new Promise((done, fail) => {
       const probe = createServer();
       probe.once("error", () => fail(new Error(`Dedicated test port unavailable: ${port}`)));
@@ -200,28 +225,10 @@ try {
     const reminderOnly = process.argv.includes("--reminder-only");
     const reminderName = process.argv.find(argument => argument.startsWith("--reminder-name="))?.slice("--reminder-name=".length);
     env.TEST_SUPABASE_INTEGRATION = integrationFile === "tests/attachments-supabase.integration.ts" ? "1" : "0";
-    if (!analyticsOnly && !reminderOnly && (!integrationFile || integrationFile === "tests/email.integration.ts")) {
-      const smtpPort = resolvePort("E2E_MAILPIT_SMTP_PORT", 55125);
-      const httpPort = resolvePort("E2E_MAILPIT_HTTP_PORT", 55825);
-      for (const port of [smtpPort, httpPort]) {
-        await new Promise((done, fail) => {
-          const probe = createServer();
-          probe.once("error", () => fail(new Error(`Dedicated Mailpit port unavailable: ${port}`)));
-          probe.listen(port, "127.0.0.1", () => probe.close(done));
-        });
-      }
-      env.TEST_MAILPIT_SMTP_PORT = String(smtpPort);
-      env.TEST_MAILPIT_HTTP_PORT = String(httpPort);
-      const mailpit = `worksphere-e2e-mailpit-${suffix}`;
-      docker(["create", "--name", mailpit, "-p", `127.0.0.1:${smtpPort}:1025`, "-p", `127.0.0.1:${httpPort}:8025`,
-        "axllent/mailpit:v1.29.2@sha256:030f06031ce5c60913ac9363da1ab0d4be6fd2a78147dd0e1ca0fcac665d6b34", "--smtp-disable-rdns", "--disable-version-check"]);
-      containers.push(mailpit); docker(["start", mailpit]);
-      let mailReady = false;
-      for (let attempt = 0; attempt < 30; attempt++) {
-        try { if ((await fetch(`http://127.0.0.1:${httpPort}/api/v1/messages`, { signal: AbortSignal.timeout(1000) })).ok) { mailReady = true; break; } } catch { /* startup */ }
-        await pause(500);
-      }
-      if (!mailReady) throw new Error("Isolated Mailpit did not become ready");
+    if (!analyticsOnly && !reminderOnly && (!integrationFile ||
+        ["tests/email.integration.ts", "tests/identity-email.integration.ts", "tests/account-email-verification.integration.ts",
+          "tests/password-recovery.integration.ts", "tests/account-settings.integration.ts"].includes(integrationFile))) {
+      await startMailpit();
     }
     const vitest = resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs");
     const baseArgs = [vitest, "run", "--config", "vitest.database.config.ts", "--no-file-parallelism", "--maxWorkers=1", `--pool=${integrationPool}`,
@@ -234,6 +241,32 @@ try {
       ...(integrationFile ? [integrationFile] : []),
       ...(reminderName ? ["--testNamePattern", reminderName] : []),
     ], resolve(root, "services/api"));
+  } else if (registrationJourney || recoveryJourney) {
+    await startMailpit();
+    const keyset = () => ({ currentVersion: "v1", versions: { v1: randomBytes(32).toString("base64url") } });
+    Object.assign(env, {
+      EMAIL_PROVIDER: "mailpit", EMAIL_FROM: "worksphere@example.test", FRONTEND_ORIGIN: env.AUTH_TRUSTED_ORIGIN,
+      MAILPIT_HOST: "127.0.0.1", MAILPIT_PORT: String(smtpPort), E2E_MAILPIT_HTTP_URL: `http://127.0.0.1:${httpPort}`,
+      INVITATION_VERIFICATION_MODE: "email", INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: "v1",
+      INVITATION_TOKEN_ENCRYPTION_KEYS: JSON.stringify(keyset().versions),
+      IDENTITY_EMAIL_ENABLED: "true", ACCOUNT_EMAIL_VERIFICATION_ENABLED: "false",
+      REGISTRATION_ENABLED: String(registrationJourney), PASSWORD_RECOVERY_ENABLED: String(recoveryJourney),
+      IDENTITY_EMAIL_KEYS: JSON.stringify({ fingerprints: keyset(), encryption: keyset() }),
+      OBJECT_STORAGE_PROVIDER: "disabled", NEXT_TELEMETRY_DISABLED: "1",
+    });
+    if (recoveryJourney) {
+      env.E2E_NEW_PASSWORD = randomBytes(24).toString("hex");
+      await node(["--import", "tsx", "tests/e2e/seed-password-recovery.ts"]);
+    }
+    const api = node(["--import", "tsx", "services/api/src/server.ts"], root, true);
+    await ready("http://127.0.0.1:4400/health", api);
+    await readyWorker("services/api/src/dispatcher.ts", '"component":"outbox-dispatcher","event":"worker.started"');
+    await readyWorker("services/api/src/email-worker.ts", '"component":"email-worker","event":"worker.started"');
+    const web = node([require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3400"], resolve(root, "apps/web"), true);
+    await ready("http://127.0.0.1:3400/login", web);
+    const journey = recoveryJourney ? "password-recovery" : "registration";
+    await node([require.resolve("@playwright/test/cli"), "test", `tests/e2e/${journey}.spec.ts`,
+      "--output", `test-results/${journey}-playwright`]);
   } else if (hostedInvitation) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.RESEND_TEST_RECIPIENT ?? "")) {
       throw new Error("Set RESEND_TEST_RECIPIENT to a controlled test inbox before hosted invitation verification.");

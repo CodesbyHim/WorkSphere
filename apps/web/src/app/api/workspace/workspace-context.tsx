@@ -13,6 +13,8 @@ export type OrganizationAccess = Organization & { membership: { id: string; role
 export type Project = { id: string; organizationId: string; projectKey: string; title: string; createdAt: string };
 
 type ContextValue = {
+  displayName?: string;
+  platformAdmin?: boolean;
   organizations: OrganizationAccess[];
   organization: OrganizationAccess | null;
   projects: Project[];
@@ -54,7 +56,7 @@ function message(error: unknown) {
   return "Workspace data is temporarily unavailable. Please try again.";
 }
 
-export function WorkspaceProvider({ children, paused }: { children: ReactNode; paused: boolean }) {
+export function WorkspaceProvider({ children, paused, user }: { children: ReactNode; paused: boolean; user?: { displayName: string; platformAdmin: boolean } }) {
   const session = useWorkspaceQuerySession();
   const client = useQueryClient();
   const pathname = usePathname();
@@ -122,6 +124,8 @@ export function WorkspaceProvider({ children, paused }: { children: ReactNode; p
 
   const organizations = scopeDenied ? results.filter(({ id }) => id !== selectedId) : results;
   const value: ContextValue = {
+    displayName: user?.displayName,
+    platformAdmin: user?.platformAdmin,
     organizations,
     organization: scopeDenied ? null : selected ?? null,
     projects: scopeDenied ? [] : projects.data ?? [],

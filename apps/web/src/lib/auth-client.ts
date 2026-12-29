@@ -5,6 +5,15 @@ export interface User {
   platformAdmin: boolean;
 }
 
+export interface AccountProfile {
+  id: string;
+  normalizedEmail: string;
+  displayName: string;
+  emailVerifiedAt: string | null;
+  selfServiceRecoveryAvailable: boolean;
+  canRequestEmailVerification: boolean;
+}
+
 export class ApiError extends Error {
   constructor(public readonly status: number, public readonly code: string,
     public readonly requestId?: string) {
@@ -80,12 +89,13 @@ function assertWorkspaceSession() {
   }
 }
 
-async function raw<T>(path: string, method: Method, body?: unknown, signal?: AbortSignal, csrf?: string): Promise<T> {
+async function raw<T>(path: string, method: Method, body?: unknown, signal?: AbortSignal, csrf?: string, idempotencyKey?: string): Promise<T> {
   signal?.throwIfAborted();
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     if (csrf) headers["X-CSRF-Token"] = csrf;
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   }
   let response: Response;
   const deadline = AbortSignal.timeout(8_000);
@@ -134,7 +144,7 @@ function refresh(started: number, csrf: string | undefined) {
 }
 
 export async function apiRequest<T>(path: string, method: Method = "GET", body?: unknown,
-  options: { signal?: AbortSignal } = {}): Promise<T> {
+  options: { signal?: AbortSignal; idempotencyKey?: string } = {}): Promise<T> {
   if (signingOut) throw new ApiError(401, "SESSION_ENDED");
   assertWorkspaceSession();
   const started = generation;
@@ -147,7 +157,7 @@ export async function apiRequest<T>(path: string, method: Method = "GET", body?:
     signal?.throwIfAborted();
   }
   try {
-    const result = await raw<T>(path, method, body, requestSignal, csrf);
+    const result = await raw<T>(path, method, body, requestSignal, csrf, options.idempotencyKey);
     assertCurrent();
     return result;
   } catch (error) {
@@ -221,6 +231,18 @@ export async function apiUpload<T>(path: string, file: File, filename: string, c
 }
 
 export const auth = {
+  requestRegistration: (email: string, signal?: AbortSignal) =>
+    raw<{ accepted: true }>("auth/registration/request", "POST", { email }, signal),
+  checkRegistration: (token: string, signal?: AbortSignal) =>
+    raw<void>("auth/registration/check", "POST", { token }, signal),
+  completeRegistration: (token: string, displayName: string, password: string, signal?: AbortSignal) =>
+    raw<{ registered: true }>("auth/registration/complete", "POST", { token, displayName, password }, signal),
+  requestPasswordReset: (email: string, signal?: AbortSignal) =>
+    raw<{ accepted: true }>("auth/password-reset/request", "POST", { email }, signal),
+  checkPasswordReset: (token: string, signal?: AbortSignal) =>
+    raw<void>("auth/password-reset/check", "POST", { token }, signal),
+  completePasswordReset: (token: string, newPassword: string, signal?: AbortSignal) =>
+    raw<void>("auth/password-reset/complete", "POST", { token, newPassword }, signal),
   login: async (email: string, password: string) => {
     const started = generation;
     if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);
@@ -233,6 +255,36 @@ export const auth = {
     });
   },
   me: async () => (await apiRequest<{ user: User }>("auth/me")).user,
+  account: async (signal?: AbortSignal) => (await apiRequest<{ account: AccountProfile }>(
+    "auth/account", "GET", undefined, { signal })).account,
+  updateAccount: async (displayName: string) => (await apiRequest<{ account: AccountProfile }>(
+    "auth/account", "PATCH", { displayName })).account,
+  requestEmailVerification: (currentPassword: string) => apiRequest<{ accepted: true }>(
+    "auth/account/email-verification/request", "POST", { currentPassword }),
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    if (signingOut) throw new ApiError(401, "SESSION_ENDED");
+    assertWorkspaceSession();
+    const started = generation;
+    const csrf = workspaceSession ? workspaceSession.csrf : csrfToken();
+    const signal = sessionRequests.signal;
+    if (!navigator.locks && refreshFlight) await refreshFlight.promise.catch(() => undefined);
+    try {
+      await withSessionLock(async () => {
+        assertGeneration(started);
+        assertWorkspaceSession();
+        await raw<void>("auth/account/password", "POST", { currentPassword, newPassword }, signal, csrf);
+        // A successful response clears cookies before fetch resolves.
+        assertGeneration(started);
+        announceSessionChange("logout");
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "AUTHENTICATION_FAILED" && started === generation) {
+        // Reconcile an expired or revoked session without replaying the password write.
+        await apiRequest("auth/me");
+      }
+      throw error;
+    }
+  },
   invitationSession: async (signal?: AbortSignal) => (await (csrfToken()
     ? apiRequest<{ user: User }>("auth/me", "GET", undefined, { signal })
     : raw<{ user: User }>("auth/me", "GET", undefined, signal))).user,

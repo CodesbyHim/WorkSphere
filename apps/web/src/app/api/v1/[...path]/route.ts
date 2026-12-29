@@ -3,7 +3,7 @@ import { apiOrigin } from "@/lib/api-origin";
 
 export const dynamic = "force-dynamic";
 
-async function readInvitationBody(request: NextRequest) {
+async function readBoundedJson(request: NextRequest) {
   const limit = 4096;
   if (Number(request.headers.get("content-length")) > limit) return null;
   const reader = request.body?.getReader();
@@ -42,7 +42,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       { status: 413, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
   const headers = new Headers();
-  const forwarded = ["cookie", "content-type", "x-csrf-token", "x-request-id", "origin", "sec-fetch-site",
+  const forwarded = ["cookie", "content-type", "x-csrf-token", "x-request-id", "idempotency-key", "origin", "sec-fetch-site",
     ...(binaryUpload ? ["x-attachment-filename", "x-attachment-media-type"] : [])];
   for (const name of forwarded) {
     const value = request.headers.get(name);
@@ -54,7 +54,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     // the browser reached 127.0.0.1. Host retains the incoming public host.
     const host = request.headers.get("host");
     if (!host || origin !== `${new URL(request.url).protocol}//${host}`) {
-      return NextResponse.json({ error: { code: "REQUEST_REJECTED", message: "Request rejected." } }, { status: 403 });
+      return NextResponse.json({ error: { code: "REQUEST_REJECTED", message: "Request rejected." } },
+        { status: 403, headers: { "Cache-Control": "no-store" } });
     }
     headers.set("origin", origin);
   }
@@ -65,6 +66,11 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       && path[2] === "events";
     const invitationWrite = request.method === "POST" && path.length === 3 && path[1] === "invitations" &&
       ((path[0] === "auth" && path[2] === "provision") || (path[0] === "organizations" && path[2] === "accept"));
+    const normalizedPath = path.join("/").toLowerCase();
+    const identityWrite = (request.method === "PATCH" && normalizedPath === "auth/account") ||
+      (request.method === "POST" && (normalizedPath === "auth/account/password" ||
+        normalizedPath.startsWith("auth/account/email-verification/") ||
+        normalizedPath.startsWith("auth/registration/") || normalizedPath.startsWith("auth/password-reset/")));
     let body: BodyInit | null | undefined;
     if (!["GET", "HEAD"].includes(request.method)) {
       if (binaryUpload && request.body) {
@@ -80,7 +86,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
             controller.enqueue(chunk);
           },
         }));
-      } else body = invitationWrite ? await readInvitationBody(request) : await request.arrayBuffer();
+      } else body = invitationWrite || identityWrite ? await readBoundedJson(request) : await request.arrayBuffer();
     }
     if (body === null) {
       return NextResponse.json({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large." } },

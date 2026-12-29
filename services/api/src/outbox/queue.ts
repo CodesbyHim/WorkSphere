@@ -1,14 +1,14 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type { DispatcherEnvironment } from "./config.js";
-import { outboxJobId, outboxJobName, outboxJobPayload, outboxQueueName, parseOutboxJob,
-  type OutboxJobPayload } from "./contract.js";
+import { outboxJobId, outboxJobName, dispatchJobPayload, outboxQueueName, parseDispatchJob,
+  type DispatchJobPayload } from "./contract.js";
 
 export type QueueStatus = "healthy" | "missing" | "failed" | "completed" | "invalid";
 
 export interface OutboxQueue {
-  inspect(payload: OutboxJobPayload): Promise<QueueStatus>;
-  deliver(payload: OutboxJobPayload, state: "missing" | "failed" | "completed"): Promise<void>;
+  inspect(payload: DispatchJobPayload): Promise<QueueStatus>;
+  deliver(payload: DispatchJobPayload, state: "missing" | "failed" | "completed"): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -28,7 +28,7 @@ export function createOutboxQueue(config: DispatcherEnvironment, queueName = out
   });
   // The dispatcher classifies command failures and never emits raw Redis errors.
   redis.on("error", () => {});
-  let queue: Queue<OutboxJobPayload> | undefined;
+  let queue: Queue<DispatchJobPayload> | undefined;
 
   async function ready() {
     if (redis.status !== "ready") {
@@ -40,7 +40,7 @@ export function createOutboxQueue(config: DispatcherEnvironment, queueName = out
       }
     }
     if (!queue) {
-      const candidate = new Queue<OutboxJobPayload>(queueName, {
+      const candidate = new Queue<DispatchJobPayload>(queueName, {
         connection: redis, skipMetasUpdate: true,
       });
       candidate.on("error", () => {});
@@ -61,7 +61,7 @@ export function createOutboxQueue(config: DispatcherEnvironment, queueName = out
       const id = outboxJobId(payload);
       const job = await queue.getJob(id);
       if (!job) return "missing";
-      const parsed = parseOutboxJob(job);
+      const parsed = parseDispatchJob(job);
       if (!parsed || outboxJobId(parsed) !== id) return "invalid";
       switch (await job.getState()) {
         case "waiting":
@@ -82,7 +82,7 @@ export function createOutboxQueue(config: DispatcherEnvironment, queueName = out
       }
     },
     async deliver(payload, state) {
-      const data = outboxJobPayload.parse(payload);
+      const data = dispatchJobPayload.parse(payload);
       const id = outboxJobId(data);
       const queue = await ready();
       if (state === "missing") {

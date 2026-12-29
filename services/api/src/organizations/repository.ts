@@ -143,3 +143,24 @@ export function consumePendingInvitation(tx: Prisma.TransactionClient, organizat
       WHERE invitations.id = ${invitationId}::uuid AND organization_id = ${organizationId}::uuid
         AND state = 'pending' AND expires_at > instant.observed_at`;
 }
+
+export async function organizationOnboarding(db: Db, organizationId: string, ownerId: string) {
+    const activeTeammate = { removedAt: null, id: { not: ownerId }, user: { disabledAt: null } };
+    const liveProject = { organizationId, archivedAt: null };
+    const teammateGrant = { endedAt: null, member: activeTeammate };
+    const now = await invitationDatabaseTime(db);
+    const [invitation, teammate, project, visibleProject, grant, task] = await Promise.all([
+        db.invitation.findFirst({ where: { organizationId, state: "pending", expiresAt: { gt: now },
+            inviter: { role: "owner", removedAt: null, user: { disabledAt: null } } }, select: { id: true } }),
+        db.membership.findFirst({ where: { organizationId, ...activeTeammate }, select: { id: true } }),
+        db.project.findFirst({ where: liveProject, select: { id: true } }),
+        db.project.findFirst({ where: { ...liveProject, memberships: { some: { memberId: ownerId, endedAt: null } } },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true } }),
+        db.projectMembership.findFirst({ where: { organizationId, project: liveProject, ...teammateGrant }, select: { projectId: true } }),
+        db.task.findFirst({ where: { organizationId, archivedAt: null, project: liveProject,
+            assignee: { ...teammateGrant, member: { ...activeTeammate, role: { in: ["owner", "manager", "member"] } } } },
+            select: { id: true } }),
+    ]);
+    return { invited: Boolean(invitation || teammate), teammateJoined: Boolean(teammate), projectCreated: Boolean(project),
+        teammateGranted: Boolean(grant), taskAssigned: Boolean(task), projectId: visibleProject?.id ?? null };
+}

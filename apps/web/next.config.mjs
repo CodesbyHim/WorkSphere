@@ -20,7 +20,14 @@ const nextConfig = {
         { key: "Cache-Control", value: "no-store" },
         { key: "Referrer-Policy", value: "no-referrer" },
       ],
-    }];
+    }, ...["/account/verify-email", "/register/verify", "/reset-password"].map(source => ({
+      source,
+      headers: [
+        { key: "Cache-Control", value: "no-store" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'" },
+      ],
+    }))];
   },
   ...(process.env.WEB_STANDALONE === "1" && {
     output: "standalone",

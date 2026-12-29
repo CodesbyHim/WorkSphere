@@ -66,6 +66,10 @@
       "value": ""
     },
     {
+      "key": "newPassword",
+      "value": ""
+    },
+    {
       "key": "csrfToken",
       "value": ""
     },
@@ -107,6 +111,24 @@
     },
     {
       "key": "svix-signature",
+      "value": ""
+    },
+    {
+      "key": "emailVerificationToken",
+      "value": ""
+    },
+    {
+      "key": "registrationToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "passwordResetToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "organizationCreateKey",
       "value": ""
     }
   ],
@@ -364,6 +386,309 @@
             }
           ],
           "response": []
+        },
+        {
+          "name": "Read own account settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/account",
+            "description": "Requires an active session. Returns profile, email status and recovery availability."
+          }
+        },
+        {
+          "name": "Update own display name",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account",
+            "description": "Requires the exact trusted Origin and cookie-derived session CSRF proof.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"displayName\":\"Updated synthetic account\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change own password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/password",
+            "description": "Use a disposable account and fill both passwords in unsynced variables. Success revokes all sessions. Sign in using the new password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"{{password}}\",\"newPassword\":\"{{newPassword}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Request account email verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/email-verification/request",
+            "description": "Requires the account verification feature gate, an active access session, trusted Origin and session-bound CSRF. Responses use no-store. Confirms the password and queues verification for the recorded address.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"currentPassword\":\"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Complete account email verification",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/account/email-verification/complete",
+            "description": "Requires the account verification feature gate, an active access session, trusted Origin and session-bound CSRF. Responses use no-store. Consumes a verification proof for the signed-in account.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{emailVerificationToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Request a registration email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/request",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Queues encrypted intake for asynchronous eligibility and delivery. The same generic response covers eligible, existing, disabled and recipient-throttled addresses.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{email}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Check a registration proof",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/check",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Checks registration purpose, expiration and eligibility. A successful check leaves the proof usable and returns an empty body.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{registrationToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create a verified account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/registration/complete",
+            "description": "Requires REGISTRATION_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Consumes a usable registration proof and creates a verified, unprivileged account atomically. An active or refreshable browser session blocks completion. Sends no authentication cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{registrationToken}}\",\"displayName\":\"New WorkSphere account\",\"password\":\"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Request a password reset email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/request",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Queues encrypted intake for asynchronous eligibility and delivery. Eligible, unknown, ineligible and recipient-throttled addresses receive the same acknowledgement.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\":\"{{email}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Check a password reset proof",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/check",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Checks purpose, expiry, account eligibility, current mailbox and credential version without consuming the proof.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{passwordResetToken}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset a password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/auth/password-reset/complete",
+            "description": "Requires PASSWORD_RECOVERY_ENABLED, identity email and an exact trusted Origin. Responses use no-store. Consumes a usable proof, replaces the password, revokes all sessions and queues one token-free notice in the same transaction. Active or refreshable browser sessions block completion. Sends no authentication cookies.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{passwordResetToken}}\",\"newPassword\":\"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ]
     },
@@ -411,6 +736,51 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Create first organization with a replay key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{organizationCreateKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations",
+            "description": "Use a disposable account with zero memberships. Set a lowercase UUID in organizationCreateKey and reuse it to replay the same input.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Workshop workspace\", \"slug\": \"workshop-workspace\", \"firstOrganization\": true}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read owner onboarding checklist",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/onboarding",
+            "description": "Requires active ownership in this organization."
+          }
         },
         {
           "name": "Get organization",

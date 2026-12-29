@@ -55,3 +55,13 @@ through command arguments or Compose environment variables. Use distinct lower-c
 database name, host, port, runtime login and the connected PostgreSQL identity before
 writing. It prints only the new organization ID on success. Do not pipe its input or
 expanded Compose configuration into logs.
+
+## Controlled account recovery
+
+An enabled user who knows their password can change it from **Account settings**, including users with controlled recovery. Ask the user to sign in again afterward. A suspected unauthorized change should go to the deployment’s security or account-support contact for investigation. Use the global audit request ID and event time when correlating the report. Keep passwords and proof links out of support tickets, logs and audit notes.
+
+If the user cannot sign in and settings show that self-service recovery is unavailable, direct them to the WorkSphere support contact or the administrator who set up the account. The designated operator must establish identity and authorization independently using trusted account or provisioning records and the deployment’s approved support process. Mailbox access alone is insufficient for controlled recovery. Escalate unresolved cases to the account owner or security team. Keep recovery policy and verification evidence intact during the handoff. This release provides no operator credential-reset command or UI. The deployment owner must establish the supported operator handoff before enabling public account lifecycle features.
+
+## Organization creation receipts
+
+Keep creation receipts for 90 days. They support authorized retry after a lost response and enforce the rolling creation quotas. Schedule `SELECT retire_organization_create_receipts();` daily using the migration owner or an authorized maintenance role with explicit function execute and receipt read and delete privileges. Each call deletes at most 1,000 expired rows and skips rows locked by other maintenance calls. If a call returns 1,000, repeat in separate transactions within the maintenance window. Monitor the oldest receipt timestamp and alert on sustained backlog. The function leaves the organization and append-only audit history intact.

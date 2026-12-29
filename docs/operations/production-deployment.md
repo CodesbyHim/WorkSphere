@@ -139,6 +139,44 @@ architecture/runbooks for verified provider behavior. Public documentation:
 [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)
 and [S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
 
+## Account lifecycle rollout
+
+1. Keep `REGISTRATION_ENABLED`, `ACCOUNT_EMAIL_VERIFICATION_ENABLED`,
+   `PASSWORD_RECOVERY_ENABLED` and `TRUST_INVITATION_MAILBOX_PROOF` off for the
+   initial application deployment. Run the additive migrations and apply the
+   current `infra/runtime-role.sql` using the migration and role steps above.
+   The release host verifies grants before restarting the application. For a
+   release that introduces grants, coordinate the migration and grant steps with
+   the operator before the release host reaches that check. Schedule the
+   [90-day receipt cleanup](production-provisioning.md#organization-creation-receipts).
+2. Deploy version 2-compatible dispatcher, email worker and webhook worker before
+   enabling identity mail on the API. Use the deployment secret store for
+   `IDENTITY_EMAIL_KEYS` and keep compatible encryption and fingerprint versions
+   on the API and email worker. Rehearse key rotation and pending-proof retention.
+   [Identity email keys, rotation and retention](../architecture/identity-email.md#local-verification-and-rollout)
+3. In staging, verify the hosted sender domain and signed callback handling. Turn
+   off click tracking and link rewriting for proof messages. Keep the API private
+   behind the trusted ingress and enforce per-client rate limits there, including
+   limits for account proof, password and organization creation requests. Verify the
+   shared proxy-peer budget under expected load. Establish the
+   [controlled recovery handoff](production-provisioning.md#controlled-account-recovery)
+   for operator, platform and review-required accounts.
+4. Enable `IDENTITY_EMAIL_ENABLED` with matching providers, sender, origin and
+   keys. Confirm worker readiness and queue processing before enabling individual
+   account gates. Set registration and recovery flags on both the API and web.
+   Enable existing-account verification on the API after validating authenticated
+   request and redemption. Treat trusted invitation proof as a separate approval
+   for newly issued production invitations. Check [identity email flows](../architecture/identity-email.md).
+
+Pause issuance by disabling the affected gates on the API and web. Keep compatible
+workers, callbacks, keys and retention running while existing work drains. Deploy
+a forward fix if a prior revision cannot process version 2 jobs, verify current
+runtime grants or preserve credential-version and session checks. Rehearse any
+binary rollback against the current schema and durable work in staging. Preserve
+the current PostgreSQL credentials, credential versions, session revocations and
+consumed-proof records throughout rollback. Never restore superseded account
+password hashes or reopen used refresh tokens or proofs.
+
 ## Verification and operations gates
 
 - Build all three application images plus migration tooling; inspect configured and
