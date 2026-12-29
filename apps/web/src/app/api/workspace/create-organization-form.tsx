@@ -10,6 +10,8 @@ import { invalidateWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys } f
 import type { Organization } from "./workspace-context";
 
 const organizationSchema = z.object({
+  slug: z.string().trim().max(100, "Use 100 characters or fewer.")
+    .refine(value => !value || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value), "Use lowercase letters, numbers and single hyphens."),
   name: z.string().trim()
     .min(1, "Enter an organization name.")
     .max(120, "Use 120 characters or fewer.")
@@ -19,14 +21,17 @@ const organizationSchema = z.object({
 type OrganizationInput = z.input<typeof organizationSchema>;
 type OrganizationValues = z.output<typeof organizationSchema>;
 
-function submissionError(error: unknown): { field: "name" | "root.server"; message: string; reconcile?: boolean } {
+function submissionError(error: unknown): { field: "name" | "slug" | "root.server"; message: string; reconcile?: boolean } {
   if (error instanceof ApiError) {
     if (error.status === 400 && error.code === "INVALID_BODY") {
       return { field: "name", message: "Enter a valid organization name." };
     }
     if (error.status === 409 && error.code === "CONFLICT") {
-      return { field: "name", message: "That name is already in use. Try a different name." };
+      return { field: "slug", message: "That workspace identifier is already in use. Choose another." };
     }
+    if (error.code === "FIRST_ORGANIZATION_EXISTS") return { field: "root.server", message: "You already belong to an organization. Open your workspace to continue.", reconcile: true };
+    if (error.code === "IDEMPOTENCY_CONFLICT") return { field: "root.server", message: "The saved request conflicts with these details. Review the form and try again." };
+    if (error.code === "ORGANIZATION_CREATE_QUOTA") return { field: "root.server", message: "You have reached the organization creation limit. Try again later." };
     if (error.status === 401) return { field: "root.server", message: "Your session could not be verified. Try again." };
     if (error.status === 403 || error.status === 404) {
       return { field: "root.server", message: "You do not have access to create an organization." };
@@ -39,9 +44,30 @@ function submissionError(error: unknown): { field: "name" | "root.server"; messa
   return { field: "root.server", message: "Could not create the organization. Try again." };
 }
 
-export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string) => boolean } = {}) {
+export function CreateOrganizationForm({ onCreated, first = false, displayName }: {
+  onCreated?: (id: string) => boolean; first?: boolean; displayName?: string;
+} = {}) {
   const client = useQueryClient();
   const session = useWorkspaceQuerySession();
+  const retry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const storageKey = `worksphere.first-organization.${session.userId}`;
+  function forgetRetry() {
+    retry.current = null;
+    try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be unavailable. */ }
+  }
+  function operationKey(fingerprint: string) {
+    if (!retry.current) {
+      try {
+        const value = sessionStorage.getItem(storageKey);
+        if (value) retry.current = JSON.parse(value);
+      } catch { /* Keep the in-memory retry path. */ }
+    }
+    if (retry.current?.fingerprint === fingerprint && typeof retry.current.key === "string") return retry.current.key;
+    const key = crypto.randomUUID();
+    retry.current = { fingerprint, key };
+    try { sessionStorage.setItem(storageKey, JSON.stringify(retry.current)); } catch { /* Keep the in-memory key. */ }
+    return key;
+  }
   const submitting = useRef(false);
   const mounted = useRef(false);
   const [succeeded, setSucceeded] = useState(false);
@@ -49,7 +75,7 @@ export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string)
   const { register, handleSubmit, reset, setError, clearErrors, formState: { errors, isSubmitting } } =
     useForm<OrganizationInput, unknown, OrganizationValues>({
       resolver: zodResolver(organizationSchema),
-      defaultValues: { name: "" },
+      defaultValues: { name: "", slug: "" },
     });
 
   useEffect(() => {
@@ -58,7 +84,13 @@ export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string)
   }, []);
 
   const { mutateAsync, reset: resetMutation } = useMutation({
-    mutationFn: (values: OrganizationValues) => apiRequest<{ organization: Organization }>("organizations", "POST", values),
+    mutationFn: ({ name, slug }: OrganizationValues) => {
+      const input = { name, ...(slug ? { slug } : {}) };
+      return first
+        ? apiRequest<{ organization: Organization }>("organizations", "POST", { ...input, firstOrganization: true },
+          { idempotencyKey: operationKey(JSON.stringify(input)) })
+        : apiRequest<{ organization: Organization }>("organizations", "POST", input);
+    },
     onSuccess: () => {
       if (session.generation === getSessionGeneration()) {
         return invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
@@ -77,16 +109,18 @@ export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string)
         try {
           const { organization } = await mutateAsync(values);
           if (!mounted.current || session.generation !== getSessionGeneration()) return;
+          if (first) forgetRetry();
           reset();
           setSucceeded(true);
           setCreatedId(organization.id);
           onCreated?.(organization.id);
         } catch (cause) {
           if (!mounted.current || session.generation !== getSessionGeneration()) return;
+          if (first && cause instanceof ApiError && cause.code === "IDEMPOTENCY_CONFLICT") forgetRetry();
           const { field, message, reconcile } = submissionError(cause);
           if (reconcile) await invalidateWorkspaceQueries(client, workspaceKeys.directory(session));
           if (!mounted.current || session.generation !== getSessionGeneration()) return;
-          setError(field, { type: "server", message }, { shouldFocus: field === "name" });
+          setError(field, { type: "server", message }, { shouldFocus: field !== "root.server" });
         }
       })(event);
     } finally {
@@ -96,8 +130,9 @@ export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string)
   }
 
   return <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-    <h1 className="text-xl font-semibold">Create an organization</h1>
-    <p className="mt-1 text-sm text-stone-600">You will be the owner of the new organization.</p>
+    <h1 className="text-xl font-semibold">{first ? "Create your first organization" : "Create an organization"}</h1>
+    {first && displayName && <p className="mt-2 break-words">Welcome, {displayName}.</p>}
+    <p className="mt-1 text-sm text-stone-600">An organization is where your team manages projects and tasks. You?ll be the owner.</p>
     <form noValidate onSubmit={submit} className="mt-4 max-w-xl space-y-3">
       <div>
         <label htmlFor="organization-name" className="block text-sm font-medium">Organization name</label>
@@ -105,6 +140,14 @@ export function CreateOrganizationForm({ onCreated }: { onCreated?: (id: string)
           aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "organization-name-error" : undefined}
           className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2" />
         {errors.name?.message && <p id="organization-name-error" role="alert" className="mt-1 text-sm text-red-700">{errors.name.message}</p>}
+      </div>
+      <div>
+        <label htmlFor="organization-slug" className="block text-sm font-medium">Workspace identifier (optional)</label>
+        <input id="organization-slug" {...register("slug")} readOnly={isSubmitting}
+          aria-invalid={Boolean(errors.slug)} aria-describedby="organization-slug-help"
+          className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2" />
+        <p id="organization-slug-help" className="mt-1 text-sm text-stone-600">Leave blank to generate one from your organization name. Availability is checked when you create the organization.</p>
+        {errors.slug?.message && <p role="alert" className="mt-1 text-sm text-red-700">{errors.slug.message}</p>}
       </div>
       {errors.root?.server?.message && <p role="alert" className="text-sm text-red-700">{errors.root.server.message}</p>}
       <button type="submit" disabled={isSubmitting} className="rounded-lg bg-stone-900 px-4 py-2 font-medium text-white disabled:opacity-60">

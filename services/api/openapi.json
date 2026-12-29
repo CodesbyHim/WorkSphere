@@ -3654,6 +3654,16 @@
                     "maxLength": 120,
                     "pattern": "^[^\\u0000]+$",
                     "description": "Trimmed, 1–120 characters, no NUL."
+                  },
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "Optional workspace identifier, normalized to lowercase slug form."
+                  },
+                  "firstOrganization": {
+                    "type": "boolean",
+                    "description": "Requires zero active memberships and a canonical Idempotency-Key."
                   }
                 },
                 "additionalProperties": false
@@ -3662,6 +3672,33 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Previously created organization returned on authorized replay.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "$ref": "#/components/schemas/OrganizationCreated"
+                    }
+                  },
+                  "required": [
+                    "organization"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "201": {
             "description": "Created",
             "headers": {
@@ -3706,7 +3743,7 @@
             "$ref": "#/components/responses/Rejected"
           },
           "409": {
-            "description": "Conflict with current state, duplicate relationship/name, or stale expected review/version.",
+            "description": "Slug conflict, conflicting key reuse or first-organization precondition lost.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3744,6 +3781,36 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Organization is inaccessible for replay.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Creation quota or attempt budget exhausted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Redis admission unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "operationId": "post__api_v1_organizations",
@@ -3757,9 +3824,19 @@
               "type": "string"
             },
             "description": "Must exactly equal AUTH_TRUSTED_ORIGIN."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f-]+$"
+            },
+            "description": "Required for firstOrganization. Scoped to the caller and reused for retries of the same normalized input."
           }
         ],
-        "description": "\nAuthorization: Signed-in enabled account. Lists only current memberships; create grants the caller ownership."
+        "description": "Requires an enabled session, exact trusted Origin and session-bound CSRF. Creation grants ownership in the new organization. An authorized replay returns the same organization."
       }
     },
     "/api/v1/organizations/{organizationId}": {
@@ -14278,6 +14355,106 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/organizations/{organizationId}/onboarding": {
+      "get": {
+        "tags": [
+          "Organizations"
+        ],
+        "summary": "Get owner onboarding checklist",
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organizationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current onboarding checklist",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "onboarding"
+                  ],
+                  "properties": {
+                    "onboarding": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "invited",
+                        "teammateJoined",
+                        "projectCreated",
+                        "teammateGranted",
+                        "taskAssigned",
+                        "projectId"
+                      ],
+                      "properties": {
+                        "invited": {
+                          "type": "boolean"
+                        },
+                        "teammateJoined": {
+                          "type": "boolean"
+                        },
+                        "projectCreated": {
+                          "type": "boolean"
+                        },
+                        "teammateGranted": {
+                          "type": "boolean"
+                        },
+                        "taskAssigned": {
+                          "type": "boolean"
+                        },
+                        "projectId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid",
+                          "description": "A project the caller currently has explicit access to."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "get__api_v1_organizations_organizationId_onboarding",
+        "x-registration": "auth.prisma",
+        "description": "Requires active owner membership. Checks current organization-scoped invitation, membership, project, grant and assignment data."
       }
     }
   }

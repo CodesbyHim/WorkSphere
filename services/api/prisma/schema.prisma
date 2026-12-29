@@ -43,6 +43,7 @@ model User {
   emailRecoveryPolicy     String        @default("review_required") @map("email_recovery_policy")
   credentialVersion       Int           @default(0) @map("credential_version")
   credentialChangedAt     DateTime?     @map("credential_changed_at") @db.Timestamptz(3)
+  organizationCreateReceipts OrganizationCreateReceipt[]
   memberships             Membership[]
   sessions                AuthSession[]
   auditEvents             AuditEvent[]
@@ -122,6 +123,7 @@ model Organization {
   name        String
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   archivedAt  DateTime?    @map("archived_at") @db.Timestamptz(3)
+  createReceipts OrganizationCreateReceipt[]
   memberships Membership[]
   invitations Invitation[]
   auditEvents AuditEvent[]
@@ -141,6 +143,21 @@ model Organization {
   taskAttachments TaskAttachment[]
 
   @@map("organizations")
+}
+
+model OrganizationCreateReceipt {
+  creatorId      String       @map("creator_id") @db.Uuid
+  operationId    String       @map("operation_id") @db.Uuid
+  fingerprint    Bytes
+  organizationId String       @unique @map("organization_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  creator        User         @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@id([creatorId, operationId])
+  @@index([creatorId, createdAt])
+  @@index([createdAt])
+  @@map("organization_create_receipts")
 }
 
 model Membership {

@@ -24,4 +24,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON invitation_delivery_secrets TO workspher
 GRANT SELECT, INSERT, UPDATE ON identity_challenges, identity_challenge_recipients, identity_email_requests TO worksphere_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON identity_delivery_secrets TO worksphere_runtime;
 GRANT EXECUTE ON FUNCTION retire_identity_email_work() TO worksphere_runtime;
+GRANT SELECT, INSERT ON organization_create_receipts TO worksphere_runtime;
 COMMIT;

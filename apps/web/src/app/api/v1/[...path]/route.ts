@@ -42,7 +42,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       { status: 413, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
   const headers = new Headers();
-  const forwarded = ["cookie", "content-type", "x-csrf-token", "x-request-id", "origin", "sec-fetch-site",
+  const forwarded = ["cookie", "content-type", "x-csrf-token", "x-request-id", "idempotency-key", "origin", "sec-fetch-site",
     ...(binaryUpload ? ["x-attachment-filename", "x-attachment-media-type"] : [])];
   for (const name of forwarded) {
     const value = request.headers.get(name);

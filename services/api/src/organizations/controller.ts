@@ -3,7 +3,7 @@ import { z } from "zod";
 import { roles } from "../authorization/policy.js";
 import type { ApiEnvironment } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
-import { allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
+import { allowAuthBudgets, allowAuthAttempt, digestAttemptKey } from "../identity/attempt-limit.js";
 import type { createSessionService } from "../identity/sessions.js";
 import { invitationAcceptance, invitationCreation } from "../organizations/invitation-contract.js";
 import { memberCursor, memberListQuery, memberReview, organizationPageCursor, organizationPageQuery } from "../organizations/membership-contract.js";
@@ -75,8 +75,33 @@ export function createOrganizationController(prisma: PrismaClient, sessions: Ret
             nextCursor: rows.length > p.limit ? p.encode(rows[p.limit - 1].id) : null,
         };
     });
-    const createOrganization = run(async (req, res) => { const b = body(z.object({ name }).strict(), req, res); if (!b)
-        return; return { organization: await service.create(user(res), b.name, requestId(res)) }; }, 201);
+    const createOrganization = run(async (req, res) => {
+        const input = body(z.strictObject({ name, slug: z.string().trim().min(1).max(100).optional(), firstOrganization: z.boolean().optional() }), req, res);
+        if (!input) return;
+        const key = req.get("Idempotency-Key");
+        if ((key !== undefined && (!z.uuid().safeParse(key).success || key !== key.toLowerCase())) || (input.firstOrganization && !key)) {
+            throw new DomainError(400, "INVALID_BODY", "Supply a canonical UUID idempotency key.");
+        }
+        const userId = user(res);
+        // Only the transport peer is trusted. A same-origin proxy shares this budget.
+        const peer = digestAttemptKey(req.socket.remoteAddress ?? "unknown");
+        let admitted: boolean;
+        try {
+            admitted = await allowAuthBudgets(redis, ensureRedisReady, [
+                { key: `organization:{create}:account:${digestAttemptKey(userId)}`, max: 5, windowSeconds: 3600 },
+                { key: `organization:{create}:peer:${peer}`, max: 20, windowSeconds: 3600 },
+            ]);
+        } catch {
+            throw new DomainError(503, "AUTH_UNAVAILABLE", "Organization creation is temporarily unavailable.");
+        }
+        if (!admitted) {
+            res.set("Retry-After", "3600");
+            throw new DomainError(429, "RATE_LIMITED", "Too many attempts. Try again later.");
+        }
+        const { organization, replayed } = await service.createOrganization(userId, input, requestId(res), key, res.locals.auth.sessionId);
+        res.status(replayed ? 200 : 201).json({ organization });
+    });
+    const onboarding = run(async (req, res) => ({ onboarding: await service.onboarding(user(res), orgId(req)) }));
     const getOrganization = run(async (req, res) => ({ organization: await service.get(user(res), orgId(req)) }));
     const updateOrganization = run(async (req, res) => { const b = body(z.object({ name: name.optional(), slug: z.string().trim().min(1).max(100).optional() }).strict().refine(v => Object.keys(v).length > 0), req, res); if (!b)
         return; return { organization: await service.update(user(res), orgId(req), b, requestId(res)) }; });
@@ -168,5 +193,5 @@ export function createOrganizationController(prisma: PrismaClient, sessions: Ret
         accessChanged(membership.organizationId);
         return { membership };
     });
-    return { listOrganizations, createOrganization, getOrganization, updateOrganization, listMemberships, updateMembership, removeMembership, transferOwnership, listInvitations, createInvitation, revokeInvitation, acceptInvitation };
+    return { listOrganizations, createOrganization, onboarding, getOrganization, updateOrganization, listMemberships, updateMembership, removeMembership, transferOwnership, listInvitations, createInvitation, revokeInvitation, acceptInvitation };
 }

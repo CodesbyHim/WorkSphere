@@ -57,7 +57,7 @@ function WorkspaceSession({ user, children }: { user: User; children: ReactNode 
     {busy && <main role="status" className="p-8">Signing out…</main>}
     <div hidden={busy}>
       <WorkspaceQueryProvider userId={user.id}>
-        <WorkspaceProvider paused={busy}><WorkspaceFrame user={user} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>
+        <WorkspaceProvider paused={busy} user={user}><WorkspaceFrame user={user} error={error} logout={logout}>{children}</WorkspaceFrame></WorkspaceProvider>
       </WorkspaceQueryProvider>
     </div>
   </VerifiedWorkspace>;

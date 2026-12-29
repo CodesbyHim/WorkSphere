@@ -346,3 +346,11 @@ The Express CI job exercises the real database suite. API tests with injected re
 | Recovery drill | Stopping the isolated PostgreSQL container returned readiness 503 and liveness 200. Restart restored readiness 200. The verification API exited 0 after SIGTERM. All five original Compose services retained their identities and were healthy after the drill. |
 
 Hosted CI for this database change remains pending.
+
+## Organization creation and owner onboarding
+
+`POST /api/v1/organizations` accepts `name`, optional `slug` and optional `firstOrganization`. Existing name-only requests continue to create additional organizations. First-organization requests require a canonical lowercase UUID in `Idempotency-Key`. Creation returns `201`. Replay of normalized matching input returns `200` with the organization if the caller still has active membership. A slug collision, key reused with conflicting input or a first-organization request after joining an active organization returns `409`.
+
+Creation locks the caller account and rechecks the enabled account, active session and public-registration mailbox proof. Signed-in invitation acceptance shares this account lock before changing membership. After replay lookup and the first-organization check, creation applies the rolling limits of three successful creates per day and ten per 30 days. Redis admits up to five attempts per account and 20 per transport peer each hour. The same-origin proxy may share that peer budget. A Redis failure stops creation before the transaction. The organization, owner membership, global creator-scoped receipt and organization audit event commit together.
+
+The owner checklist is available at `GET /api/v1/organizations/{organizationId}/onboarding`. It checks current invitations, active teammates, active projects, explicit teammate grants and assigned tasks. Its navigation exposes only a project the caller is entitled to open. Organization ownership and platform administration continue to require explicit grants for project content.

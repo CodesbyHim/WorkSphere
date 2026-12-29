@@ -32,12 +32,6 @@ export async function lockSessionAccount(tx: Prisma.TransactionClient, userId: s
   return account;
 }
 
-export async function lockEnabledAccount(tx: Prisma.TransactionClient, userId: string) {
-  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM users
-    WHERE id = ${userId}::uuid AND disabled_at IS NULL FOR SHARE`;
-  return rows.length > 0;
-}
-
 export async function lockActiveAccountSession(tx: Prisma.TransactionClient, sessionId: string, userId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM auth_sessions WHERE id = ${sessionId}::uuid
     AND user_id = ${userId}::uuid AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE`;

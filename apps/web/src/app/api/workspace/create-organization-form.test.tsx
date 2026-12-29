@@ -13,7 +13,7 @@ vi.mock("@/lib/auth-client", async (importOriginal) => ({
 }));
 
 afterEach(cleanup);
-beforeEach(() => apiRequest.mockReset());
+beforeEach(() => { apiRequest.mockReset(); sessionStorage.clear(); });
 
 function setup(children = <CreateOrganizationForm />) {
   render(<WorkspaceQueryProvider userId="user-1">{children}</WorkspaceQueryProvider>);
@@ -72,7 +72,7 @@ it("trims values, prevents duplicate submission, and refetches discovery after s
 
 it.each([
   [400, "INVALID_BODY", "Enter a valid organization name."],
-  [409, "CONFLICT", "That name is already in use. Try a different name."],
+  [409, "CONFLICT", "That workspace identifier is already in use. Choose another."],
   [403, "PRIVATE_PROVIDER_DETAIL", "You do not have access to create an organization."],
   [429, "RATE_LIMITED", "Too many requests. Wait before trying again."],
   [503, "UNAVAILABLE", "Creation could not be confirmed. Check the organization selector before trying again."],
@@ -86,4 +86,30 @@ it.each([
   expect(form.name.value).toBe("  Keep this value  ");
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create organization" }).disabled).toBe(false));
   expect(apiRequest).toHaveBeenCalledTimes(1);
+});
+
+it("validates the workspace identifier and retains the first-create key after an uncertain response", async () => {
+  apiRequest.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"))
+    .mockResolvedValueOnce({ organization: { id: "first", name: "Workshop" } });
+  const form = setup(<CreateOrganizationForm first displayName="Founder" />);
+  const slug = screen.getByRole<HTMLInputElement>("textbox", { name: /Workspace identifier/ });
+  form.change("Workshop");
+  fireEvent.change(slug, { target: { value: "Invalid Slug" } });
+  form.submit();
+  expect((await screen.findByRole("alert")).textContent).toContain("lowercase letters");
+  expect(apiRequest).not.toHaveBeenCalled();
+  fireEvent.change(slug, { target: { value: "workshop" } });
+  form.submit();
+  expect((await screen.findByRole("alert")).textContent).toContain("could not be confirmed");
+  expect(slug.value).toBe("workshop");
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create organization" }).disabled).toBe(false));
+  cleanup();
+  const retry = setup(<CreateOrganizationForm first displayName="Founder" />);
+  retry.change("Workshop");
+  fireEvent.change(screen.getByRole("textbox", { name: /Workspace identifier/ }), { target: { value: "workshop" } });
+  retry.submit();
+  await screen.findByText(/Organization created/);
+  expect(apiRequest.mock.calls[0]).toEqual(apiRequest.mock.calls[1]);
+  expect(apiRequest.mock.calls[0][2]).toEqual({ name: "Workshop", slug: "workshop", firstOrganization: true });
+  expect(apiRequest.mock.calls[0][3].idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
 });

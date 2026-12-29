@@ -32,6 +32,7 @@ export function createOrganizationRoutes(prisma: PrismaClient, sessions: ReturnT
     router.get("/", controllers.listOrganizations);
     router.post("/", controllers.createOrganization);
     router.get("/:organizationId", controllers.getOrganization);
+    router.get("/:organizationId/onboarding", controllers.onboarding);
     router.patch("/:organizationId", controllers.updateOrganization);
     router.get("/:organizationId/memberships", controllers.listMemberships);
     router.patch("/:organizationId/memberships/:membershipId", controllers.updateMembership);

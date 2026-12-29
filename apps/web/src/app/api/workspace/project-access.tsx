@@ -15,7 +15,7 @@ const grantSchema = z.object({ membershipId: z.uuid("Select a member.") });
 
 export function ProjectAccess({ base, reload }: { base: string; reload: () => void }) {
   const [open, setOpen] = useState(false);
-  return <section aria-label="Project access" className={adminPanel}>
+  return <section id="project-access" aria-label="Project access" className={adminPanel}>
     <h2 className="text-xl font-semibold">Project access</h2>
     <button type="button" className={adminButton + " mt-3"} aria-expanded={open}
       onClick={() => setOpen(!open)}>{open ? "Close access settings" : "Manage project access"}</button>

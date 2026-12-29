@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
 
 const methods = ["GET", "HEAD", "POST", "PATCH", "DELETE"];
-const headers = ["Content-Type", "X-CSRF-Token", "X-Request-Id"];
+const headers = ["Content-Type", "X-CSRF-Token", "X-Request-Id", "Idempotency-Key"];
 const allowedHeaders = new Set(headers.map((header) => header.toLowerCase()));
 
 export function browserCors(trustedOrigin: string): RequestHandler {

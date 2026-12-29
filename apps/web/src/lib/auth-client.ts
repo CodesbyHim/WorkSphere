@@ -89,12 +89,13 @@ function assertWorkspaceSession() {
   }
 }
 
-async function raw<T>(path: string, method: Method, body?: unknown, signal?: AbortSignal, csrf?: string): Promise<T> {
+async function raw<T>(path: string, method: Method, body?: unknown, signal?: AbortSignal, csrf?: string, idempotencyKey?: string): Promise<T> {
   signal?.throwIfAborted();
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     if (csrf) headers["X-CSRF-Token"] = csrf;
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   }
   let response: Response;
   const deadline = AbortSignal.timeout(8_000);
@@ -143,7 +144,7 @@ function refresh(started: number, csrf: string | undefined) {
 }
 
 export async function apiRequest<T>(path: string, method: Method = "GET", body?: unknown,
-  options: { signal?: AbortSignal } = {}): Promise<T> {
+  options: { signal?: AbortSignal; idempotencyKey?: string } = {}): Promise<T> {
   if (signingOut) throw new ApiError(401, "SESSION_ENDED");
   assertWorkspaceSession();
   const started = generation;
@@ -156,7 +157,7 @@ export async function apiRequest<T>(path: string, method: Method = "GET", body?:
     signal?.throwIfAborted();
   }
   try {
-    const result = await raw<T>(path, method, body, requestSignal, csrf);
+    const result = await raw<T>(path, method, body, requestSignal, csrf, options.idempotencyKey);
     assertCurrent();
     return result;
   } catch (error) {

@@ -1,5 +1,5 @@
 import {
-  callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
+  organizationOnboarding, callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
   findMemberForReview, findOrganizationActor, findOrganizationMembership, findOtherEnabledOwner, findPendingInvitation,
   findScopedInvitation, insertInvitation, insertOrganization, insertOrganizationMember, invitationDatabaseTime,
   invitationFields, lockActiveOrganization, lockInvitationAccounts, lockInvitationRow, markMemberRemoved,
@@ -15,13 +15,13 @@ import { hashPassword, PasswordVerificationBusyError, verifyPassword } from "../
 import { normalizeEmail } from "../identity/email.js";
 import {
   findEnabledAccountEmail, findTransferCredential, insertInvitedAccount, lockActiveAccountSession,
-  lockEnabledAccount,
 } from "../identity/identity.repository.js";
+import { lockIdentityAccount } from "../identity/challenge.repository.js";
 import { opaqueToken, tokenDigest } from "../identity/tokens.js";
 import { createProjectService } from "../projects/service.js";
 import type { MemberReview } from "./membership-contract.js";
 import { isInvitableRole } from "./invitation-contract.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IntegrationEnvironment } from "../config/integrations.js";
 import { encryptInvitationToken } from "../email/secrets.js";
 import {
@@ -131,17 +131,64 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
     });
     return { organizationId, membershipId: member.id, role: member.role };
   }
+  async function createOrganization(userId: string, input: { name: string; slug?: string; firstOrganization?: boolean },
+    reqId: string, key?: string, sessionId?: string) {
+    const name = input.name.trim();
+    const slug = slugify(input.slug ?? name);
+    if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization workspace identifier is invalid.");
+    if (input.firstOrganization && !key) throw new DomainError(400, "INVALID_BODY", "First organization creation requires an idempotency key.");
+    const operationId = key ?? randomUUID();
+    const fingerprint = createHash("sha256").update(JSON.stringify([name, slug, Boolean(input.firstOrganization)])).digest();
+    try {
+      return await db.$transaction(async tx => {
+        const account = await lockIdentityAccount(tx, userId);
+        if (!account || account.disabledAt || (sessionId && !await lockActiveAccountSession(tx, sessionId, userId))) throw missing();
+        if (account.identityOrigin === "public_registration" && !account.emailVerifiedAt) throw denied();
+        const membership = { userId, removedAt: null };
+        if (key) {
+          const receipt = await tx.organizationCreateReceipt.findUnique({ where: { creatorId_operationId: { creatorId: userId, operationId } } });
+          if (receipt) {
+            if (!fingerprint.equals(receipt.fingerprint)) throw new DomainError(409, "IDEMPOTENCY_CONFLICT", "This key was used for another organization request.");
+            const organization = await tx.organization.findFirst({
+              where: { id: receipt.organizationId, archivedAt: null, memberships: { some: membership } },
+            });
+            if (!organization) throw missing();
+            return { organization, replayed: true };
+          }
+        }
+        if (input.firstOrganization && await tx.membership.findFirst({ where: { ...membership, organization: { archivedAt: null } }, select: { id: true } })) {
+          throw new DomainError(409, "FIRST_ORGANIZATION_EXISTS", "You already belong to an active organization. Open your workspace to continue.");
+        }
+        const now = await invitationDatabaseTime(tx);
+        const today = new Date(now.getTime() - 86_400_000);
+        const month = new Date(now.getTime() - 30 * 86_400_000);
+        const recent = await tx.organizationCreateReceipt.findMany({
+          where: { creatorId: userId, createdAt: { gt: month } }, select: { createdAt: true }, take: 10,
+        });
+        if (recent.length >= 10 || recent.filter(row => row.createdAt > today).length >= 3) {
+          throw new DomainError(429, "ORGANIZATION_CREATE_QUOTA", "Organization creation limit reached. Try again later.");
+        }
+        const organization = await insertOrganization(tx, name, slug);
+        const owner = await insertOrganizationMember(tx, organization.id, userId, "owner");
+        await audit(tx, organization.id, owner.id, userId, reqId, "organization.created", "organization", organization.id, { name, slug });
+        await tx.organizationCreateReceipt.create({ data: { creatorId: userId, operationId, fingerprint, organizationId: organization.id, createdAt: now } });
+        return { organization, replayed: false };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use. Choose a different workspace identifier.");
+      throw error;
+    }
+  }
   return {
     async create(userId: string, name: string, reqId: string) {
-      const slug = slugify(name);
-      if (!slug) throw new DomainError(400, "INVALID_BODY", "Organization name is invalid.");
-      try { return await db.$transaction(async tx => {
-        if (!await lockEnabledAccount(tx, userId)) throw missing();
-        const org = await insertOrganization(tx, name.trim(), slug);
-        const member = await insertOrganizationMember(tx, org.id, userId, "owner");
-        await audit(tx, org.id, member.id, userId, reqId, "organization.created", "organization", org.id, { name: org.name, slug });
-        return org;
-      }); } catch (e) { if ((e as { code?: string }).code === "P2002") throw conflict("Organization slug is already in use."); throw e; }
+      return (await createOrganization(userId, { name }, reqId)).organization;
+    },
+    createOrganization,
+    async onboarding(userId: string, id: string) {
+      return db.$transaction(async tx => {
+        const owner = await actor(tx, userId, id);
+        return organizationOnboarding(tx, id, owner.id);
+      }, { isolationLevel: "RepeatableRead" });
     },
     async list(userId: string, cursor?: string, limit = 50) {
       return organizationDirectory(db, cursor, userId, limit);

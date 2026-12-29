@@ -126,6 +126,10 @@
       "key": "passwordResetToken",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "organizationCreateKey",
+      "value": ""
     }
   ],
   "event": [
@@ -732,6 +736,51 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Create first organization with a replay key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{trustedOrigin}}"
+              },
+              {
+                "key": "X-CSRF-Token",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{organizationCreateKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/organizations",
+            "description": "Use a disposable account with zero memberships. Set a lowercase UUID in organizationCreateKey and reuse it to replay the same input.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Workshop workspace\", \"slug\": \"workshop-workspace\", \"firstOrganization\": true}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read owner onboarding checklist",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/onboarding",
+            "description": "Requires active ownership in this organization."
+          }
         },
         {
           "name": "Get organization",
