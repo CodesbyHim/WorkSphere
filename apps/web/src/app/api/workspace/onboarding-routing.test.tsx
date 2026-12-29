@@ -1,10 +1,11 @@
 ﻿import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import WorkspacePage from "./page";
+import type { OrganizationAccess, Project } from "./workspace-context";
 
 const { replace, state } = vi.hoisted(() => ({ replace: vi.fn(), state: {
   platformAdmin: false, loading: false, error: "", organizations: [] as object[],
-  organization: null, projects: [], projectsLoading: false, projectsError: "", refresh: vi.fn(),
+  organization: null as OrganizationAccess | null, projects: [] as Project[], projectsLoading: false, projectsError: "", refresh: vi.fn(),
 } }));
 const router = { replace };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -17,6 +18,10 @@ beforeEach(() => {
   state.loading = false;
   state.error = "";
   state.organizations = [];
+  state.organization = null;
+  state.projects = [];
+  state.projectsError = "";
+  state.refresh.mockReset();
   replace.mockReset();
 });
 
@@ -41,4 +46,20 @@ it("keeps membership discovery errors recoverable", () => {
   render(<WorkspacePage />);
   expect(screen.getByRole("alert").textContent).toContain("Directory unavailable");
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("offers a retry and hides cached project links when the project list fails", () => {
+  const organization = { id: "org-1", name: "Acme", slug: "acme", createdAt: "2026-01-01", membership: { id: "m-1", role: "manager" } } as const;
+  state.organizations = [organization];
+  state.organization = organization;
+  state.projects = [{ id: "p-1", organizationId: organization.id, projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" }];
+  state.projectsError = "Workspace data is temporarily unavailable. Please try again.";
+  const { rerender } = render(<WorkspacePage />);
+  expect(screen.getByRole("alert").textContent).toBe(state.projectsError);
+  expect(screen.queryByRole("link", { name: /Operations/ })).toBeNull();
+  screen.getByRole("button", { name: "Retry projects" }).click();
+  expect(state.refresh).toHaveBeenCalledOnce();
+  state.projectsError = "";
+  rerender(<WorkspacePage />);
+  expect(screen.getByRole("link", { name: /Operations/ }).getAttribute("href")).toBe("/api/workspace/organizations/org-1/projects/p-1");
 });

@@ -240,12 +240,12 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
   </section>;
   if (!task) return <Notice>Loading task…</Notice>;
 
-  return <div className="space-y-6">
+  return <div className="workspace-page-stack">
     <a className="text-sm font-medium text-teal-800 underline" href={`/api/workspace/${base}`}>← Back to project</a>
     <section className={panel}>
       <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{task.title}</h1>
       <p className="whitespace-pre-wrap text-stone-700 [overflow-wrap:anywhere]">{task.description || "No description provided."}</p>
-      <dl className="grid gap-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-4 border-y border-stone-200 py-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-3 [&_dt]:font-semibold [&_dd]:mt-0.5">
         <div><dt>Status</dt><dd>{task.status}</dd></div>
         <div><dt>Priority</dt><dd>{task.priority}</dd></div>
         <div><dt>Version</dt><dd>{task.version}</dd></div>

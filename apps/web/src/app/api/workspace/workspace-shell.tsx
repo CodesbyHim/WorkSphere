@@ -94,6 +94,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const pathname = usePathname();
   const router = useRouter();
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [switching, startSwitch] = useTransition();
   useEffect(() => setNavigationOpen(false), [pathname]);
   const organizationId = organization?.id ?? "";
@@ -110,22 +111,28 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const routeAccessLost = routeOrganizationId && !loading &&
     !organizations.some(item => item.id === routeOrganizationId);
   const organizationPath = `${base}/organizations/${organizationId}`;
-  const links = [
-    { href: base, label: "Workspace" },
-    { href: accountPath, label: "Account settings" },
-    ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration" }] : []),
-    ...(role && !switching ? [
-      { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
-      { href: `${organizationPath}/teams`, label: "Teams" },
-    ] : []),
-    ...(role === "owner" && !switching ? [
-      { href: `${organizationPath}/project-administration`, label: "Project administration" },
-      { href: `${organizationPath}/audit`, label: "Audit history" },
-      { href: `${organizationPath}/settings`, label: "Organization management" },
-      { href: `${organizationPath}/members`, label: "Members" },
-      { href: `${organizationPath}/invitations`, label: "Invitations" },
-    ] : []),
-    { href: creationPath, label: "Create an organization" },
+  const groups = [
+    { label: "Work", links: [
+      { href: base, label: "Workspace" },
+      ...(role && !switching ? [
+        { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
+        { href: `${organizationPath}/teams`, label: "Teams" },
+      ] : []),
+    ] },
+    { label: "Administration", links: [
+      ...(role === "owner" && !switching ? [
+        { href: `${organizationPath}/project-administration`, label: "Project administration" },
+        { href: `${organizationPath}/settings`, label: "Organization management" },
+        { href: `${organizationPath}/members`, label: "Members" },
+        { href: `${organizationPath}/invitations`, label: "Invitations" },
+        { href: `${organizationPath}/audit`, label: "Audit history" },
+      ] : []),
+      ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration" }] : []),
+    ] },
+    { label: "Account", links: [
+      { href: accountPath, label: "Account settings" },
+      { href: creationPath, label: "Create an organization" },
+    ] },
   ];
   function allowNavigation() {
     return window.dispatchEvent(new Event("worksphere-organization-changing", { cancelable: true }));
@@ -144,44 +151,65 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
     {discoveryError && <button type="button" onClick={refresh} className="rounded-lg border border-stone-300 px-4 py-2">Try again</button>}
   </div>;
   const workspaceKey = pathname === creationPath || pathname === accountPath ? pathname : loading ? lastOrganization.current : organizationId;
-  return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="min-h-dvh md:flex">
-    <aside className="border-b border-stone-200 bg-white p-5 md:min-h-dvh md:w-64 md:border-b-0 md:border-r md:p-7">
+  return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="workspace-frame min-h-dvh md:grid">
+    <a href="#workspace-main" className="workspace-skip-link">Skip to main content</a>
+    <aside className="workspace-rail" onKeyDown={event => {
+      if (navigationOpen && event.key === "Escape") {
+        event.preventDefault();
+        setNavigationOpen(false);
+        menuButton.current?.focus();
+      }
+    }}>
       <div className="flex items-center justify-between gap-3">
-        <Link href={base} onNavigate={event => {
+        <Link href={base} translate="no" onNavigate={event => {
           if (pathname !== base && !allowNavigation()) event.preventDefault();
           else setNavigationOpen(false);
-        }} className="text-xl font-bold tracking-tight text-teal-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-700">WorkSphere</Link>
-        <button type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
+        }} className="workspace-brand"><span className="workspace-brand-mark" aria-hidden="true">W</span>WorkSphere</Link>
+        <button ref={menuButton} type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
           aria-label={navigationOpen ? "Close main navigation" : "Open main navigation"}
           onClick={() => setNavigationOpen(value => !value)}
-          className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 md:hidden">
+          className="workspace-menu-button md:hidden">
           {navigationOpen ? "Close" : "Menu"}
         </button>
       </div>
       <nav id="workspace-main-navigation" aria-label="Main navigation"
-        className={`mt-5 md:mt-10 ${navigationOpen ? "block" : "hidden"} md:block`}>
-        {links.map(({ href, label }) => <Link key={href} href={href} prefetch={href === `${base}/platform` ? false : undefined} aria-current={pathname === href ? "page" : undefined}
-          onNavigate={event => {
-            if (pathname !== href && !allowNavigation()) event.preventDefault();
-            else setNavigationOpen(false);
-          }}
-          className={`mt-2 block rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 ${pathname === href ? "bg-teal-50 text-teal-900" : "text-stone-700 hover:bg-stone-100"}`}>{label}</Link>)}
+        className={`workspace-navigation ${navigationOpen ? "block" : "hidden"} md:block`}>
+        {groups.filter(group => group.links.length).map(group => <div key={group.label} className="workspace-nav-group">
+          <p>{group.label}</p>
+          <ul>{group.links.map(({ href, label }) => {
+            const current = pathname === href;
+            const inSection = href === organizationPath
+              ? pathname?.startsWith(`${href}/projects/`)
+              : href !== base && pathname?.startsWith(`${href}/`);
+            return <li key={href}><Link href={href} prefetch={href === `${base}/platform` ? false : undefined}
+              aria-current={current ? "page" : inSection ? "location" : undefined}
+              onNavigate={event => {
+                if (pathname !== href && !allowNavigation()) event.preventDefault();
+                else setNavigationOpen(false);
+              }} className="workspace-nav-link">{label}</Link></li>;
+          })}</ul>
+        </div>)}
       </nav>
     </aside>
-    <div className="min-w-0 flex-1">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 bg-white px-5 py-4 sm:px-8">
-        <div className="min-w-0"><p className="break-words font-medium">{user.displayName}</p><p className="break-all text-sm text-stone-600">{user.normalizedEmail}</p><p className="text-xs text-stone-600">{label}</p></div>
-        <label className="flex min-w-0 max-w-full items-center gap-2 text-sm font-medium text-stone-700">Organization
-          <select aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching} className="min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700">
+    <div className="min-w-0">
+      <header className="workspace-header">
+        <label className="workspace-select-label">Organization
+          <select name="organization" aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching}>
             {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
             {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
           </select>
         </label>
-        {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
-        <button type="button" onClick={logout} className="rounded-lg border border-stone-300 px-4 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700">Sign out</button>
-        {error && <p role="alert" className="w-full text-sm text-red-700">{error}</p>}
+        <div className="workspace-account">
+          <div className="workspace-profile">
+            <p className="flex flex-wrap items-baseline gap-x-2"><span className="font-semibold">{user.displayName}</span><span className="text-xs text-stone-600">{label}</span></p>
+            <p className="text-sm text-stone-600" translate="no">{user.normalizedEmail}</p>
+          </div>
+          {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
+          <button type="button" onClick={logout} className="workspace-header-button">Sign out</button>
+        </div>
+        {error && <p role="alert" className="basis-full text-sm text-red-700">{error}</p>}
       </header>
-      <main className="mx-auto max-w-6xl p-5 sm:p-8">{main}</main>
+      <main id="workspace-main" tabIndex={-1} className="workspace-main">{main}</main>
     </div>
   </div></LiveEvents>;
 }

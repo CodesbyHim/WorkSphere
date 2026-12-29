@@ -9,6 +9,7 @@ import type { Project, WorkspaceRole } from "./workspace-context";
 import { useLiveHint } from "./live-events";
 import { OwnerGettingStarted } from "./owner-getting-started";
 import { ProjectAccess } from "./project-access";
+import { ProjectDirectory } from "./project-directory";
 import { AssigneePicker } from "./project-people";
 import { WorkflowRules } from "./workflow-rules";
 import { organizationDetails, organizationProjects } from "./organization-queries";
@@ -85,13 +86,21 @@ export function OrganizationOverview({ organizationId }: { organizationId: strin
   const detail = useQuery(organizationDetails(session, organizationId));
   const projectList = useQuery(organizationProjects(session, organizationId));
   const organization = detail.data;
-  const projects = projectList.data ?? [];
-  if (detail.error || projectList.error) return <Notice error>{humanError(detail.error ?? projectList.error)}</Notice>;
+  if (detail.error || isAccessError(projectList.error)) return <Notice error>{humanError(detail.error ?? projectList.error)}</Notice>;
   if (!organization) return <Notice>Loading organization…</Notice>;
   const { role } = organization.membership;
-  return <div className="space-y-6"><section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><p className="text-sm font-medium uppercase tracking-wide text-teal-800">Organization overview</p><h1 className="mt-2 text-2xl font-semibold">{organization.name}</h1><p className="mt-2 text-stone-600">{organization.slug} · Created {date(organization.createdAt)}</p><p className="mt-4 text-sm text-stone-700">Your membership role: <strong>{role ?? "Unavailable"}</strong></p></section>
+  return <div className="workspace-page-stack">
+    <section className="workspace-hero">
+      <p className="workspace-hero-context">Organization overview</p>
+      <h1>{organization.name}</h1>
+      <p className="flex flex-wrap gap-x-4"><span translate="no">{organization.slug}</span><span>Created <time dateTime={organization.createdAt}>{date(organization.createdAt)}</time></span></p>
+    </section>
+    <ProjectDirectory organizationId={organizationId} projects={projectList.data ?? []} title="Projects"
+      description="Only projects granted to your active membership are shown."
+      loading={projectList.isPending} error={projectList.error ? humanError(projectList.error) : undefined}
+      onRetry={() => { void projectList.refetch(); }}
+      actions={role === "owner" ? <Link className="workspace-primary-action" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</Link> : null} />
     {role === "owner" && <OwnerGettingStarted organizationId={organizationId} />}
-    <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Projects</h2><p className="mt-1 text-sm text-stone-600">Only projects granted to your active membership are shown.</p></div>{role === "owner" && <Link className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</Link>}</div>{projects.length ? <ul className="mt-6 grid gap-3 sm:grid-cols-2">{projects.map(p => <li key={p.id} className="rounded-xl border border-stone-200 p-4"><a className="font-semibold text-teal-900 underline-offset-4 hover:underline" href={`/api/workspace/organizations/${organizationId}/projects/${p.id}`}><span className="text-xs uppercase tracking-wide">{p.projectKey}</span><span className="mt-1 block">{p.title}</span></a><p className="mt-2 text-sm text-stone-600">Created {date(p.createdAt)}</p></li>)}</ul> : <Notice>No authorized projects are available in this organization.</Notice>}</section>
   </div>;
 }
 
@@ -117,18 +126,18 @@ function ScopedProjectPage({ base, organizationId, projectId, role, membershipId
   if (!project) return projectQuery.isError
     ? <div><Notice error>{humanError(projectQuery.error)}</Notice><button onClick={() => void projectQuery.refetch()}>Retry project</button></div>
     : <Notice>Loading project…</Notice>;
-  return <div className="min-w-0 space-y-6">
+  return <div className="workspace-page-stack min-w-0">
     <a className={workLink} href={`/api/workspace/organizations/${organizationId}`}>← Back to organization</a>
-    <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-      <p className="text-sm font-medium uppercase tracking-wide text-teal-800">{project.projectKey}</p>
-      <h1 className="mt-2 text-2xl font-semibold [overflow-wrap:anywhere]">{project.title}</h1>
+    <section className="workspace-hero">
+      <p className="workspace-hero-context" translate="no">{project.projectKey}</p>
+      <h1>{project.title}</h1>
+      {(role === "owner" || role === "auditor") && <a className="workspace-header-button mt-4 inline-flex items-center" href={`${base}/audit`}>Project audit history</a>}
     </section>
-    {role === "owner" && <ProjectAccess base={base} reload={() => { void projectQuery.refetch(); }} />}
-    <AnalyticsPanel organizationId={organizationId} projectId={projectId} role={role} />
-    {(role === "owner" || role === "auditor") && <a className="inline-flex rounded-lg border border-stone-300 px-4 py-2 font-medium text-teal-900 hover:bg-stone-50" href={`${base}/audit`}>Project audit history</a>}
     <ProjectTasks base={base} role={role} membershipId={membershipId} />
-    <WorkflowRules organizationId={organizationId} projectId={projectId} role={role} />
     <ProjectMilestones base={base} role={role} />
+    <AnalyticsPanel organizationId={organizationId} projectId={projectId} role={role} />
+    {role === "owner" && <ProjectAccess base={base} reload={() => { void projectQuery.refetch(); }} />}
+    <WorkflowRules organizationId={organizationId} projectId={projectId} role={role} />
   </div>;
 }
 

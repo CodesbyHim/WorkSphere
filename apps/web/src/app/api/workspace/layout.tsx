@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { apiOrigin } from "@/lib/api-origin";
 import type { User } from "@/lib/auth-client";
 import { WorkspaceShell } from "./workspace-shell";
+import "./workspace.css";
 
 export const dynamic = "force-dynamic";
 

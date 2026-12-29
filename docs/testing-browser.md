@@ -45,6 +45,10 @@ The project, milestone and task browser journey checks that project and task cre
 
 The project work directory journey uses dedicated synthetic owner and auditor identities and enough milestones and tasks to require a second page. It covers combined filters, a filtered-empty state, milestone edits observed by a read-only session, an auditor API denial, and one-level subtask creation, navigation and editing. It also checks document width with a long milestone title at 390 px. The existing two-editor journey covers stale task saves and draft reconciliation.
 
+Run `node tests/e2e/run.mjs --e2e-file=frontend-readiness.spec.ts` to check the signed-in workspace layout at 1280, 768, 390, and 320 CSS pixels. The journey exercises the skip link, mobile menu focus and Escape behavior, active navigation, and the notification panel. It saves screenshots of the workspace, project, task, and administration screens under the ignored `test-results/playwright/` directory using the disposable browser fixtures.
+
+On 2026-12-29, the workspace redesign passed all 34 core Playwright journeys in installed Edge with disposable PostgreSQL and Redis. An earlier run exposed two regressions from removing the account email from the header and a Windows worker exit in the two-tab session test. The email was restored, and all three journeys passed on rerun. After the final narrow-header CSS adjustment, `node tests/e2e/run.mjs --e2e-files=frontend-readiness.spec.ts,teams.spec.ts` passed all three focused journeys. The frontend suite passed 214 tests. Frontend lint, type checking, production build, browser test type checking, and `git diff --check` passed.
+
 ## Historical verification
 
 ### Workflow and authorization regression — 2026-12-11

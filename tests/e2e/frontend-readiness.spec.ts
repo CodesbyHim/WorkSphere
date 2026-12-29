@@ -33,6 +33,7 @@ test("workspace navigation, task detail, administration and notifications work a
   const navigation = page.getByRole("navigation", { name: "Main navigation" });
   await expect(navigation).toBeVisible();
   await expect(page.getByRole("link", { name: /Fixture cobalt project/ })).toBeVisible();
+  await expect(navigation.getByRole("link", { name: "Workspace", exact: true })).toHaveAttribute("aria-current", "page");
 
   for (const [width, height, screenshot] of [
     [1280, 900, "workspace-desktop.png"],
@@ -47,6 +48,11 @@ test("workspace navigation, task detail, administration and notifications work a
     }
   }
 
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+
   const menu = page.getByRole("button", { name: "Open main navigation" });
   await expect(menu).toBeVisible();
   await menu.focus();
@@ -55,11 +61,19 @@ test("workspace navigation, task detail, administration and notifications work a
   const projects = navigation.getByRole("link", { name: "Projects", exact: true });
   await projects.focus();
   await expect.poll(() => projects.evaluate(element => getComputedStyle(element).outlineStyle)).not.toBe("none");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(navigation).toBeHidden();
+  await page.keyboard.press("Enter");
+  await projects.focus();
   await page.keyboard.press("Enter");
   await expect(menu).toHaveAttribute("aria-expanded", "false");
 
   await page.goto(`${organization}/projects/${id(61)}`);
   await expect(page.getByRole("heading", { name: "Fixture cobalt project", exact: true })).toBeVisible();
+  await menu.click();
+  await expect(navigation.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute("aria-current", "location");
+  await page.getByRole("button", { name: "Close main navigation" }).click();
   await expectNoHorizontalOverflow(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath("project-mobile.png"), fullPage: true });

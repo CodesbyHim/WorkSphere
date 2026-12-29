@@ -99,7 +99,7 @@ export function ProjectTasks({ base, role, membershipId }: { base: string; role:
     });
   }
   const select = (field: "status" | "priority" | "overdue", label: string, options: [string, string][]) =>
-    <label className="block">{label}
+    <label className="block min-w-0">{label}
       <select className={workInput} value={active[field] ?? ""} onChange={e => setFilter(field, e.target.value)}>
         {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </select>
@@ -107,15 +107,17 @@ export function ProjectTasks({ base, role, membershipId }: { base: string; role:
 
   return <WorkTaskList base={base} filters={active} title="Tasks" label="tasks"
     empty={Object.keys(active).length ? "No tasks match the current filters." : "No tasks yet."}
-    action={writer && <Link className={workLink} href={`/api/workspace/${base}/tasks/new`}>New task</Link>}>
-    <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    action={writer && <Link className="workspace-primary-action" href={`/api/workspace/${base}/tasks/new`}>New task</Link>}>
+    <div className="grid min-w-0 gap-3 text-sm min-[360px]:grid-cols-2 xl:grid-cols-3 [&_select]:text-base">
       {select("status", "Filter tasks by status", [["", "All statuses"], ...statuses.map((v): [string, string] => [v, v.replaceAll("_", " ")])])}
       {select("priority", "Filter tasks by priority", [["", "All priorities"], ...priorities.map((v): [string, string] => [v, v])])}
       {select("overdue", "Filter tasks by overdue status", [["", "Any due status"], ["true", "Overdue"], ["false", "Not overdue"]])}
       <MilestonePicker base={base} value={active.milestoneId ?? ""} onChange={v => setFilter("milestoneId", v)} filter />
       <ParentFilter key={reset} base={base} value={active.parentId ?? ""} onChange={v => setFilter("parentId", v)} />
-      {writer ? <AssigneePicker key={reset} base={base} value={active.assigneeId ?? ""} name={assigneeName} filter
-        onChange={(id, name) => { setAssigneeName(name); setFilter("assigneeId", id); }} />
+      {writer ? <div className="min-w-0 min-[360px]:col-span-2 xl:col-span-1">
+          <AssigneePicker key={reset} base={base} value={active.assigneeId ?? ""} name={assigneeName} filter
+            onChange={(id, name) => { setAssigneeName(name); setFilter("assigneeId", id); }} />
+        </div>
         : <label className="block">Filter tasks by assignee
           <select className={workInput} value={active.assigneeId ?? ""} onChange={e => setFilter("assigneeId", e.target.value)}>
             <option value="">All assignees</option><option value="none">Unassigned</option>

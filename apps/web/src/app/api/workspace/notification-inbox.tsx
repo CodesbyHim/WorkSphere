@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest, ApiError } from "@/lib/auth-client";
 import { useLiveHint } from "./live-events";
-import { Notice } from "./workspace-ui";
+import { Notice } from "./workspace-notice";
 
 type Notification = { id: string; kind: string; createdAt: string; readAt: string | null; dismissedAt: string | null; projectId: string; taskId: string };
 type Page = { data: Notification[]; nextCursor: string | null };
@@ -79,10 +79,13 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
       setError("Could not update the notification. Try again.");
     } finally { setBusy(null); }
   }
-  return <div ref={container} className="relative">
-    <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="notification-inbox" onClick={() => setOpen(value => !value)} className="rounded-lg border border-stone-300 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-teal-700">Notifications{count > 0 ? ` (${count} unread)` : ""}</button>
+  return <div ref={container} className="workspace-inbox">
+    <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="notification-inbox" onClick={() => setOpen(value => !value)}
+      aria-label={count > 0 ? `Notifications (${count} unread)` : "Notifications"} className="workspace-header-button">
+      Notifications{count > 0 && <span className="workspace-unread" aria-hidden="true">{count}</span>}
+    </button>
     {open && <section id="notification-inbox" role="dialog" aria-modal="false" aria-labelledby="notification-inbox-title"
-      aria-busy={loading} className="absolute right-0 z-20 mt-2 max-h-[70vh] w-[min(90vw,26rem)] overflow-auto rounded-xl border border-stone-200 bg-white p-4 shadow-xl">
+      aria-busy={loading} className="workspace-inbox-panel">
       <div className="flex items-center justify-between gap-3"><h2 id="notification-inbox-title" className="text-lg font-semibold">Notifications</h2><button ref={closeButton} type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }} aria-label="Close notifications" className="rounded px-2 py-1 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-700">Close</button></div>
       {error && <div className="mt-3"><Notice error>{error}</Notice><button type="button" onClick={() => void refresh()} className="mt-2 text-teal-800 underline">Retry notifications</button></div>}
       {loading && <p role="status" className="mt-3">Loading notifications…</p>}
