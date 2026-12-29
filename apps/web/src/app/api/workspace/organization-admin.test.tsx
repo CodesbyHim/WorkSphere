@@ -10,14 +10,18 @@ import WorkspacePage from "./page";
 import { WorkspaceShell } from "./workspace-shell";
 import { workspaceKeys } from "./workspace-query";
 
-const { apiRequest, navigate } = vi.hoisted(() => ({ apiRequest: vi.fn(), navigate: vi.fn() }));
+const { apiRequest, navigate, replace, searchParams } = vi.hoisted(() => ({
+  apiRequest: vi.fn(), navigate: vi.fn(), replace: vi.fn(), searchParams: vi.fn(),
+}));
 vi.mock("@/lib/auth-client", async (original) => ({
   ...await original<typeof import("@/lib/auth-client")>(),
   apiRequest,
   getSessionGeneration: () => 0,
   auth: { verifyWorkspace: async () => undefined, checkWorkspace: vi.fn() },
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/api/workspace", useRouter: () => ({ push: navigate }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/api/workspace", useRouter: () => ({ push: navigate, replace }), useSearchParams: searchParams,
+}));
 
 const user = { id: "person-1", displayName: "Owner", normalizedEmail: "owner@example.test", platformAdmin: false };
 const session = { userId: user.id, generation: 0 };
@@ -41,6 +45,8 @@ beforeEach(() => {
   window.localStorage.clear();
   apiRequest.mockReset();
   navigate.mockReset();
+  replace.mockReset();
+  searchParams.mockReset().mockReturnValue(new URLSearchParams());
   owner = true;
   apiRequest.mockImplementation(async (path: string) => {
     const current = { ...organization, membership: { ...organization.membership, role: owner ? "owner" : "manager" } };
@@ -75,12 +81,20 @@ it("offers first-organization creation, refreshes discovery, selects and navigat
     if (method === "POST") { created = true; return { organization }; }
     return page(path.startsWith("organizations?") && created ? [organization] : []);
   });
-  renderWorkspace(<><WorkspacePage /><NewOrganizationPage /></>);
+  renderWorkspace(<WorkspacePage />);
   const entry = await screen.findByRole("link", { name: "Create your first organization" });
-  expect(entry.getAttribute("href")).toBe("/api/workspace/new-organization");
+  const destination = "/api/workspace/new-organization?first=1";
+  expect(entry.getAttribute("href")).toBe(destination);
+  expect(replace).toHaveBeenCalledWith(destination);
+  cleanup();
+  searchParams.mockReturnValue(new URLSearchParams("first=1"));
+  renderWorkspace(<NewOrganizationPage />);
+  await screen.findByRole("heading", { name: "Create your first organization" });
   fireEvent.change(screen.getByLabelText("Organization name"), { target: { value: "Acme" } });
   fireEvent.click(screen.getByRole("button", { name: "Create organization" }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("/api/workspace/organizations/org-1"));
+  expect(apiRequest).toHaveBeenCalledWith("organizations", "POST", { name: "Acme", firstOrganization: true },
+    { idempotencyKey: expect.any(String) });
   expect(window.localStorage.getItem("worksphere.organization")).toBe("org-1");
 });
 

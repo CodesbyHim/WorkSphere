@@ -32,11 +32,13 @@ const client = new Client({
   if (!rows.length) throw Error('No migrated tables');
   for (const row of rows) {
     const internal = row.relname === '_prisma_migrations';
-    const appendOnly = ['audit_events', 'activity'].includes(row.relname);
-    const canDelete = ['team_memberships', 'workflow_rules', 'invitation_delivery_secrets'].includes(row.relname);
+    const canUpdate = !['audit_events', 'activity', 'organization_create_receipts'].includes(row.relname);
+    const canDelete = [
+      'team_memberships', 'workflow_rules', 'invitation_delivery_secrets', 'identity_delivery_secrets',
+    ].includes(row.relname);
     if (row.owned || row.truncatable || row.ddl || (internal
       ? row.readable || row.insertable || row.updatable || row.deletable
-      : !row.readable || !row.insertable || row.updatable === appendOnly || row.deletable !== canDelete))
+      : !row.readable || !row.insertable || row.updatable !== canUpdate || row.deletable !== canDelete))
       throw Error('Runtime grants require operator review');
   }
 })().catch(() => { console.error('Runtime privilege verification failed; review grants before restarting.'); process.exitCode=1; })
