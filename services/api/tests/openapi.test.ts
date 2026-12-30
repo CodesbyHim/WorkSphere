@@ -35,7 +35,7 @@ it('keeps Postman identifiers and credentials as variables with cookie-derived C
   expect(collection.info.schema).toBe('https://schema.getpostman.com/json/collection/v2.1.0/collection.json');
   for (const key of ['password', 'newPassword', 'email', 'csrfToken']) expect(collection.variable.find((v: {key:string}) => v.key === key).value).toBe('');
   expect(collection.event[0].script.exec.join('\n')).toContain('pm.cookies.get("ws_csrf")');
-  expect(collection.item.flatMap((folder: { item: unknown[] }) => folder.item)).toHaveLength(86);
+  expect(collection.item.flatMap((folder: { item: unknown[] }) => folder.item)).toHaveLength(88);
   const serialized = JSON.stringify(collection);
   expect(serialized).not.toMatch(/Bearer |ws_access=|ws_refresh=|X-Amz-Signature=/);
 });
@@ -66,7 +66,7 @@ it('covers every registered business route, conditional integration and alias', 
   routes.push(...collect(webhook.stack as unknown as Layer[], '/api/v1/webhooks/resend'));
   const documented = Object.entries(document.paths).flatMap(([path, operations]) => Object.keys(operations as object).map(method => method.toUpperCase() + ' ' + path));
   expect(routes.sort()).toEqual(documented.sort());
-  expect(routes).toHaveLength(83);
+  expect(routes).toHaveLength(85);
 });
 it('describes cookie security, CSRF, raw uploads and concurrency without bearer authentication', () => {
   expect(document.components.securitySchemes.accessCookie).toMatchObject({ type: 'apiKey', in: 'cookie', name: 'ws_access' });

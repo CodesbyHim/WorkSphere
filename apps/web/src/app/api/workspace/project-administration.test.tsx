@@ -57,7 +57,7 @@ it("requires confirmation and reconciles directory and normal discovery before e
   await screen.findByText("Personal project access confirmed. You can now open the project.");
   expect(apiRequest).toHaveBeenCalledWith("organizations/org/projects/hidden/grants", "POST", { membershipId: "membership" });
   expect(screen.getByRole("link", { name: "Open project" }).getAttribute("href")).toContain("/projects/hidden");
-  expect(apiRequest.mock.calls.filter(([path]) => path === "organizations/org/projects?limit=100").length).toBeGreaterThan(1);
+  expect(apiRequest.mock.calls.filter(([path]) => path === "organizations/org/projects?limit=20").length).toBeGreaterThan(1);
 });
 it.each([0, 409, 500])("reconciles uncertain or duplicate responses (%s) without replaying the mutation", async status => {
   const fallback = apiRequest.getMockImplementation()!;

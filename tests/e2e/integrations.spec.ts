@@ -92,6 +92,15 @@ test("revoked invitations reject and task attachments stream through authorized 
   const inviteLink = linkFrom(await messageFor(email));
   await page.reload();
   await expect(page.getByRole("row", { name: new RegExp(email) })).toBeVisible();
+  const row = page.getByRole("row", { name: new RegExp(email) });
+  const shortValues = row.locator('[data-column="Role"] .capitalize, time, button');
+  expect(await shortValues.count()).toBe(4);
+  expect(await shortValues.evaluateAll(nodes => nodes.every(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set(Array.from(range.getClientRects()).filter(rect => rect.width).map(rect => Math.round(rect.top))).size === 1;
+  }))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("invitations-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

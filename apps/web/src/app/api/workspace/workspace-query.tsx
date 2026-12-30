@@ -43,7 +43,7 @@ export const workspaceKeys = {
   }) => [...adminKey(session, organizationId), "members", { ...filters, search: filters.search.trim().toLowerCase() }] as const,
   invitations: (session: QuerySession, organizationId: string, cursor?: string | null) =>
     [...adminKey(session, organizationId), "invitations", cursor ?? null] as const,
-  projects: (session: QuerySession, organizationId: string, limit?: number) =>
+  projects: (session: QuerySession, organizationId: string, limit = 20) =>
     [...organizationKey(session, organizationId), "projects", pageFilters(limit)] as const,
   comments: (session: QuerySession, organizationId: string, projectId: string, taskId: string, limit: number) =>
     [...projectKey(session, organizationId, projectId), "tasks", taskId, "comments", { limit }] as const,

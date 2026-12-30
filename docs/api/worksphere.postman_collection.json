@@ -1396,6 +1396,22 @@
             "description": "\nAuthorization: Requires an active enabled organization membership; all identifiers and nested resources are scoped to that organization. Requires an active explicit project grant, including owners.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100."
           },
           "response": []
+        },
+        {
+          "name": "Read workspace summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/dashboard"
+          }
+        },
+        {
+          "name": "List my assigned tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/organizations/{{organizationId}}/assigned-tasks?limit=20&status=IN_PROGRESS"
+          }
         }
       ]
     },

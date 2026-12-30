@@ -1,5 +1,7 @@
 "use client";
 
+import { localDate } from "./work-dates";
+
 import { WorkspaceAvatar, WorkspaceBadge, WorkspaceTableCell } from "./workspace-primitives";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,7 +103,7 @@ function MemberDirectory({ organization, heading, reportStatus }: {
             <th scope="row" role="rowheader"><span className="workspace-row-identity"><WorkspaceAvatar name={name} /><span>{name}{self && <span className="block text-xs text-stone-600">You</span>}</span></span></th>
             <WorkspaceTableCell label="Email"><span translate="no">{member.user.normalizedEmail}</span></WorkspaceTableCell>
             <WorkspaceTableCell label="Role"><span className="capitalize">{member.role}</span></WorkspaceTableCell>
-            <WorkspaceTableCell label="Joined"><time dateTime={member.joinedAt}>{new Date(member.joinedAt).toLocaleDateString()}</time></WorkspaceTableCell>
+            <WorkspaceTableCell label="Joined"><time dateTime={member.joinedAt}>{localDate(member.joinedAt)}</time></WorkspaceTableCell>
             <WorkspaceTableCell label="Account"><WorkspaceBadge tone={member.enabled ? "success" : "neutral"}>{member.enabled ? "Enabled" : "Disabled"}</WorkspaceBadge></WorkspaceTableCell>
             <WorkspaceTableCell label="Actions" actions><div className="flex flex-wrap gap-1">
               {!self && <button type="button" className="workspace-text-button" aria-label={`Change role for ${name}`}

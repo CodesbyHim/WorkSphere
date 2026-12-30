@@ -40,13 +40,15 @@ test("workspace navigation, task detail, administration and notifications work a
   const navigation = page.getByRole("navigation", { name: "Main navigation" });
   await expect(navigation).toBeVisible();
   await expect(page.getByRole("link", { name: /Fixture cobalt project/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Project overview" })).toBeVisible();
   page.off("request", recordDashboard);
-  expect(dashboardRequests.filter(path => path.endsWith("/projects"))).toHaveLength(1);
+  expect(dashboardRequests.filter(path => path.endsWith("/projects")).length).toBeLessThanOrEqual(2);
+  expect(dashboardRequests.some(path => path.endsWith("/dashboard"))).toBe(true);
   expect(dashboardRequests.some(path => path.includes("/projects/"))).toBe(false);
   await expect(navigation.getByRole("link", { name: "Workspace", exact: true })).toHaveAttribute("aria-current", "page");
   const search = page.getByRole("searchbox", { name: "Search listed projects" });
   await search.fill("FIXTURE-1");
-  await expect(page.getByRole("link", { name: /Analytics journey/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Authorized projects" }).getByRole("link", { name: /Analytics journey/ })).toHaveCount(0);
   await search.fill("empty directory result");
   await expect(page.getByText("No listed projects match your search.")).toBeVisible();
   await search.clear();
@@ -113,7 +115,7 @@ test("workspace navigation, task detail, administration and notifications work a
   await expect(page.getByRole("heading", { name: "Fixture cobalt task", exact: true })).toBeVisible();
   await expectRegionLoaded(page, "Comments", "No comments yet.");
   const attachments = page.getByRole("region", { name: "Attachments" });
-  await expect(attachments.getByRole("alert")).toHaveText("Could not load attachments.");
+  await expect(attachments.getByRole("alert")).toHaveText("Attachment storage is temporarily unavailable.");
   await expect(attachments.getByRole("button", { name: "Retry attachments" })).toBeVisible();
   await expect(page.getByText("Task created · Version 1", { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -175,6 +177,12 @@ test("workspace navigation, task detail, administration and notifications work a
   await page.goto(`${organization}/members`);
   const members = page.getByRole("table");
   await expect(members.getByRole("button", { name: "Transfer ownership to shared" })).toBeVisible();
+  const shortValues = members.locator('[data-column="Role"] .capitalize, time, .workspace-badge, button');
+  const splitWords = await shortValues.evaluateAll(nodes => nodes.filter(node => {
+    const range = document.createRange(); range.selectNodeContents(node);
+    return new Set(Array.from(range.getClientRects()).filter(rect => rect.width).map(rect => Math.round(rect.top))).size > 1 && !node.children.length;
+  }).map(node => node.textContent));
+  expect(splitWords).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("members-desktop.png") });
   await page.setViewportSize({ width: 320, height: 740 });
   await expectNoHorizontalOverflow(page);

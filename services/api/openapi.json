@@ -2422,6 +2422,70 @@
             "description": "The current unverified mailbox can receive a verification request."
           }
         }
+      },
+      "DashboardTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "projectId",
+          "project",
+          "status",
+          "priority",
+          "dueOn"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TODO",
+              "IN_PROGRESS",
+              "IN_REVIEW",
+              "BLOCKED",
+              "DONE"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ]
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "responses": {
@@ -6666,6 +6730,15 @@
           },
           {
             "$ref": "#/components/parameters/limit"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Case-insensitive literal substring."
           }
         ],
         "responses": {
@@ -6739,11 +6812,29 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid query or cursor",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "operationId": "get__api_v1_organizations_organizationId_projects",
         "x-registration": "auth.prisma",
-        "description": "\nAuthorization: Active organization membership. Lists only projects with the caller’s active explicit grant.\nPagination returns data and nextCursor (null at end); limit defaults 50, maximum 100. Invalid UUID cursor is ignored; limit is numerically coerced, defaults to 50 for non-integers, and clamps to 1–100."
+        "description": "Active personal project grants only. Search by title or project key. Pages use ascending UUID order. Use the previous page's nextCursor; the default limit is 50 and the maximum is 100."
       },
       "post": {
         "tags": [
@@ -14455,6 +14546,320 @@
         "operationId": "get__api_v1_organizations_organizationId_onboarding",
         "x-registration": "auth.prisma",
         "description": "Requires active owner membership. Checks current organization-scoped invitation, membership, project, grant and assignment data."
+      }
+    },
+    "/api/v1/organizations/{organizationId}/dashboard": {
+      "get": {
+        "tags": [
+          "Teams and projects"
+        ],
+        "summary": "Read workspace summary",
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organizationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read workspace summary",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "asOfDate",
+                    "projectCount",
+                    "open",
+                    "completed",
+                    "overdue",
+                    "inProgress",
+                    "pastDue",
+                    "upcoming",
+                    "projects"
+                  ],
+                  "properties": {
+                    "asOfDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "projectCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "open": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "completed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overdue": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "inProgress": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pastDue": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardTask"
+                      },
+                      "maxItems": 5
+                    },
+                    "upcoming": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardTask"
+                      },
+                      "maxItems": 5
+                    },
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "title",
+                          "total",
+                          "completed"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "completed": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 5
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "AUTHENTICATION_FAILED: missing, expired or revoked access cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: invalid resource identifier, unavailable resource or scope not accessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or cursor",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getWorkspaceDashboard",
+        "x-registration": "auth.prisma",
+        "description": "Totals include every active task, including subtasks, in explicitly granted active projects. Members see only their own assignments. DONE is completed. An unfinished dated task is overdue before the current UTC day. Each deadline list returns the first five ordered by due date and UUID. The project preview returns up to five projects ordered by title and UUID. Members receive an empty project preview."
+      }
+    },
+    "/api/v1/organizations/{organizationId}/assigned-tasks": {
+      "get": {
+        "tags": [
+          "Teams and projects"
+        ],
+        "summary": "List my assigned tasks",
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/organizationId"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Case-insensitive literal substring."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TODO",
+                "IN_PROGRESS",
+                "IN_REVIEW",
+                "BLOCKED",
+                "DONE"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Signed boundary from a preceding page."
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List my assigned tasks",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardTask"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "AUTHENTICATION_FAILED: missing, expired or revoked access cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: invalid resource identifier, unavailable resource or scope not accessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_ERROR: sanitized unexpected failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or cursor",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Validated request correlation ID",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listAssignedTasks",
+        "x-registration": "auth.prisma",
+        "description": "Active assignments for the current membership within active personal project grants. Search by title, filter by status and page in ascending UUID order. The signed cursor is specific to the viewer, organization, search, status and limit."
       }
     }
   }

@@ -22,7 +22,6 @@ export function createProjectController(prisma: PrismaClient, sessions: ReturnTy
         throw new ProjectError(404, "NOT_FOUND", "Resource not found."); return x.data.toLowerCase(); };
     const id = (req: Request, key: string) => { const x = uuid.safeParse(req.params[key]); if (!x.success)
         throw new ProjectError(404, "NOT_FOUND", "Resource not found."); return x.data.toLowerCase(); };
-    const page = (req: Request) => ({ cursor: typeof req.query.cursor === "string" && uuid.safeParse(req.query.cursor).success ? req.query.cursor : undefined, limit: Math.min(100, Math.max(1, Number.isInteger(Number(req.query.limit)) ? Number(req.query.limit) : 50)) });
     const teamsChanged = (organizationId: string) => publish?.({ version: 1, type: "teams.changed", organizationId });
     const invalidQuery = () => new ProjectError(400, "INVALID_QUERY", "Query parameters or page cursor are invalid.");
     function directoryPage(req: Request, scope: Parameters<typeof directoryCursor>[1]) {
@@ -102,7 +101,28 @@ export function createProjectController(prisma: PrismaClient, sessions: ReturnTy
     });
     const createProject = run(async (req, res) => { const b = z.object({ projectKey: z.string().trim().min(1).max(40).regex(/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/), title: z.string().trim().min(1).max(200) }).strict().safeParse(req.body); if (!b.success)
         return invalid(res); return { project: await service.createProject(user(res), org(req), b.data.projectKey, b.data.title, reqId(res)) }; }, 201);
-    const listProjects = run(async (req, res) => { const p = page(req), rows = await service.listProjects(user(res), org(req), p.cursor, p.limit); return { data: rows.slice(0, p.limit), nextCursor: rows.length > p.limit ? rows[p.limit - 1]?.id : null }; });
+    const listProjects = run(async (req, res) => {
+        const parsed = directoryListQuery.extend({ cursor: uuid.optional() }).safeParse(req.query);
+        if (!parsed.success) throw invalidQuery();
+        const { cursor, limit, search } = parsed.data;
+        const rows = await service.listProjects(user(res), org(req), cursor, limit, search);
+        return { data: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1]?.id : null };
+    });
+    const dashboard = run(async (req, res) => {
+        if (Object.keys(req.query).length) throw invalidQuery();
+        return service.dashboard(user(res), org(req));
+    });
+    const assignedTasks = run(async (req, res) => {
+        const parsed = directoryListQuery.extend({ status: z.enum(["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"]).optional() }).safeParse(req.query);
+        if (!parsed.success) throw invalidQuery();
+        const { search, status, limit, cursor: token } = parsed.data;
+        const organizationId = org(req);
+        const cursor = signedUuidCursor(config.AUTH_JWT_SECRET, ["assigned-tasks:v1", user(res), organizationId, search, status, limit]);
+        const after = token ? cursor.decode(token) : undefined;
+        if (token && !after) throw invalidQuery();
+        const rows = await service.assignedTasks(user(res), organizationId, { search, status, limit, after });
+        return paginated(rows, { search, limit, cursor, after }, row => row.id);
+    });
     const listAdministration = run(async (req, res) => {
         const parsed = directoryListQuery.safeParse(req.query);
         if (!parsed.success)
@@ -148,5 +168,5 @@ export function createProjectController(prisma: PrismaClient, sessions: ReturnTy
         accessChanged(organizationId);
         res.status(204).end();
     });
-    return { createTeam, listTeams, getTeam, updateTeam, enrollMember, listRoster, listEligibleMembers, unenrollMember, createProject, listProjects, listAdministration, getProject, updateProject, grantAccess, listGrants, listCandidates, revokeAccess };
+    return { dashboard, assignedTasks, createTeam, listTeams, getTeam, updateTeam, enrollMember, listRoster, listEligibleMembers, unenrollMember, createProject, listProjects, listAdministration, getProject, updateProject, grantAccess, listGrants, listCandidates, revokeAccess };
 }

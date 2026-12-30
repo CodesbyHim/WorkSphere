@@ -7,6 +7,7 @@ import type { OrganizationAccess } from "./workspace-context";
 import { Notice, type Task } from "./workspace-ui";
 import { TaskActivity } from "./task-activity";
 import { ConflictReview, TaskEditFields, taskAction, taskChanges, taskValues, type TaskValues } from "./task-edit-fields";
+import { dueDate } from "./work-dates";
 import { WorkBadge, WorkspaceAvatar, WorkspaceIcon } from "./workspace-primitives";
 import { useLiveHint } from "./live-events";
 import { WorkTaskList, workLink } from "./project-task-collections";
@@ -291,14 +292,14 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
         <fieldset disabled={busy} className="space-y-4">
           <TaskEditFields values={draft.values} onChange={(values) => setDraft({ ...draft, values })}
             base={base} mode={mode} />
-          <div className="flex flex-wrap gap-3">
+          <div className="workspace-editor-actions flex flex-wrap gap-3">
             <button className="workspace-primary-action disabled:opacity-60" disabled={!Object.keys(changes).length}>{busy ? "Saving…" : "Save changes"}</button>
             <button className={taskAction} type="button" onClick={discard}>Cancel editing</button>
           </div>
         </fieldset>
       </form>
     </section>}
-    <div className="workspace-task-overview">
+    <div className="workspace-task-overview" data-editing={Boolean(draft && mode === "all" && !review)}>
       <section className={panel} aria-labelledby="task-description-title">
         <h2 id="task-description-title" className="workspace-section-title">Task description</h2>
         <p className="whitespace-pre-wrap text-stone-700 [overflow-wrap:anywhere]">{task.description || "No description provided."}</p>
@@ -309,7 +310,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
           <div><dt>Status</dt><dd><WorkBadge value={task.status} /></dd></div>
           <div><dt>Priority</dt><dd><WorkBadge value={task.priority} /></dd></div>
           <div><dt>Assignee</dt><dd>{assignee && <WorkspaceAvatar name={assignee} />}<span>{task.assigneeId ? assignee ?? "Existing assignment" : "Unassigned"}</span></dd></div>
-          <div><dt>Due date</dt><dd>{task.dueOn ? <time dateTime={task.dueOn.slice(0, 10)}>{task.dueOn.slice(0, 10)}</time> : "No due date"}</dd></div>
+          <div><dt>Due date</dt><dd>{task.dueOn ? <time dateTime={task.dueOn.slice(0, 10)}>{dueDate(task.dueOn)}</time> : "No due date"}</dd></div>
           <TaskReferences base={base} task={task} />
           <div><dt>Version</dt><dd><WorkspaceIcon name="history" size={14} />{task.version}</dd></div>
         </dl>

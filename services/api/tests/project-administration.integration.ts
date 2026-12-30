@@ -45,6 +45,102 @@ async function setup() {
 afterAll(async () => { await db.$disconnect(); });
 
 
+it("scopes dashboard totals, deadlines and assignments to active grants and live tenant membership", async () => {
+  const f = await setup(), foreign = await setup();
+  const base = `/api/v1/organizations/${f.org.id}`;
+  const summary = base + "/dashboard", assigned = base + "/assigned-tasks";
+  const manager = await f.member("manager", true), auditor = await f.member("auditor", true);
+  const member = await f.member("member", true), co = await f.member("owner");
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+  const yesterday = new Date(today.getTime() - 86_400_000);
+  const task = { organizationId: f.org.id, projectId: f.project.id, assigneeId: member.id, createdAt: yesterday };
+  await db.task.createMany({ data: [
+    { ...task, title: "Review A", status: "IN_PROGRESS", dueOn: yesterday },
+    { ...task, title: "Review B", status: "IN_PROGRESS", dueOn: today },
+    { ...task, title: "Finished", status: "DONE", completedAt: yesterday, dueOn: yesterday },
+    { ...task, title: "Unassigned", assigneeId: null },
+    { ...task, title: "Hidden task", archivedAt: today },
+  ] });
+  const hidden = await db.project.create({ data: { organizationId: f.org.id, title: "Restricted", projectKey: "HIDDEN" } });
+  await db.task.createMany({ data: [
+    { organizationId: f.org.id, projectId: hidden.id, title: "Restricted deadline", dueOn: today },
+    { organizationId: foreign.org.id, projectId: foreign.project.id, title: "Foreign deadline", dueOn: yesterday },
+  ] });
+  for (const actor of [f.owner, manager, auditor, member]) {
+    const result = await actor.get(summary).expect(200);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect(result.body).toMatchObject({ projectCount: 1, open: actor === member ? 2 : 3,
+      inProgress: 2, completed: 1, overdue: 1, asOfDate: today.toISOString().slice(0, 10),
+      pastDue: [{ title: "Review A" }], upcoming: [{ title: "Review B" }],
+      projects: actor === member ? [] : [{ id: f.project.id, total: 4, completed: 1 }] });
+  }
+  expect((await co.get(summary).expect(200)).body).toMatchObject({ projectCount: 0, open: 0, overdue: 0, completed: 0, projects: [], upcoming: [], pastDue: [] });
+  const params = "?limit=1&status=IN_PROGRESS&search=eViEw";
+  const first = (await member.get(assigned + params).expect(200)).body;
+  const second = (await member.get(assigned + params + "&cursor=" + first.nextCursor).expect(200)).body;
+  expect(second.nextCursor).toBeNull();
+  expect([first.data[0].title, second.data[0].title].sort()).toEqual(["Review A", "Review B"]);
+  expect(first.data[0].project.title).toBe(f.project.title);
+  expect((await manager.get(assigned).expect(200)).body.data).toEqual([]);
+  await manager.get(assigned + params + "&cursor=" + first.nextCursor).expect(400);
+  await member.get(assigned + "?status=DONE&cursor=" + first.nextCursor).expect(400);
+  for (const query of ["status=INVALID", "limit=101", "assigneeId=" + member.id, "cursor=bad", "search=" + "a".repeat(121)]) {
+    await member.get(assigned + "?" + query).expect(400);
+  }
+  await foreign.owner.get(summary).expect(404);
+  await foreign.owner.get(assigned).expect(404);
+  const projectSearch = base + "/projects?search=PRIVATE";
+  expect((await member.get(projectSearch).expect(200)).body.data).toMatchObject([{ id: f.project.id }]);
+  expect((await co.get(projectSearch).expect(200)).body.data).toEqual([]);
+  await foreign.owner.get(projectSearch).expect(404);
+  await db.projectMembership.updateMany({ where: { projectId: f.project.id, memberId: member.id }, data: { endedAt: new Date() } });
+  expect((await member.get(assigned).expect(200)).body.data).toEqual([]);
+  expect((await member.get(summary).expect(200)).body.projectCount).toBe(0);
+  expect((await member.get(projectSearch).expect(200)).body.data).toEqual([]);
+  await db.project.update({ where: { id: f.project.id }, data: { archivedAt: new Date() } });
+  expect((await auditor.get(summary).expect(200)).body).toMatchObject({ open: 0, projectCount: 0 });
+  await db.membership.update({ where: { id: member.id }, data: { removedAt: new Date() } });
+  await member.get(summary).expect(404);
+  await member.get(assigned).expect(404);
+  await member.get(projectSearch).expect(404);
+  await db.organization.update({ where: { id: f.org.id }, data: { archivedAt: new Date() } });
+  await f.owner.get(summary).expect(404);
+});
+
+it("keeps database statement count bounded beyond the first hundred projects", async () => {
+  const f = await setup();
+  const observed = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }),
+    log: [{ emit: "event", level: "query" }] });
+  let statements = 0;
+  observed.$on("query", () => { statements++; });
+  const service = createProjectService(observed);
+  try {
+    await service.dashboard(f.owner.userId, f.org.id);
+    const initial = statements;
+    const ids = Array.from({ length: 105 }, () => randomUUID()).sort();
+    await db.project.createMany({ data: ids.map((id, i) => ({ id, organizationId: f.org.id,
+      projectKey: "DEL-" + i, title: "Delivery " + i })) });
+    await db.projectMembership.createMany({ data: ids.map(projectId => ({ projectId, organizationId: f.org.id, memberId: f.owner.id })) });
+    await db.task.createMany({ data: ids.map(projectId => ({ projectId, organizationId: f.org.id, title: "Delivery task" })) });
+    statements = 0;
+    const result = await service.dashboard(f.owner.userId, f.org.id);
+    expect(result).toMatchObject({ open: 105, projectCount: 106 });
+    expect(result.projects).toHaveLength(5);
+    // Prisma can skip the related project-title lookup when a deadline list is empty.
+    expect(initial).toBeGreaterThan(0);
+    expect(statements).toBe(initial);
+    expect(statements).toBeLessThan(18);
+    console.info(`Dashboard SQL statements: 1 project = ${initial}; 106 projects = ${statements}`);
+    const path = `/api/v1/organizations/${f.org.id}/projects`;
+    const first = (await f.owner.get(path + "?limit=100").expect(200)).body;
+    expect(first.data).toHaveLength(100);
+    const second = (await f.owner.get(path + "?limit=100&cursor=" + first.nextCursor).expect(200)).body;
+    expect(second.data).toHaveLength(6);
+    expect([...first.data, ...second.data].map(row => row.id)).toEqual([...ids, f.project.id].sort());
+    expect((await f.owner.get(path + "?search=DEL-104").expect(200)).body.data).toMatchObject([{ id: ids[104] }]);
+  } finally { await observed.$disconnect(); }
+});
+
 it("limits directory projection to live owner authority without granting content access", async () => {
   const f = await setup();
   const co = await f.member("owner");

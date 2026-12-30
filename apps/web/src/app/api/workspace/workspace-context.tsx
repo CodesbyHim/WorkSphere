@@ -128,7 +128,7 @@ export function WorkspaceProvider({ children, paused, user }: { children: ReactN
     platformAdmin: user?.platformAdmin,
     organizations,
     organization: scopeDenied ? null : selected ?? null,
-    projects: scopeDenied ? [] : projects.data ?? [],
+    projects: scopeDenied ? [] : projects.data?.data ?? [],
     loading: directory.isPending,
     projectsLoading: Boolean(selectedId) && projects.isPending,
     error: directory.isError ? message(directory.error) : "",

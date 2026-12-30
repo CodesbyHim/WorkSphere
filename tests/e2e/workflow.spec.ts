@@ -438,7 +438,12 @@ test("pages project work, updates a milestone live, and edits a one-level subtas
     await ownerPage.getByRole("button", { name: "Save milestone" }).click();
     await expect(ownerPage.getByText("Milestone saved.")).toBeVisible();
     await expect(auditorPage.getByRole("heading", { name: longTitle, exact: true })).toBeVisible();
-    await expect(auditorPage.getByText("2027-02-01", { exact: false })).toBeVisible();
+    const due = auditorPage.locator('time[datetime="2027-02-01"]');
+    const formatted = await auditorPage.evaluate(() => new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeZone: "UTC",
+    }).format(new Date("2027-02-01T00:00:00Z")));
+    await expect(due).toBeVisible();
+    await expect(due).toHaveText(formatted);
     expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(ownerPage.getByRole("region", { name: "Milestone tasks" }).getByRole("link", { name: "Directory task 20", exact: true })).toBeVisible();
 

@@ -497,6 +497,37 @@
   .workspace-data-table tr { border-block-end: 1px solid var(--workspace-border); }
   .workspace-data-table tbody tr:hover { background: var(--workspace-canvas); }
   .workspace-cell-label { display: none; }
+  .workspace-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap: .75rem; margin-block-start: 1rem; }
+  .workspace-metrics > div { padding: .75rem 1rem; background: var(--workspace-canvas); border-inline-start: 3px solid var(--workspace-border); }
+  .workspace-metrics dt, .workspace-summary-list small { display: block; color: var(--workspace-muted); font-size: .85rem; }
+  .workspace-metrics dd { font-size: 1.65rem; font-weight: 740; font-variant-numeric: tabular-nums; }
+  .workspace-metrics [data-attention="true"] { border-color: #ac531c; }
+  .workspace-summary-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: 1.25rem; }
+  .workspace-summary-columns h3 { font-size: 1rem; font-weight: 720; margin-block-end: .45rem; }
+  .workspace-summary-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .375rem 1rem; border-block-start: 1px solid var(--workspace-border); padding-block: .55rem; font-size: .875rem; overflow-wrap: anywhere; }
+  .workspace-summary-list progress { display: block; max-width: 100%; margin-block: .25rem; }
+  .workspace-assignment-filters, .workspace-milestone-fields, .workspace-rule-fields { display: grid; gap: .75rem; align-items: start; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+  .workspace-assignment-filters label, .workspace-milestone-fields label, .workspace-rule-fields label { min-width: 0; }
+  .workspace-assignment-filters .workspace-input, .workspace-milestone-fields .workspace-input, .workspace-rule-fields select { display: block; width: 100%; }
+  .workspace-rule-fields { align-items: end; }
+  .workspace-rule-fields label:has(input[type=checkbox]) { min-height: 2.75rem; }
+  .workspace-distribution-track[data-status="BLOCKED"] span { background: #aa4c37; }
+  .workspace-distribution-track[data-status="IN_REVIEW"] span { background: #955c16; }
+  .workspace-distribution-track[data-status="IN_PROGRESS"] span { background: #366294; }
+  .workspace-distribution-track[data-status="TODO"] span { background: #64736b; }
+  .workspace-data-table :is(time,button,.workspace-badge,[data-column="Role"]) { overflow-wrap: normal; white-space: nowrap; }
+  .workspace-data-table [data-actions] { width: 1%; }
+  @container (width >= 48rem) {
+    .workspace-directory-table[aria-label="Membership directory"] [data-actions] { width: 13rem; }
+    .workspace-data-table [data-column="Email"], .workspace-data-table th[scope=row] { max-width: 16rem; }
+  }
+  @media (max-width: 42rem) {
+    .workspace-task-overview[data-editing="true"] > section:first-child { display: none; }
+    .workspace-editor-actions { position: sticky; bottom: 0; background: white; padding-block: .5rem; z-index: 1; }
+    .workspace-section-links { flex-wrap: nowrap; overflow-x: auto; }
+    .workspace-section-links a { flex: none; }
+    form:has(.workspace-editor-actions) :is(input,textarea,select) { scroll-margin-block-end: 4.5rem; }
+  }
   @container (width < 48rem) {
     .workspace-data-table, .workspace-data-table tbody { display: grid; }
     .workspace-data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -504,7 +535,7 @@
     .workspace-data-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--workspace-border); border-radius: var(--workspace-control-radius); padding: .375rem; }
     .workspace-data-table th[scope="row"], .workspace-data-table td[data-actions], .workspace-data-table td:nth-child(2) { grid-column: 1 / -1; }
     .workspace-data-table th[scope="row"] { border-block-end: 1px solid var(--workspace-border); }
-    .workspace-data-table td[data-actions] { border-block-start: 1px solid var(--workspace-border); }
+    .workspace-data-table td[data-actions] { width: auto; border-block-start: 1px solid var(--workspace-border); }
     .workspace-cell-label { display: block; color: var(--workspace-muted); font-size: .75rem; font-weight: 650; }
   }
   .workspace-dialog {

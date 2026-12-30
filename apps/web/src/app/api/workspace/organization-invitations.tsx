@@ -1,5 +1,7 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
 import { WorkspaceBadge, WorkspaceTableCell } from "./workspace-primitives";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -199,8 +201,8 @@ function InvitationDirectory({ organizationId, name }: { organizationId: string;
           <th scope="row" role="rowheader" translate="no">{row.normalizedEmail}</th>
           <WorkspaceTableCell label="Role"><span className="capitalize">{row.offeredRole}</span></WorkspaceTableCell>
           <WorkspaceTableCell label="Sponsor">{row.sponsor.displayName}</WorkspaceTableCell>
-          <WorkspaceTableCell label="Created"><time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time></WorkspaceTableCell>
-          <WorkspaceTableCell label="Expires"><time dateTime={row.expiresAt}>{new Date(row.expiresAt).toLocaleString()}</time></WorkspaceTableCell>
+          <WorkspaceTableCell label="Created"><time dateTime={row.createdAt}>{localTimestamp(row.createdAt)}</time></WorkspaceTableCell>
+          <WorkspaceTableCell label="Expires"><time dateTime={row.expiresAt}>{localTimestamp(row.expiresAt)}</time></WorkspaceTableCell>
           <WorkspaceTableCell label="Status"><WorkspaceBadge tone={row.state === "accepted" ? "success" : row.state === "pending" ? "warning" : "neutral"}><span className="capitalize">{row.state}</span></WorkspaceBadge>
             <span className="block text-xs text-stone-600">{row.emailDeliveryStatus
               ? deliveryLabels[row.emailDeliveryStatus] : "No email delivery record"}</span></WorkspaceTableCell>

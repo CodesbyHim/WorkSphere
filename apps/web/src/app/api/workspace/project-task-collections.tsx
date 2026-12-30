@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
+import { dueDate } from "./work-dates";
 import Link from "next/link";
 import type { WorkspaceRole } from "./workspace-context";
 import { AssigneePicker } from "./project-people";
@@ -13,7 +14,7 @@ export const workInput = "workspace-input";
 export const workButton = "workspace-header-button disabled:opacity-60";
 export const workLink = "workspace-text-link";
 export const canManageWork = (role: WorkspaceRole | null | undefined) => role === "owner" || role === "manager";
-export const dueDate = (value: string | null) => value?.slice(0, 10) || "No due date";
+export { dueDate } from "./work-dates";
 
 export function CollectionPages({ query, label }: {
   query: Pick<ReturnType<typeof useWorkCollection>, "isPending" | "isError" | "isFetching" | "isFetchingNextPage" | "hasNextPage" | "fetchNextPage" | "refetch" | "isFetchNextPageError" | "denied">;
@@ -166,7 +167,7 @@ export function WorkTaskList({ base, filters, title, label, empty, action, child
             {task.assigneeId ? assignee ?? "Existing assignment" : "Unassigned"}
           </span>
           <span className="workspace-task-date"><WorkspaceIcon name="calendar" size={14} />{task.dueOn
-            ? <time dateTime={dueDate(task.dueOn)}>{dueDate(task.dueOn)}</time> : "No due date"}</span>
+            ? <time dateTime={task.dueOn.slice(0, 10)}>{dueDate(task.dueOn)}</time> : "No due date"}</span>
         </li>;
       })}
     </ul>}

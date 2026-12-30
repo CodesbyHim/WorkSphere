@@ -56,7 +56,7 @@ export function WorkBadge({ value }: { value: string }) {
 }
 
 export function WorkspaceTableCell({ label, children, actions = false }: { label: string; children: ReactNode; actions?: boolean }) {
-  return <td role="cell" data-actions={actions || undefined}>
+  return <td role="cell" data-column={label} data-actions={actions || undefined}>
     <span className="workspace-cell-label" aria-hidden="true">{label}</span><div className="min-w-0">{children}</div>
   </td>;
 }

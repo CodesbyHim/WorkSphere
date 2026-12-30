@@ -1,5 +1,6 @@
 "use client";
 
+import { DashboardOverview } from "./role-dashboard";
 import Link from "next/link";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -10,7 +11,7 @@ import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-primitives";
 import { Notice } from "./workspace-notice";
 
 export default function WorkspacePage() {
-  const { organization, organizations, projects, loading, projectsLoading, error, projectsError, refresh, platformAdmin } = useWorkspace();
+  const { organization, organizations, loading, error, projectsError, refresh, platformAdmin } = useWorkspace();
   const router = useRouter();
   const first = !loading && !error && !organizations.length && !platformAdmin;
   useEffect(() => {
@@ -38,7 +39,7 @@ export default function WorkspacePage() {
   const description = role === "owner"
     ? "Set up projects, invite teammates, and manage access for your organization."
     : role === "manager" ? "Open a project to plan milestones, manage tasks, and track delivery."
-    : role === "member" ? "Open a project to see your assigned tasks and update their progress."
+    : role === "member" ? "Review your assignments across projects and update their progress."
     : "Review project tasks, milestones, and activity with read-only access.";
   const primaryLinks: [string, string, WorkspaceIconName][] = role === "owner" ? [
     ["Project administration", "project-administration", "projects"],
@@ -56,13 +57,14 @@ export default function WorkspacePage() {
         <WorkspaceIcon name="plus" />New project
       </Link>}
     </section>
+    {role && <DashboardOverview key={`${organization.id}:${role}`} organizationId={organization.id} role={role} />}
     <div className="workspace-overview-grid">
       <div className="workspace-page-stack min-w-0">
-        <ProjectDirectory organizationId={organization.id} projects={projects} loading={projectsLoading} error={projectsError} onRetry={refresh}
+        {role === "owner" && <OwnerGettingStarted organizationId={organization.id} />}
+        <ProjectDirectory organizationId={organization.id}
           title={role === "member" ? "Your projects" : role === "auditor" ? "Read-only projects" : "Authorized projects"}
           description={role === "owner" ? "Each project requires a personal access grant." : undefined}
           accessLabel={role === "auditor" ? "Read only" : undefined} />
-        {role === "owner" && <OwnerGettingStarted organizationId={organization.id} />}
       </div>
       <nav className="workspace-panel" aria-label={`${role ?? "Organization"} workspace actions`}>
         <div className="workspace-panel-heading"><h2>{role === "owner" ? "Organization tools" : "Quick links"}</h2></div>

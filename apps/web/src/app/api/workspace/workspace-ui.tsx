@@ -12,7 +12,7 @@ import { ProjectAccess } from "./project-access";
 import { ProjectDirectory } from "./project-directory";
 import { AssigneePicker } from "./project-people";
 import { WorkflowRules } from "./workflow-rules";
-import { organizationDetails, organizationProjects } from "./organization-queries";
+import { organizationDetails } from "./organization-queries";
 import { invalidateWorkspaceQueries, useWorkspaceQuerySession, workspaceKeys } from "./workspace-query";
 
 import { Notice } from "./workspace-notice";
@@ -20,12 +20,13 @@ import { MilestonePicker, ProjectTasks, canManageWork, workInput, workLink } fro
 import { ProjectMilestones } from "./project-milestones";
 import { priorities, statuses, useProjectWorkKey, useProjectWorkLive, useWorkReference, type Task } from "./project-work-queries";
 import { isAccessError } from "./workspace-query";
+import { localDate, localTimestamp } from "./work-dates";
 import { WorkspaceBadge, WorkspaceIcon, workLabel } from "./workspace-primitives";
 
 export { Notice } from "./workspace-notice";
 export type { Task } from "./project-work-queries";
 const humanError = (error: unknown) => error instanceof ApiError && error.status === 403 ? "You do not have permission to perform this action." : error instanceof ApiError && error.status === 404 ? "This resource is not available to you." : "Something went wrong. Please try again.";
-const date = (value: string | null) => value ? new Date(value).toLocaleDateString() : "No due date";
+
 
 type AnalyticsJob = { id:string;state:string;snapshotDate:string;attempts:number;errorCode?:string|null };
 type AnalyticsResponse = {
@@ -69,7 +70,7 @@ export function AnalyticsPanel({ organizationId, projectId, role }: { organizati
   if(error)return <Notice error>{error}</Notice>;
   const result=data?.result;
   return <section className="workspace-surface space-y-4" aria-label="Project analytics">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="workspace-section-title">Analytics</h2>{data?.freshness&&<p className="mt-1 text-sm text-stone-600">Snapshot {data.freshness.snapshotDate}{data.freshness.stale?" · stale":""}{data.freshness.computedAt?` · computed ${new Date(data.freshness.computedAt).toLocaleString()}`:""}</p>}</div>{(role==="owner"||role==="manager")&&<button type="button" disabled={busy} onClick={()=>void requestRefresh()} className="workspace-header-button disabled:opacity-60">{busy?"Requesting…":"Refresh analytics"}</button>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="workspace-section-title">Analytics</h2>{data?.freshness&&<p className="mt-1 text-sm text-stone-600">Snapshot {data.freshness.snapshotDate}{data.freshness.stale?" · stale":""}{data.freshness.computedAt?` · computed ${localTimestamp(data.freshness.computedAt)}`:""}</p>}</div>{(role==="owner"||role==="manager")&&<button type="button" disabled={busy} onClick={()=>void requestRefresh()} className="workspace-header-button disabled:opacity-60">{busy?"Requesting…":"Refresh analytics"}</button>}</div>
     {data?.job&&(data.job.state==="pending"||data.job.state==="leased"||data.job.state==="dispatched")&&<Notice>Analytics refresh is {data.job.state}.</Notice>}
     {data?.job?.state==="failed"&&<Notice error>Analytics refresh failed{data.job.errorCode?`: ${data.job.errorCode}`:""}. It can be retried by a daily or later authorized refresh.</Notice>}
     {!result&&<Notice>No completed analytics result is available yet.</Notice>}
@@ -79,14 +80,14 @@ export function AnalyticsPanel({ organizationId, projectId, role }: { organizati
         <p className="text-sm text-stone-600">{result.health.overdueIncomplete} overdue incomplete of {result.health.taskCount} tasks</p>
         <ul className="workspace-distribution" aria-label="Task status distribution">{Object.entries(result.health.statusDistribution).map(([status,count])=><li key={status}>
           <span>{workLabel(status)}</span>
-          <span className="workspace-distribution-track" aria-hidden="true"><span style={{ width: `${result.health.taskCount ? count / result.health.taskCount * 100 : 0}%` }} /></span>
+          <span data-status={status} className="workspace-distribution-track" aria-hidden="true"><span style={{ width: `${result.health.taskCount ? count / result.health.taskCount * 100 : 0}%` }} /></span>
           <strong>{count}</strong>
         </li>)}</ul>
       </article>
       <article><h3>Workload</h3><p className="mt-2 text-sm">Unassigned: {result.workload.unassigned.open} open · {result.workload.unassigned.overdue} overdue</p>
         {result.workload.byAssignee.length?<ul className="mt-2 space-y-2 text-sm">{result.workload.byAssignee.map(row=><li key={row.assigneeId}><span translate="no" className="block text-xs text-stone-600">{row.assigneeId}</span>{row.open} open · {row.overdue} overdue</li>)}</ul>:<p className="mt-2 text-sm">No assigned open tasks.</p>}</article>
-      <article><h3>Cycle time</h3><p className="mt-2 text-sm">Sample size: {result.cycleTime.count}</p><p>Mean: {result.cycleTime.meanSeconds===null?"Unavailable":`${Math.round(result.cycleTime.meanSeconds/86400*10)/10} days`}</p><p>Median: {result.cycleTime.medianSeconds===null?"Unavailable":`${Math.round(result.cycleTime.medianSeconds/86400*10)/10} days`}</p><p className="mt-2 text-sm text-stone-600">{result.cycleTime.missingHistoryCount} completed tasks excluded due to missing history</p></article>
-      <article><h3>Delivery performance</h3><p className="mt-2">{result.delivery.completedCount} completed</p><p>{result.delivery.onTimeCount} on-time · {result.delivery.lateCount} late · {result.delivery.withoutDueDateCount} no due date</p><p className="mt-2 text-sm text-stone-600">On-time: {result.delivery.onTimeRate===null?"Unavailable":`${(result.delivery.onTimeRate*100).toFixed(1)}%`} · Late: {result.delivery.lateRate===null?"Unavailable":`${(result.delivery.lateRate*100).toFixed(1)}%`}</p></article>
+      <article><h3>Cycle time</h3><p className="mt-2 text-sm">Sample size: {result.cycleTime.count}</p><p className="font-semibold">Mean: {result.cycleTime.meanSeconds===null?"Unavailable":`${Math.round(result.cycleTime.meanSeconds/86400*10)/10} days`}</p><p>Median: {result.cycleTime.medianSeconds===null?"Unavailable":`${Math.round(result.cycleTime.medianSeconds/86400*10)/10} days`}</p><p className="mt-2 text-sm text-stone-600">{result.cycleTime.missingHistoryCount} completed tasks excluded due to missing history</p></article>
+      <article><h3>Delivery performance</h3><p className="workspace-analytics-value">{result.delivery.completedCount} completed</p><p>{result.delivery.onTimeCount} on-time · {result.delivery.lateCount} late · {result.delivery.withoutDueDateCount} no due date</p><p className="mt-2 text-sm text-stone-600">On-time: {result.delivery.onTimeRate===null?"Unavailable":`${(result.delivery.onTimeRate*100).toFixed(1)}%`} · Late: {result.delivery.lateRate===null?"Unavailable":`${(result.delivery.lateRate*100).toFixed(1)}%`}</p></article>
     </div>}
   </section>;
 }
@@ -94,9 +95,8 @@ export function AnalyticsPanel({ organizationId, projectId, role }: { organizati
 export function OrganizationOverview({ organizationId }: { organizationId: string }) {
   const session = useWorkspaceQuerySession();
   const detail = useQuery(organizationDetails(session, organizationId));
-  const projectList = useQuery(organizationProjects(session, organizationId));
   const organization = detail.data;
-  if (detail.error || isAccessError(projectList.error)) return <Notice error>{humanError(detail.error ?? projectList.error)}</Notice>;
+  if (detail.error) return <Notice error>{humanError(detail.error)}</Notice>;
   if (!organization) return <Notice>Loading organization…</Notice>;
   const { role } = organization.membership;
   return <div className="workspace-page-stack">
@@ -104,13 +104,11 @@ export function OrganizationOverview({ organizationId }: { organizationId: strin
       <div>
         <p className="workspace-hero-context">Project directory</p>
         <h1>{organization.name}</h1>
-        <p className="flex flex-wrap gap-x-4"><span translate="no">{organization.slug}</span><span>Created <time dateTime={organization.createdAt}>{date(organization.createdAt)}</time></span></p>
+        <p className="flex flex-wrap gap-x-4"><span translate="no">{organization.slug}</span><span>Created <time dateTime={organization.createdAt}>{localDate(organization.createdAt)}</time></span></p>
       </div>
     </section>
-    <ProjectDirectory organizationId={organizationId} projects={projectList.data ?? []} title="Projects"
+    <ProjectDirectory organizationId={organizationId} title="Projects"
       description="Only projects granted to your active membership are shown." accessLabel={role === "auditor" ? "Read only" : undefined}
-      loading={projectList.isPending} error={projectList.error ? humanError(projectList.error) : undefined}
-      onRetry={() => { void projectList.refetch(); }}
       actions={role === "owner" ? <Link className="workspace-primary-action" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</Link> : null} />
     {role === "owner" && <OwnerGettingStarted organizationId={organizationId} />}
   </div>;
@@ -152,7 +150,7 @@ function ScopedProjectPage({ base, organizationId, projectId, role, membershipId
         <a href="#project-tasks">Tasks</a><a href="#project-milestones">Milestones</a><a href="#project-analytics">Analytics</a>
         {role === "owner" && <a href="#project-access">Project access</a>}
         <a href="#project-workflows">Workflow rules</a>
-        {(role === "owner" || role === "auditor") && <a href={`${base}/audit`}>Project audit history</a>}
+        {(role === "owner" || role === "auditor") && <a href={`/api/workspace/${base}/audit`}>Project audit history</a>}
       </nav>
     </header>
     <ProjectTasks base={base} role={role} membershipId={membershipId} />

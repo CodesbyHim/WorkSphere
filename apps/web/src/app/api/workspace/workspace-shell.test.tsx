@@ -11,7 +11,7 @@ const { apiRequest, logout, verifyWorkspace, getSessionGeneration } = vi.hoisted
   apiRequest: vi.fn(), logout: vi.fn(), verifyWorkspace: vi.fn(), getSessionGeneration: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({
-  apiRequest,
+  apiRequest: (path: string, ...args: unknown[]) => path.endsWith("/dashboard") ? Promise.resolve({ asOfDate: "2026-12-30", projectCount: 0, open: 0, completed: 0, overdue: 0, inProgress: 0, pastDue: [], upcoming: [], projects: [] }) : apiRequest(path, ...args),
   getSessionGeneration,
   auth: { logout, verifyWorkspace, checkWorkspace: vi.fn() },
   ApiError: class ApiError extends Error { constructor(public status: number, public code: string) { super(code); } },
@@ -70,7 +70,7 @@ it("shows owner navigation and project data returned for the active organization
   expect(screen.getByRole("link", { name: "New project" })).toBeTruthy();
   expect(await screen.findByText("Organization management")).toBeTruthy();
   expect(screen.getByText("Projects")).toBeTruthy();
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("organizations/org-1/projects?limit=100", "GET", undefined,
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("organizations/org-1/projects?limit=20", "GET", undefined,
     { signal: expect.any(AbortSignal) }));
   expect(screen.getByLabelText("Current organization")).toBeTruthy();
 });
@@ -173,8 +173,8 @@ it("loads later organization pages and applies an authorized preference from the
   });
   render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
   expect(await screen.findByText("Welcome to Beta")).toBeTruthy();
-  expect(screen.getAllByRole("option")).toHaveLength(101);
-  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(beta.id);
+  expect(screen.getByLabelText("Current organization").querySelectorAll("option")).toHaveLength(101);
+  expect((screen.getByLabelText("Current organization") as HTMLSelectElement).value).toBe(beta.id);
 });
 
 it("shows an error instead of treating a failed later page as a complete directory", async () => {
@@ -196,13 +196,13 @@ it("honors the navigation guard, then cancels the old tenant's reader and ignore
     if (path.startsWith("organizations?")) return page([acme, beta]);
     if (path.startsWith("organizations/org-1/projects")) { oldSignal = options?.signal; return oldRead; }
     if (path.startsWith("organizations/org-2/projects")) return page([{ id: "p2", projectKey: "B", title: "Beta project" }]);
-    return {};
+    return page();
   });
   window.addEventListener("worksphere-organization-changing", event => event.preventDefault(), { once: true });
   render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
   await screen.findByText("Welcome to Acme");
   await waitFor(() => expect(oldSignal).toBeDefined());
-  const selector = screen.getByRole("combobox") as HTMLSelectElement;
+  const selector = screen.getByLabelText("Current organization") as HTMLSelectElement;
   fireEvent.change(selector, { target: { value: beta.id } });
   expect(selector.value).toBe(acme.id);
   expect(oldSignal?.aborted).toBe(false);

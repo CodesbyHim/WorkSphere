@@ -1,5 +1,7 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
 import { WorkspaceAvatar } from "./workspace-primitives";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -185,9 +187,9 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
           <WorkspaceAvatar name={comment.author.displayName ?? "Former member"} />
           <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-baseline gap-x-2 text-sm"><strong className="[overflow-wrap:anywhere]">{comment.author.displayName ?? "Former member"}</strong>
-            <time dateTime={comment.createdAt}>{new Date(comment.createdAt).toLocaleString()}</time>{comment.editedAt && !comment.deletedAt && <span>(edited)</span>}</div>
+            <time dateTime={comment.createdAt}>{localTimestamp(comment.createdAt)}</time>{comment.editedAt && !comment.deletedAt && <span>(edited)</span>}</div>
           {comment.deletedAt ? <p className="italic text-stone-600">Comment deleted.</p> : <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.body}</p>}
-          {canEdit && <div className="flex flex-wrap gap-1"><button className="workspace-text-button disabled:opacity-60" disabled={busy || uncertain || Boolean(edit)} onClick={event => { returnFocus.current = event.currentTarget; setEdit({ baseline: comment, body: comment.body ?? "", latest: undefined, error: "" }); }}>Edit comment</button>
+          {canEdit && <div className="flex flex-wrap gap-2"><button className="workspace-text-button disabled:opacity-60" disabled={busy || uncertain || Boolean(edit)} onClick={event => { returnFocus.current = event.currentTarget; setEdit({ baseline: comment, body: comment.body ?? "", latest: undefined, error: "" }); }}>Edit comment</button>
             <button className="workspace-text-button workspace-danger disabled:opacity-60" disabled={busy || uncertain} onClick={() => void remove(comment)}>Delete comment</button></div>}
           {canModerate && <button className="workspace-text-button" disabled={busy || uncertain} onClick={event => { returnFocus.current = event.currentTarget; setModerating(comment); moderation.reset(); }}>Moderate comment</button>}
           </div>
@@ -198,7 +200,7 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
       {uncertain && <button className={workButton} onClick={async () => { await reconcile(); setUncertain(false); }}>I reviewed the refreshed comments</button>}
       {canWrite && <form className="workspace-composer" onSubmit={composer.handleSubmit(create)}>
         <label htmlFor="new-comment" className="block font-medium">Add a comment</label>
-        <textarea id="new-comment" className={workInput} rows={4} aria-invalid={Boolean(composer.formState.errors.body)}
+        <textarea id="new-comment" className={workInput} rows={3} aria-invalid={Boolean(composer.formState.errors.body)}
           aria-describedby={composer.formState.errors.body ? "comment-count comment-error" : "comment-count"} {...composer.register("body")} />
         <p id="comment-count" className="text-sm text-stone-600">{count(composerBody ?? "")} / 5,000 characters</p>
         {composer.formState.errors.body && <p id="comment-error" role="alert">{composer.formState.errors.body.message}</p>}

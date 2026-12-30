@@ -1,5 +1,7 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest, ApiError } from "@/lib/auth-client";
 import { useLiveHint } from "./live-events";
@@ -15,7 +17,7 @@ const notificationLabels: Record<string, string> = {
   "task.overdue": "Task overdue",
 };
 
-export function NotificationInbox({ organizationId }: { organizationId: string }) {
+export function NotificationInbox({ organizationId, projects = [] }: { organizationId: string; projects?: { id: string; title: string }[] }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notification[]>([]);
   const [count, setCount] = useState(0);
@@ -80,6 +82,7 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
       setError("Could not update the notification. Try again.");
     } finally { setBusy(null); }
   }
+  const projectNames = new Map(projects.map(project => [project.id, project.title]));
   return <div ref={container} className="workspace-inbox">
     <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls="notification-inbox" onClick={() => setOpen(value => !value)}
       aria-label={count > 0 ? `Notifications (${count} unread)` : "Notifications"} className="workspace-icon-button workspace-inbox-trigger">
@@ -93,7 +96,8 @@ export function NotificationInbox({ organizationId }: { organizationId: string }
       {!loading && !error && items.length === 0 && <p className="workspace-empty">No notifications.</p>}
       <ul className="workspace-notification-list">{items.map(item => <li key={item.id} data-unread={!item.readAt}>
         <a className="workspace-text-link" href={`/api/workspace/organizations/${organizationId}/projects/${item.projectId}/tasks/${item.taskId}`}>{notificationLabels[item.kind] ?? "Task notification"}</a>
-        <time dateTime={item.createdAt} className="block text-xs font-normal">{new Date(item.createdAt).toLocaleString()}</time>
+        {projectNames.has(item.projectId) && <p className="text-sm [overflow-wrap:anywhere]">{projectNames.get(item.projectId)}</p>}
+        <time dateTime={item.createdAt} className="block text-xs font-normal">{localTimestamp(item.createdAt)}</time>
         <div className="flex flex-wrap gap-2">{!item.readAt && <button disabled={busy !== null} type="button" onClick={() => void mutate(item, "read")} className="workspace-text-button">Mark read</button>}
           <button disabled={busy !== null} type="button" onClick={() => void mutate(item, "dismiss")} className="workspace-text-button">Dismiss</button></div>
       </li>)}</ul>

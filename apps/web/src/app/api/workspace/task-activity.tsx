@@ -1,5 +1,7 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
 import { useEffect, useState } from "react";
 import { ApiError, apiRequest } from "@/lib/auth-client";
 import { Notice } from "./workspace-notice";
@@ -58,7 +60,7 @@ export function TaskActivity({ path }: { path: string }) {
       {entries.map((entry) => <li key={entry.id}>
         <span className="workspace-timeline-marker"><WorkspaceIcon name={entry.kind === "task.created" ? "plus" : "history"} size={15} /></span>
         <p className="font-semibold">{events[entry.kind] ?? "Task activity"}{entry.acceptedVersion !== null && ` · Version ${entry.acceptedVersion}`}</p>
-        <p className="text-sm text-stone-600">{entry.actor?.displayName ?? (entry.actorKind === "system" ? "System" : "Unavailable actor")} · <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time></p>
+        <p className="text-sm text-stone-600">{entry.actor?.displayName ?? (entry.actorKind === "system" ? "System" : "Unavailable actor")} · <time dateTime={entry.occurredAt}>{localTimestamp(entry.occurredAt)}</time></p>
         <dl className="workspace-activity-changes">
           {Object.entries(fields).filter(([field]) => Object.hasOwn(entry.delta, field)).map(([field, label]) => {
             const change = entry.delta[field];

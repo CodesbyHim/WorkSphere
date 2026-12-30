@@ -11,8 +11,8 @@ it("isolates session, organization and resource keys and normalizes page filters
   const client = createWorkspaceQueryClient();
   const key = workspaceKeys.projects(session, "org-1", 1000);
   client.setQueryData(key, "scoped result");
-  expect(client.getQueryData(workspaceKeys.projects(session, "org-1"))).toBe("scoped result");
-  expect(client.getQueryData(workspaceKeys.projects(session, "org-1", 20))).toBeUndefined();
+  expect(client.getQueryData(workspaceKeys.projects(session, "org-1", 100))).toBe("scoped result");
+  expect(client.getQueryData(workspaceKeys.projects(session, "org-1"))).toBeUndefined();
   expect(client.getQueryData(workspaceKeys.projects(session, "org-2"))).toBeUndefined();
   expect(client.getQueryData(workspaceKeys.projects({ ...session, userId: "user-2" }, "org-1"))).toBeUndefined();
   expect(client.getQueryData(workspaceKeys.projects({ ...session, generation: 2 }, "org-1"))).toBeUndefined();

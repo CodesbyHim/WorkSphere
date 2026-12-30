@@ -1,5 +1,7 @@
-﻿import { cleanup, render, screen } from "@testing-library/react";
+﻿import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WorkspaceQueryProvider } from "./workspace-query";
+import * as authClient from "@/lib/auth-client";
 import WorkspacePage from "./page";
 import type { OrganizationAccess, Project } from "./workspace-context";
 
@@ -48,18 +50,21 @@ it("keeps membership discovery errors recoverable", () => {
   expect(replace).not.toHaveBeenCalled();
 });
 
-it("offers a retry and hides cached project links when the project list fails", () => {
+it("offers a retry and hides project links when the project directory fails", async () => {
   const organization = { id: "org-1", name: "Acme", slug: "acme", createdAt: "2026-01-01", membership: { id: "m-1", role: "manager" } } as const;
   state.organizations = [organization];
   state.organization = organization;
-  state.projects = [{ id: "p-1", organizationId: organization.id, projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" }];
-  state.projectsError = "Workspace data is temporarily unavailable. Please try again.";
-  const { rerender } = render(<WorkspacePage />);
-  expect(screen.getByRole("alert").textContent).toBe(state.projectsError);
-  expect(screen.queryByRole("link", { name: /Operations/ })).toBeNull();
-  screen.getByRole("button", { name: "Retry projects" }).click();
-  expect(state.refresh).toHaveBeenCalledOnce();
-  state.projectsError = "";
-  rerender(<WorkspacePage />);
-  expect(screen.getByRole("link", { name: /Operations/ }).getAttribute("href")).toBe("/api/workspace/organizations/org-1/projects/p-1");
+  const project = { id: "p-1", organizationId: organization.id, projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" };
+  const request = vi.spyOn(authClient, "apiRequest").mockImplementation(async path => {
+    if (path.includes("projects?")) throw new Error("Unavailable");
+    throw new Error("Summary unavailable");
+  });
+  try {
+    render(<WorkspaceQueryProvider userId="manager"><WorkspacePage /></WorkspaceQueryProvider>);
+    expect(await screen.findByText("Could not load authorized projects.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Operations/ })).toBeNull();
+    request.mockResolvedValue({ data: [project], nextCursor: null });
+    fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
+    expect((await screen.findByRole("link", { name: /Operations/ })).getAttribute("href")).toBe("/api/workspace/organizations/org-1/projects/p-1");
+  } finally { request.mockRestore(); }
 });

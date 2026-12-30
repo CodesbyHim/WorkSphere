@@ -80,7 +80,7 @@ function MilestoneForm({ base, milestone, onSaved, onCancel }: {
 
   return <form className="space-y-3" onSubmit={submit} aria-label={milestone ? "Edit milestone" : "Create milestone"} noValidate>
     <fieldset className="space-y-3" disabled={isSubmitting}>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="workspace-milestone-fields">
         <label className="min-w-0">Milestone title
           <input className={workInput} required maxLength={200} {...register("title")}
             aria-invalid={Boolean(errors.title)} aria-describedby={errors.title ? `${id}-title` : undefined} />
@@ -115,7 +115,7 @@ export function ProjectMilestones({ base, role }: { base: string; role: Workspac
         <a className="workspace-milestone-link" aria-label={row.title} aria-describedby={`milestone-date-${row.id}`} href={`/api/workspace/${base}/milestones/${row.id}`}>
           <span className="workspace-project-symbol"><WorkspaceIcon name="flag" /></span>
           <span className="min-w-0"><strong>{row.title}</strong><span className="workspace-task-date" id={`milestone-date-${row.id}`}>
-            {row.dueOn ? <time dateTime={dueDate(row.dueOn)}>{dueDate(row.dueOn)}</time> : "No due date"}
+            {row.dueOn ? <time dateTime={row.dueOn.slice(0, 10)}>{dueDate(row.dueOn)}</time> : "No due date"}
           </span></span>
           <WorkspaceIcon name="arrow" size={16} />
         </a>
@@ -149,7 +149,7 @@ export function MilestonePage({ base, milestoneId, role }: { base: string; miles
     <section className={workPanel}>
       <h1 className="workspace-title [overflow-wrap:anywhere]">{milestone.title}</h1>
       <p className="workspace-task-date"><WorkspaceIcon name="calendar" size={16} />{milestone.dueOn
-        ? <>Due <time dateTime={dueDate(milestone.dueOn)}>{dueDate(milestone.dueOn)}</time></> : "No due date"}</p>
+        ? <>Due <time dateTime={milestone.dueOn.slice(0, 10)}>{dueDate(milestone.dueOn)}</time></> : "No due date"}</p>
       {query.isError && <div><Notice error>Could not refresh the milestone.</Notice><button className={workButton}
         onClick={() => void query.refetch()}>Retry milestone</button></div>}
       {saved && <Notice>Milestone saved.</Notice>}

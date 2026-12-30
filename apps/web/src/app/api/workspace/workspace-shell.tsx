@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, auth, type User } from "@/lib/auth-client";
 import { BrandLockup } from "../../brand";
 import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspace-context";
-import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
+import { invalidateWorkspaceQueries, invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
 import { WorkspaceAvatar, WorkspaceIcon, type WorkspaceIconName } from "./workspace-primitives";
@@ -92,7 +92,7 @@ function VerifiedWorkspace({ userId, onUnauthorized, children }: {
 }
 
 function WorkspaceFrame({ user, children, error, logout }: { user: User; children: ReactNode; error: string; logout: () => void }) {
-  const { organizations, organization, loading, error: discoveryError, selectOrganization, refresh, reconcile } = useWorkspace();
+  const { organizations, organization, projects, loading, error: discoveryError, selectOrganization, refresh, reconcile } = useWorkspace();
   const pathname = usePathname();
   const router = useRouter();
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -120,6 +120,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const groups: { label: string; links: { href: string; label: string; icon: WorkspaceIconName }[] }[] = [
     { label: "Work", links: [
       { href: base, label: "Workspace", icon: "home" },
+      ...(role === "member" && !switching ? [{ href: `${organizationPath}/my-tasks`, label: "My tasks", icon: "check" }] as const : []),
       ...(role && !switching ? [
         { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects", icon: "projects" },
         { href: `${organizationPath}/teams`, label: "Teams", icon: "people" },
@@ -174,7 +175,7 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
         <WorkspaceIcon name="chevron" size={15} />
       </label>
       <div className="workspace-account">
-        {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
+        {organization?.membership && <NotificationInbox projects={projects} key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
         <WorkspaceAccount user={user} role={label} accountPath={accountPath} logout={logout} onNavigate={allowNavigation} />
       </div>
       {error && <p role="alert" className="basis-full text-sm text-red-700">{error}</p>}
@@ -270,8 +271,12 @@ function AccessReconciliation({ organizationId, reconcile }: { organizationId: s
   const session = useWorkspaceQuerySession();
   useLiveHint(useCallback(hint => {
     if (!organizationId || hint.organizationId !== organizationId) return;
+    const dashboardKey = [...workspaceKeys.organization(session, organizationId), "dashboard"];
+    if (hint.type === "tasks.changed") void invalidateWorkspaceQueries(client, dashboardKey);
     if (hint.type === "reconcile") reconcile();
     if (hint.type === "access.changed") {
+      void client.resetQueries({ queryKey: dashboardKey });
+      void client.resetQueries({ queryKey: workspaceKeys.projects(session, organizationId) });
       void withdrawAuditQueries(client, session, organizationId);
       const queryKey = [...workspaceKeys.administration(session, organizationId), "projects"];
       void client.cancelQueries({ queryKey }).then(() => client.resetQueries({ queryKey }));
