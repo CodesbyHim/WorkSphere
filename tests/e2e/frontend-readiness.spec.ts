@@ -29,14 +29,14 @@ async function expectRegionLoaded(page: import("@playwright/test").Page, name: s
 }
 
 test("workspace navigation, task detail, administration and notifications work at representative sizes", async ({ page }, testInfo) => {
-  await login(page);
   const dashboardRequests: string[] = [];
   const recordDashboard = (request: import("@playwright/test").Request) => {
     const path = new URL(request.url()).pathname;
     if (request.method() === "GET" && path.startsWith("/api/v1/organizations/")) dashboardRequests.push(path);
   };
   page.on("request", recordDashboard);
-  await page.goto("/api/workspace");
+  await login(page);
+  await expect(page).toHaveURL(/\/api\/workspace$/);
   const navigation = page.getByRole("navigation", { name: "Main navigation" });
   await expect(navigation).toBeVisible();
   await expect(page.getByRole("link", { name: /Fixture cobalt project/ })).toBeVisible();

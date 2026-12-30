@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
-test("registers through Mailpit and signs in normally", async ({ page }, testInfo) => {
+test("registers through Mailpit, onboards, and changes the account password", async ({ page, browser, baseURL }, testInfo) => {
   const inbox = process.env.E2E_MAILPIT_HTTP_URL;
   const password = process.env.E2E_PASSWORD;
   if (!inbox || !password) throw new Error("Disposable registration fixtures are required.");
@@ -73,4 +73,32 @@ test("registers through Mailpit and signs in normally", async ({ page }, testInf
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
   await expect(page.getByRole("progressbar", { name: "Getting started progress" })).toHaveAttribute("value", "1");
+
+  const otherSession = await browser.newPage({ baseURL });
+  try {
+    await otherSession.goto("/login");
+    await otherSession.getByLabel("Email", { exact: true }).fill(email);
+    await otherSession.getByLabel("Password", { exact: true }).fill(password);
+    await otherSession.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(otherSession.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
+
+    await page.goto("/api/workspace/account");
+    const replacement = randomUUID();
+    await page.getByLabel("Current password", { exact: true }).fill(password);
+    await page.getByLabel("New password", { exact: true }).fill(replacement);
+    await page.getByLabel("Confirm new password", { exact: true }).fill(replacement);
+    await page.getByRole("button", { name: "Change password", exact: true }).click();
+    await expect(page).toHaveURL(/\/login(?:\?|$)/);
+    expect((await otherSession.request.get("/api/v1/auth/me")).status()).toBe(401);
+
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Email or password is incorrect." })).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill(replacement);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
+  } finally {
+    await otherSession.close();
+  }
 });

@@ -33,6 +33,7 @@ test("organization roles get distinct workspaces and switching follows the activ
   await expect(page.getByRole("link", { name: "Organization management", exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.getByRole("link", { name: /Fixture cobalt project/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Delivery overview" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("manager-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath("manager-mobile.png") });
@@ -44,20 +45,27 @@ test("organization roles get distinct workspaces and switching follows the activ
   await login(page, "assigned@example.test");
   await page.goto("/api/workspace");
   await expect(page.getByRole("link", { name: /Fixture cobalt project/ })).toBeVisible();
+  const assignmentTitle = "Assigned workspace task";
   const assigned = page.getByRole("region", { name: "Assigned tasks" });
-  await expect(assigned.getByRole("link", { name: "Assigned task", exact: true })).toBeVisible();
+  await expect(assigned.getByRole("link", { name: assignmentTitle, exact: true })).toBeVisible();
   await assigned.getByRole("combobox", { name: "Status", exact: true }).selectOption("DONE");
   await expect(assigned.getByText("No assigned tasks match these filters.")).toBeVisible();
   await assigned.getByRole("combobox", { name: "Status", exact: true }).selectOption("");
   await assigned.getByLabel("Search by title").fill("Assigned");
-  await expect(assigned.getByRole("link", { name: "Assigned task", exact: true })).toBeVisible();
+  await expect(assigned.getByRole("link", { name: assignmentTitle, exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("member-mobile.png") });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: testInfo.outputPath("member-desktop.png") });
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "My tasks" }).click();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-  await page.getByRole("link", { name: "Assigned task", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Assigned task", exact: true })).toBeVisible();
+  const assignment = page.getByRole("link", { name: assignmentTitle, exact: true });
+  await expect(assignment).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("my-tasks-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await assignment.click();
+  await expect(page.getByRole("heading", { name: assignmentTitle, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Edit task" }).click();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Status", exact: true }).selectOption("IN_PROGRESS");
@@ -67,7 +75,7 @@ test("organization roles get distinct workspaces and switching follows the activ
   await page.getByRole("link", { name: /Fixture cobalt project/ }).click();
   await page.getByRole("region", { name: "Tasks", exact: true }).locator("summary").click();
   await expect(page.getByLabel("Filter tasks by assignee")).toHaveValue(/.+/);
-  await expect(page.getByRole("link", { name: "Assigned task", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: assignmentTitle, exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
   await logout(page);
 
