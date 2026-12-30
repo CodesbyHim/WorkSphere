@@ -6,6 +6,8 @@ production evidence.
 Use `compose.yaml` unchanged for local development. Use `compose.production.yaml`
 **alone** for staging and production. Do not combine the two Compose files.
 
+The upgraded workspace release is pending merge and Azure verification. See the [deployment strategy](deployment-strategy.md#azure-release-after-merge) for the release handoff and VM deallocation guidance.
+
 ## Resources and isolation
 
 Initial sizing estimates for a small team (not measured capacity):

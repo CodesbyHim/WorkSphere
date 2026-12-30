@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 684" role="img" aria-labelledby="title desc">
+  <title id="title">WorkSphere system architecture</title>
+  <desc id="desc">The browser uses Next.js for pages and same-origin API traffic. Express authorizes requests and stores business data and the outbox in PostgreSQL. Schedulers and dispatchers use PostgreSQL, and Redis and BullMQ deliver jobs to workers. Workers persist outcomes and call internal FastAPI or optional providers. Redis live hints return through Express and Next.js as server-sent events.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#217358"/>
+    </marker>
+    <marker id="reverse" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M10 0 L0 5 L10 10 Z" fill="#217358"/>
+    </marker>
+    <style>
+      text { font-family: 'Segoe UI', Arial, sans-serif; fill: #103429 }
+      .heading { font-size: 29px; font-weight: 700 }
+      .title { font-size: 20px; font-weight: 700 }
+      .sub { font-size: 16px; fill: #34594d }
+      .label { font-size: 15px; font-weight: 600; fill: #235a47 }
+      .box { fill: #fff; stroke: #94b9a7; stroke-width: 1.5 }
+      .store { fill: #e1f1e9; stroke: #71a68d }
+      .edge { fill: none; stroke: #217358; stroke-width: 2; }
+      .async { stroke-dasharray: 7 5 }
+    </style>
+  </defs>
+  <rect width="960" height="684" rx="24" fill="#f5faf7"/>
+  <text class="heading" x="26" y="44">WorkSphere architecture</text>
+  <text class="sub" x="27" y="70">Local Docker Compose or Azure VM with HTTPS ingress</text>
+  <rect x="205" y="97" width="726" height="423" rx="18" fill="#edf6f0" stroke="#abccbb"/>
+  <text class="label" x="225" y="120">Application and private infrastructure</text>
+
+  <g>
+    <rect class="box" x="26" y="148" width="130" height="84" rx="12"/>
+    <text class="title" x="42" y="180">Browser</text>
+    <text class="sub" x="42" y="206">Workspace</text>
+    <rect class="box" x="229" y="148" width="170" height="84" rx="12"/>
+    <text class="title" x="245" y="179">Next.js</text>
+    <text class="sub" x="245" y="205">UI and API proxy</text>
+    <rect class="box" x="485" y="148" width="203" height="84" rx="12"/>
+    <text class="title" x="501" y="176">Express API</text>
+    <text class="sub" x="501" y="199">TypeScript · Prisma</text>
+    <text class="sub" x="501" y="219">Session, role and scope</text>
+    <rect class="box store" x="746" y="148" width="164" height="84" rx="12"/>
+    <text class="title" x="762" y="179">PostgreSQL</text>
+    <text class="sub" x="762" y="202">Records, audit,</text>
+    <text class="sub" x="762" y="222">jobs and outbox</text>
+    <path class="edge both" d="M162 177 H223" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+    <path class="edge both" d="M405 177 H479" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+    <path class="edge both" d="M694 177 H740" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M479 207 H405" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M223 207 H162" marker-end="url(#arrow)"/>
+    <text class="label" x="178" y="225">SSE</text>
+    <text class="label" x="427" y="225">SSE</text>
+  </g>
+
+  <g>
+    <rect class="box" x="746" y="282" width="164" height="79" rx="12"/>
+    <text class="title" x="760" y="312">Schedulers</text>
+    <text class="sub" x="760" y="337">Reminders, metrics</text>
+    <rect class="box" x="746" y="422" width="164" height="76" rx="12"/>
+    <text class="title" x="762" y="452">Dispatchers</text>
+    <text class="sub" x="762" y="477">Lease durable work</text>
+    <rect class="box store" x="485" y="282" width="203" height="79" rx="12"/>
+    <text class="title" x="501" y="312">Redis + BullMQ</text>
+    <text class="sub" x="501" y="337">Queues and live hints</text>
+    <rect class="box" x="485" y="422" width="203" height="76" rx="12"/>
+    <text class="title" x="501" y="452">Workers</text>
+    <text class="sub" x="501" y="477">Recheck and persist</text>
+    <rect class="box" x="229" y="422" width="170" height="76" rx="12"/>
+    <text class="title" x="245" y="452">FastAPI</text>
+    <text class="sub" x="245" y="477">Python metrics</text>
+    <path class="edge async" d="M815 277 V238" marker-end="url(#arrow)"/>
+    <path class="edge async both" d="M915 451 H920 V195 H915" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M740 478 H716 V320 H694" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M556 367 V416" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M606 416 V367" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M556 276 V238" marker-end="url(#arrow)"/>
+    <text class="label" x="569" y="264">Live hints</text>
+    <text class="label" x="500" y="396">Jobs</text>
+    <text class="label" x="616" y="396">Hints</text>
+    <path class="edge both" d="M479 451 H405" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+    <path class="edge async both" d="M694 434 H703 V196 H740" marker-start="url(#reverse)" marker-end="url(#arrow)"/>
+  </g>
+
+  <g>
+    <text class="label" x="26" y="560">Optional integrations</text>
+    <rect class="box" x="228" y="553" width="213" height="65" rx="12"/>
+    <text class="title" x="244" y="580">Private object store</text>
+    <text class="sub" x="244" y="603">S3-compatible / RustFS</text>
+    <rect class="box" x="485" y="553" width="203" height="65" rx="12"/>
+    <text class="title" x="501" y="580">Email delivery</text>
+    <text class="sub" x="501" y="603">Resend · Mailpit locally</text>
+    <path class="edge async" d="M586 504 V547" marker-end="url(#arrow)"/>
+    <path class="edge async" d="M510 504 V532 H387 V547" marker-end="url(#arrow)"/>
+    <path class="edge" d="M479 235 H444 V438 C458 438 458 464 444 464 V547" marker-end="url(#arrow)"/>
+    <path class="edge" d="M26 652 H66" marker-end="url(#arrow)"/>
+    <text class="sub" x="78" y="657">Request or data access</text>
+    <path class="edge async" d="M287 652 H327" marker-end="url(#arrow)"/>
+    <text class="sub" x="339" y="657">Background work or live event</text>
+  </g>
+</svg>

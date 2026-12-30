@@ -2,7 +2,7 @@
 
 ## Run the browser suite
 
-The Playwright suite exercises the production Next.js build against real Express, FastAPI, PostgreSQL, Redis, and dedicated workers. Use Node 24.15.0, npm 11.12.1, Python 3.11 with the [analytics dependencies](../README.md#run-analytics-locally) installed, and Docker Engine. The runner starts FastAPI for the browser suite. Leave loopback ports 3400 (web), 4400 (API), 8000 (FastAPI), 55434 (PostgreSQL) and 55381 (Redis) free, or set `E2E_POSTGRES_PORT` and/or `E2E_REDIS_PORT` to available ports. Defaults remain 55434 and 55381 for existing local setups and hosted CI. Values must be decimal ports from 1 through 65535, distinct from each other and the web/API/analytics ports. Set `PYTHON` to the interpreter that has the analytics dependencies.
+The Playwright suite exercises the production Next.js build against real Express, FastAPI, PostgreSQL, Redis, and dedicated workers. Use Node 24.15.0, npm 11.12.1, Python 3.11 with the [analytics dependencies](local-development.md#run-analytics-locally) installed, and Docker Engine. The runner starts FastAPI for the browser suite. Leave loopback ports 3400 (web), 4400 (API), 8000 (FastAPI), 55434 (PostgreSQL) and 55381 (Redis) free, or set `E2E_POSTGRES_PORT` and/or `E2E_REDIS_PORT` to available ports. Defaults remain 55434 and 55381 for existing local setups and hosted CI. Values must be decimal ports from 1 through 65535, distinct from each other and the web/API/analytics ports. Set `PYTHON` to the interpreter that has the analytics dependencies.
 
 ```powershell
 npm.cmd ci
@@ -51,7 +51,9 @@ The journey captures workspace, project, milestone, task, administration, and ac
 
 On 2026-12-29, the workspace redesign passed all 34 core Playwright journeys in installed Edge with disposable PostgreSQL and Redis. An earlier run exposed two regressions from removing the account email from the header and a Windows worker exit in the two-tab session test. The email was restored, and all three journeys passed on rerun. After the final narrow-header CSS adjustment, `node tests/e2e/run.mjs --e2e-files=frontend-readiness.spec.ts,teams.spec.ts` passed all three focused journeys. The frontend suite passed 214 tests. Frontend lint, type checking, production build, browser test type checking, and `git diff --check` passed.
 
-For public experience verification, pass a unique name such as `--e2e-output=public-experience-review`. The runner places the Playwright output and last-run state under that new directory in `test-results/` and rejects an existing name. The public journey expects registration to be disabled. Run `--registration --password-recovery --account-email-verification` to check all three opt-in account lifecycle journeys on one disposable Mailpit stack. See the [public experience report](public-experience.md).
+For public experience verification, pass a unique name such as `--e2e-output=public-experience-review`. The runner places the Playwright output and last-run state under that new directory in `test-results/` and rejects an existing name. The public journey expects registration to be disabled. Run `--registration --password-recovery --account-email-verification` to check all three opt-in account lifecycle journeys on one disposable Mailpit stack. See the [product gallery](public-experience.md).
+
+The final integrated local review recorded passing evidence for 38 distinct core browser journeys, 5 opt-in browser journeys and 450 default database cases across full and focused runs. The opt-ins covered two Mailpit/RustFS integration journeys and three identity journeys. Windows process exits interrupted full browser reruns. A focused RustFS pass covered the attachment-worker case interrupted in the full database run. These results establish local coverage across runs. Clean uninterrupted verification and required remote CI are pending.
 
 ## Historical verification
 
