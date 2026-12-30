@@ -20,6 +20,7 @@ import { MilestonePicker, ProjectTasks, canManageWork, workInput, workLink } fro
 import { ProjectMilestones } from "./project-milestones";
 import { priorities, statuses, useProjectWorkKey, useProjectWorkLive, useWorkReference, type Task } from "./project-work-queries";
 import { isAccessError } from "./workspace-query";
+import { WorkspaceBadge, WorkspaceIcon, workLabel } from "./workspace-primitives";
 
 export { Notice } from "./workspace-notice";
 export type { Task } from "./project-work-queries";
@@ -67,16 +68,25 @@ export function AnalyticsPanel({ organizationId, projectId, role }: { organizati
   if(loading&&!data)return <Notice>Loading analytics…</Notice>;
   if(error)return <Notice error>{error}</Notice>;
   const result=data?.result;
-  return <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8" aria-label="Project analytics">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Analytics</h2>{data?.freshness&&<p className="mt-1 text-sm text-stone-600">Snapshot {data.freshness.snapshotDate}{data.freshness.stale?" · stale":""}{data.freshness.computedAt?` · computed ${new Date(data.freshness.computedAt).toLocaleString()}`:""}</p>}</div>{(role==="owner"||role==="manager")&&<button type="button" disabled={busy} onClick={()=>void requestRefresh()} className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white disabled:opacity-60">{busy?"Requesting…":"Refresh analytics"}</button>}</div>
+  return <section className="workspace-surface space-y-4" aria-label="Project analytics">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="workspace-section-title">Analytics</h2>{data?.freshness&&<p className="mt-1 text-sm text-stone-600">Snapshot {data.freshness.snapshotDate}{data.freshness.stale?" · stale":""}{data.freshness.computedAt?` · computed ${new Date(data.freshness.computedAt).toLocaleString()}`:""}</p>}</div>{(role==="owner"||role==="manager")&&<button type="button" disabled={busy} onClick={()=>void requestRefresh()} className="workspace-header-button disabled:opacity-60">{busy?"Requesting…":"Refresh analytics"}</button>}</div>
     {data?.job&&(data.job.state==="pending"||data.job.state==="leased"||data.job.state==="dispatched")&&<Notice>Analytics refresh is {data.job.state}.</Notice>}
     {data?.job?.state==="failed"&&<Notice error>Analytics refresh failed{data.job.errorCode?`: ${data.job.errorCode}`:""}. It can be retried by a daily or later authorized refresh.</Notice>}
     {!result&&<Notice>No completed analytics result is available yet.</Notice>}
-    {result&&<div className="mt-5 grid gap-4 md:grid-cols-2">
-      <article className="rounded-xl border border-stone-200 p-4"><h3 className="font-semibold">Project health</h3><p className="mt-2 text-2xl">{result.health.completionPercentage===null?"Unavailable":`${result.health.completionPercentage.toFixed(1)}%`}</p><p className="text-sm text-stone-600">{result.health.overdueIncomplete} overdue incomplete of {result.health.taskCount} tasks</p><ul className="mt-3 text-sm">{Object.entries(result.health.statusDistribution).map(([status,count])=><li key={status}>{status.replaceAll("_"," ")}: {count}</li>)}</ul></article>
-      <article className="rounded-xl border border-stone-200 p-4"><h3 className="font-semibold">Workload</h3>{result.workload.byAssignee.length?<ul className="mt-2 text-sm">{result.workload.byAssignee.map(row=><li key={row.assigneeId}>{row.assigneeId}: {row.open} open · {row.overdue} overdue</li>)}</ul>:<p className="mt-2 text-sm">No assigned open tasks.</p>}<p className="mt-2 text-sm">Unassigned: {result.workload.unassigned.open} open · {result.workload.unassigned.overdue} overdue</p></article>
-      <article className="rounded-xl border border-stone-200 p-4"><h3 className="font-semibold">Cycle time</h3><p className="mt-2 text-sm">Sample size: {result.cycleTime.count}</p><p>Mean: {result.cycleTime.meanSeconds===null?"Unavailable":`${Math.round(result.cycleTime.meanSeconds/86400*10)/10} days`}</p><p>Median: {result.cycleTime.medianSeconds===null?"Unavailable":`${Math.round(result.cycleTime.medianSeconds/86400*10)/10} days`}</p><p className="mt-2 text-sm text-stone-600">{result.cycleTime.missingHistoryCount} completed tasks excluded due to missing history</p></article>
-      <article className="rounded-xl border border-stone-200 p-4"><h3 className="font-semibold">Delivery performance</h3><p className="mt-2">{result.delivery.completedCount} completed</p><p>{result.delivery.onTimeCount} on-time · {result.delivery.lateCount} late · {result.delivery.withoutDueDateCount} no due date</p><p className="mt-2 text-sm text-stone-600">On-time: {result.delivery.onTimeRate===null?"Unavailable":`${(result.delivery.onTimeRate*100).toFixed(1)}%`} · Late: {result.delivery.lateRate===null?"Unavailable":`${(result.delivery.lateRate*100).toFixed(1)}%`}</p></article>
+    {result&&<div className="workspace-analytics-grid">
+      <article><h3>Project health</h3><p className="workspace-analytics-value">{result.health.completionPercentage===null?"Unavailable":`${result.health.completionPercentage.toFixed(1)}%`}</p>
+        {result.health.completionPercentage !== null && <progress className="workspace-progress workspace-analytics-progress" aria-label="Task completion" value={result.health.completionPercentage} max={100} />}
+        <p className="text-sm text-stone-600">{result.health.overdueIncomplete} overdue incomplete of {result.health.taskCount} tasks</p>
+        <ul className="workspace-distribution" aria-label="Task status distribution">{Object.entries(result.health.statusDistribution).map(([status,count])=><li key={status}>
+          <span>{workLabel(status)}</span>
+          <span className="workspace-distribution-track" aria-hidden="true"><span style={{ width: `${result.health.taskCount ? count / result.health.taskCount * 100 : 0}%` }} /></span>
+          <strong>{count}</strong>
+        </li>)}</ul>
+      </article>
+      <article><h3>Workload</h3><p className="mt-2 text-sm">Unassigned: {result.workload.unassigned.open} open · {result.workload.unassigned.overdue} overdue</p>
+        {result.workload.byAssignee.length?<ul className="mt-2 space-y-2 text-sm">{result.workload.byAssignee.map(row=><li key={row.assigneeId}><span translate="no" className="block text-xs text-stone-600">{row.assigneeId}</span>{row.open} open · {row.overdue} overdue</li>)}</ul>:<p className="mt-2 text-sm">No assigned open tasks.</p>}</article>
+      <article><h3>Cycle time</h3><p className="mt-2 text-sm">Sample size: {result.cycleTime.count}</p><p>Mean: {result.cycleTime.meanSeconds===null?"Unavailable":`${Math.round(result.cycleTime.meanSeconds/86400*10)/10} days`}</p><p>Median: {result.cycleTime.medianSeconds===null?"Unavailable":`${Math.round(result.cycleTime.medianSeconds/86400*10)/10} days`}</p><p className="mt-2 text-sm text-stone-600">{result.cycleTime.missingHistoryCount} completed tasks excluded due to missing history</p></article>
+      <article><h3>Delivery performance</h3><p className="mt-2">{result.delivery.completedCount} completed</p><p>{result.delivery.onTimeCount} on-time · {result.delivery.lateCount} late · {result.delivery.withoutDueDateCount} no due date</p><p className="mt-2 text-sm text-stone-600">On-time: {result.delivery.onTimeRate===null?"Unavailable":`${(result.delivery.onTimeRate*100).toFixed(1)}%`} · Late: {result.delivery.lateRate===null?"Unavailable":`${(result.delivery.lateRate*100).toFixed(1)}%`}</p></article>
     </div>}
   </section>;
 }
@@ -90,13 +100,15 @@ export function OrganizationOverview({ organizationId }: { organizationId: strin
   if (!organization) return <Notice>Loading organization…</Notice>;
   const { role } = organization.membership;
   return <div className="workspace-page-stack">
-    <section className="workspace-hero">
-      <p className="workspace-hero-context">Organization overview</p>
-      <h1>{organization.name}</h1>
-      <p className="flex flex-wrap gap-x-4"><span translate="no">{organization.slug}</span><span>Created <time dateTime={organization.createdAt}>{date(organization.createdAt)}</time></span></p>
+    <section className="workspace-page-header">
+      <div>
+        <p className="workspace-hero-context">Project directory</p>
+        <h1>{organization.name}</h1>
+        <p className="flex flex-wrap gap-x-4"><span translate="no">{organization.slug}</span><span>Created <time dateTime={organization.createdAt}>{date(organization.createdAt)}</time></span></p>
+      </div>
     </section>
     <ProjectDirectory organizationId={organizationId} projects={projectList.data ?? []} title="Projects"
-      description="Only projects granted to your active membership are shown."
+      description="Only projects granted to your active membership are shown." accessLabel={role === "auditor" ? "Read only" : undefined}
       loading={projectList.isPending} error={projectList.error ? humanError(projectList.error) : undefined}
       onRetry={() => { void projectList.refetch(); }}
       actions={role === "owner" ? <Link className="workspace-primary-action" href={`/api/workspace/organizations/${organizationId}/projects/new`}>New project</Link> : null} />
@@ -127,17 +139,27 @@ function ScopedProjectPage({ base, organizationId, projectId, role, membershipId
     ? <div><Notice error>{humanError(projectQuery.error)}</Notice><button onClick={() => void projectQuery.refetch()}>Retry project</button></div>
     : <Notice>Loading project…</Notice>;
   return <div className="workspace-page-stack min-w-0">
-    <a className={workLink} href={`/api/workspace/organizations/${organizationId}`}>← Back to organization</a>
-    <section className="workspace-hero">
-      <p className="workspace-hero-context" translate="no">{project.projectKey}</p>
-      <h1>{project.title}</h1>
-      {(role === "owner" || role === "auditor") && <a className="workspace-header-button mt-4 inline-flex items-center" href={`${base}/audit`}>Project audit history</a>}
-    </section>
+    <header className="workspace-project-header">
+      <a className={`${workLink} text-sm`} href={`/api/workspace/organizations/${organizationId}`}>← Back to organization</a>
+      <div className="workspace-page-header">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2"><span className="workspace-hero-context" translate="no">{project.projectKey}</span>
+            {role === "auditor" && <WorkspaceBadge tone="info">Read only</WorkspaceBadge>}</div>
+          <h1>{project.title}</h1>
+        </div>
+      </div>
+      <nav className="workspace-section-links" aria-label="Project sections">
+        <a href="#project-tasks">Tasks</a><a href="#project-milestones">Milestones</a><a href="#project-analytics">Analytics</a>
+        {role === "owner" && <a href="#project-access">Project access</a>}
+        <a href="#project-workflows">Workflow rules</a>
+        {(role === "owner" || role === "auditor") && <a href={`${base}/audit`}>Project audit history</a>}
+      </nav>
+    </header>
     <ProjectTasks base={base} role={role} membershipId={membershipId} />
     <ProjectMilestones base={base} role={role} />
-    <AnalyticsPanel organizationId={organizationId} projectId={projectId} role={role} />
+    <div id="project-analytics"><AnalyticsPanel organizationId={organizationId} projectId={projectId} role={role} /></div>
     {role === "owner" && <ProjectAccess base={base} reload={() => { void projectQuery.refetch(); }} />}
-    <WorkflowRules organizationId={organizationId} projectId={projectId} role={role} />
+    <div id="project-workflows"><WorkflowRules organizationId={organizationId} projectId={projectId} role={role} /></div>
   </div>;
 }
 
@@ -167,12 +189,12 @@ export function NewProjectPage({ organizationId }: { organizationId: string }) {
   return <FormCard title="Create project" back={`/api/workspace/organizations/${organizationId}`} error={error}>
     <form onSubmit={submit} className="space-y-4">
       <label className="block">Project key
-        <input required value={key} onChange={e => setKey(e.target.value)} maxLength={40} placeholder="OPS" className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2"/>
+        <input required name="projectKey" value={key} onChange={e => setKey(e.target.value)} maxLength={40} placeholder="e.g. OPS" className={workInput}/>
       </label>
       <label className="block">Title
-        <input required value={title} onChange={e => setTitle(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2"/>
+        <input required name="title" value={title} onChange={e => setTitle(e.target.value)} maxLength={200} className={workInput}/>
       </label>
-      <button disabled={busy} className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white disabled:opacity-60">{busy ? "Creating…" : "Create project"}</button>
+      <button disabled={busy} className="workspace-primary-action disabled:opacity-60">{busy ? "Creating…" : "Create project"}</button>
     </form>
   </FormCard>;
 }
@@ -246,20 +268,28 @@ function ScopedNewTaskPage({ base, parentId, role }: { base: string; parentId?: 
           maxLength={10000} rows={4} className={workInput} /></label>
         <div className="grid gap-4 sm:grid-cols-2">
           <label>Status<select aria-label="Status" value={status} onChange={e => setStatus(e.target.value)} className={workInput}>
-            {statuses.map(value => <option key={value}>{value}</option>)}
+            {statuses.map(value => <option key={value} value={value}>{workLabel(value)}</option>)}
           </select></label>
           <label>Priority<select aria-label="Priority" value={priority} onChange={e => setPriority(e.target.value)} className={workInput}>
-            {priorities.map(value => <option key={value}>{value}</option>)}
+            {priorities.map(value => <option key={value} value={value}>{workLabel(value)}</option>)}
           </select></label>
           <label>Due date<input type="date" className={workInput} value={dueOn} onChange={e => setDueOn(e.target.value)} /></label>
           <MilestonePicker base={base} value={milestoneId} onChange={setMilestoneId} />
         </div>
         <AssigneePicker base={base} value={assigneeId} name={assigneeName} onDenied={loseAccess}
           onChange={(id, name) => { setAssigneeId(id); setAssigneeName(name); }} />
-        <button disabled={busy} className="rounded-lg bg-teal-800 px-4 py-2 font-medium text-white disabled:opacity-60">{busy ? "Creating…" : `Create ${label}`}</button>
+        <button disabled={busy} className="workspace-primary-action disabled:opacity-60"><WorkspaceIcon name="plus" />{busy ? "Creating…" : `Create ${label}`}</button>
       </fieldset>
     </form>
   </FormCard>;
 }
 
-function FormCard({ title, back, error, children }: { title: string; back: string; error: string; children: ReactNode }) { return <div className="mx-auto max-w-2xl space-y-6"><Link className="text-sm font-medium text-teal-800 underline" href={back}>← Back</Link><section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8"><h1 className="text-2xl font-semibold">{title}</h1>{error && <div className="mt-4"><Notice error>{error}</Notice></div>}<div className="mt-6">{children}</div></section></div>; }
+function FormCard({ title, back, error, children }: { title: string; back: string; error: string; children: ReactNode }) {
+  return <div className="max-w-2xl space-y-4">
+    <Link className={`${workLink} text-sm`} href={back}>← Back</Link>
+    <section className="workspace-surface space-y-4"><h1 className="workspace-title">{title}</h1>
+      {error && <Notice error>{error}</Notice>}
+      {children}
+    </section>
+  </div>;
+}

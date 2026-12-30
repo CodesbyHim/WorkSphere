@@ -67,7 +67,7 @@ it("shows owner navigation and project data returned for the active organization
     ? page([acme]) : page([{ id: "project-1", organizationId: "org-1", projectKey: "OPS", title: "Operations", createdAt: "2026-01-01" }]));
   render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
   expect(await screen.findByText("Organization administration")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Create a project" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "New project" })).toBeTruthy();
   expect(await screen.findByText("Organization management")).toBeTruthy();
   expect(screen.getByText("Projects")).toBeTruthy();
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("organizations/org-1/projects?limit=100", "GET", undefined,
@@ -82,22 +82,23 @@ it("keeps the mobile navigation collapsed until requested and exposes its expand
   const toggle = await screen.findByRole("button", { name: "Open main navigation" });
   const navigation = screen.getByRole("navigation", { name: "Main navigation", hidden: true });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(navigation.className).toContain("hidden");
+  expect(navigation.getAttribute("data-open")).toBe("false");
   fireEvent.click(toggle);
   expect(screen.getByRole("button", { name: "Close main navigation" }).getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("navigation", { name: "Main navigation" }).className).toContain("block");
+  expect(navigation.getAttribute("data-open")).toBe("true");
 });
 
 it.each([
   ["manager", "Project manager workspace", "Authorized projects"],
-  ["member", "My work", "Assigned work"],
+  ["member", "My work", "Your projects"],
   ["auditor", "Auditor workspace", "Read-only projects"],
-] as const)("shows the %s role workspace and its permitted entry points", async (role, heading, action) => {
+] as const)("shows the %s role workspace and its permitted entry points", async (role, heading, directory) => {
   const organization = { ...acme, membership: { ...acme.membership, role } };
   apiRequest.mockImplementation(async (path: string) => path.startsWith("organizations?") ? page([organization]) : page());
   render(<WorkspaceShell user={user}><WorkspacePage /></WorkspaceShell>);
   expect(await screen.findByText(heading)).toBeTruthy();
-  expect(screen.getAllByRole("link", { name: action }).length).toBeGreaterThan(0);
+  expect(screen.getByRole("region", { name: directory })).toBeTruthy();
+  expect(screen.getByRole("navigation", { name: `${role} workspace actions` })).toBeTruthy();
   if (role === "auditor") {
     expect(screen.queryByRole("link", { name: "Organization audit history" })).toBeNull();
     expect(screen.getAllByText(/read-only/i).length).toBeGreaterThan(0);
@@ -247,7 +248,8 @@ it("clears and cancels an in-flight read at logout before the server responds", 
     await new Promise(() => {});
   });
   render(<WorkspaceShell user={user}><CaptureClient /></WorkspaceShell>);
-  const button = await screen.findByRole("button", { name: "Sign out" });
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  const button = screen.getByRole("button", { name: "Sign out" });
   await waitFor(() => expect(signal).toBeDefined());
   fireEvent.click(button);
   expect(signal.aborted).toBe(true);

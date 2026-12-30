@@ -10,6 +10,7 @@ import { organizationRouteId, WorkspaceProvider, useWorkspace } from "./workspac
 import { invalidateTeamQueries, useWorkspaceQuerySession, WorkspaceQueryProvider, workspaceKeys, withdrawAuditQueries } from "./workspace-query";
 import { LiveEvents, useLiveHint } from "./live-events";
 import { NotificationInbox } from "./notification-inbox";
+import { WorkspaceAvatar, WorkspaceIcon, type WorkspaceIconName } from "./workspace-primitives";
 
 export function WorkspaceShell({ user, children }: { user: User; children: ReactNode }) {
   return <WorkspaceSession key={user.id} user={user}>{children}</WorkspaceSession>;
@@ -96,8 +97,12 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const router = useRouter();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const navigation = useRef<HTMLElement>(null);
   const [switching, startSwitch] = useTransition();
   useEffect(() => setNavigationOpen(false), [pathname]);
+  useEffect(() => {
+    if (navigationOpen) navigation.current?.querySelector("a")?.focus();
+  }, [navigationOpen]);
   const organizationId = organization?.id ?? "";
   const lastOrganization = useRef("");
   useLayoutEffect(() => {
@@ -112,27 +117,27 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
   const routeAccessLost = routeOrganizationId && !loading &&
     !organizations.some(item => item.id === routeOrganizationId);
   const organizationPath = `${base}/organizations/${organizationId}`;
-  const groups = [
+  const groups: { label: string; links: { href: string; label: string; icon: WorkspaceIconName }[] }[] = [
     { label: "Work", links: [
-      { href: base, label: "Workspace" },
+      { href: base, label: "Workspace", icon: "home" },
       ...(role && !switching ? [
-        { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects" },
-        { href: `${organizationPath}/teams`, label: "Teams" },
-      ] : []),
+        { href: organizationPath, label: role === "owner" ? "Projects" : "Authorized projects", icon: "projects" },
+        { href: `${organizationPath}/teams`, label: "Teams", icon: "people" },
+      ] as const : []),
     ] },
     { label: "Administration", links: [
       ...(role === "owner" && !switching ? [
-        { href: `${organizationPath}/project-administration`, label: "Project administration" },
-        { href: `${organizationPath}/settings`, label: "Organization management" },
-        { href: `${organizationPath}/members`, label: "Members" },
-        { href: `${organizationPath}/invitations`, label: "Invitations" },
-        { href: `${organizationPath}/audit`, label: "Audit history" },
-      ] : []),
-      ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration" }] : []),
+        { href: `${organizationPath}/project-administration`, label: "Project administration", icon: "settings" },
+        { href: `${organizationPath}/settings`, label: "Organization management", icon: "building" },
+        { href: `${organizationPath}/members`, label: "Members", icon: "people" },
+        { href: `${organizationPath}/invitations`, label: "Invitations", icon: "mail" },
+        { href: `${organizationPath}/audit`, label: "Audit history", icon: "history" },
+      ] as const : []),
+      ...(user.platformAdmin ? [{ href: `${base}/platform`, label: "Platform administration", icon: "shield" }] as const : []),
     ] },
     { label: "Account", links: [
-      { href: accountPath, label: "Account settings" },
-      { href: creationPath, label: "Create an organization" },
+      { href: accountPath, label: "Account settings", icon: "user" },
+      { href: creationPath, label: "Create an organization", icon: "plus" },
     ] },
   ];
   function allowNavigation() {
@@ -152,8 +157,28 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
     {discoveryError && <button type="button" onClick={refresh} className="rounded-lg border border-stone-300 px-4 py-2">Try again</button>}
   </div>;
   const workspaceKey = pathname === creationPath || pathname === accountPath ? pathname : loading ? lastOrganization.current : organizationId;
-  return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="workspace-frame min-h-dvh md:grid">
+  return <LiveEvents organizationId={organizationId} membershipId={organization?.membership?.id ?? ""} onAccess={refresh}><AccessReconciliation organizationId={organizationId} reconcile={reconcile} /><div key={workspaceKey} className="workspace-frame">
     <a href="#workspace-main" className="workspace-skip-link">Skip to main content</a>
+    <header className="workspace-header">
+      <button ref={menuButton} type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
+        aria-label={navigationOpen ? "Close main navigation" : "Open main navigation"}
+        onClick={() => setNavigationOpen(value => !value)} className="workspace-icon-button workspace-menu-button">
+        <WorkspaceIcon name={navigationOpen ? "close" : "menu"} size={21} />
+      </button>
+      <label className="workspace-select-label">
+        <span className="workspace-org-symbol"><WorkspaceIcon name="building" size={17} /></span>
+        <select name="organization" aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching}>
+          {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
+          {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
+        </select>
+        <WorkspaceIcon name="chevron" size={15} />
+      </label>
+      <div className="workspace-account">
+        {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
+        <WorkspaceAccount user={user} role={label} accountPath={accountPath} logout={logout} onNavigate={allowNavigation} />
+      </div>
+      {error && <p role="alert" className="basis-full text-sm text-red-700">{error}</p>}
+    </header>
     <aside className="workspace-rail" onKeyDown={event => {
       if (navigationOpen && event.key === "Escape") {
         event.preventDefault();
@@ -161,23 +186,17 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
         menuButton.current?.focus();
       }
     }}>
-      <div className="flex items-center justify-between gap-3">
-        <BrandLockup href={base} onNavigate={event => {
+      <div className="workspace-rail-brand">
+        <BrandLockup href={base} variant="light" onNavigate={event => {
           if (pathname !== base && !allowNavigation()) event.preventDefault();
           else setNavigationOpen(false);
         }} />
-        <button ref={menuButton} type="button" aria-controls="workspace-main-navigation" aria-expanded={navigationOpen}
-          aria-label={navigationOpen ? "Close main navigation" : "Open main navigation"}
-          onClick={() => setNavigationOpen(value => !value)}
-          className="workspace-menu-button md:hidden">
-          {navigationOpen ? "Close" : "Menu"}
-        </button>
       </div>
-      <nav id="workspace-main-navigation" aria-label="Main navigation"
-        className={`workspace-navigation ${navigationOpen ? "block" : "hidden"} md:block`}>
+      <nav ref={navigation} id="workspace-main-navigation" aria-label="Main navigation"
+        className="workspace-navigation" data-open={navigationOpen}>
         {groups.filter(group => group.links.length).map(group => <div key={group.label} className="workspace-nav-group">
           <p>{group.label}</p>
-          <ul>{group.links.map(({ href, label }) => {
+          <ul>{group.links.map(({ href, label, icon }) => {
             const current = pathname === href;
             const inSection = href === organizationPath
               ? pathname?.startsWith(`${href}/projects/`)
@@ -187,32 +206,63 @@ function WorkspaceFrame({ user, children, error, logout }: { user: User; childre
               onNavigate={event => {
                 if (pathname !== href && !allowNavigation()) event.preventDefault();
                 else setNavigationOpen(false);
-              }} className="workspace-nav-link">{label}</Link></li>;
+              }} className="workspace-nav-link"><WorkspaceIcon name={icon} />{label}</Link></li>;
           })}</ul>
         </div>)}
       </nav>
     </aside>
-    <div className="min-w-0">
-      <header className="workspace-header">
-        <label className="workspace-select-label">Organization
-          <select name="organization" aria-label="Current organization" value={organization?.id ?? ""} onChange={(event) => switchOrganization(event.target.value)} disabled={!organizations.length || switching}>
-            {!organization && <option value="">{loading ? "Loading organizations…" : discoveryError ? "Organizations unavailable" : organizations.length ? "Select an organization" : "No organizations"}</option>}
-            {organizations.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.membership?.role ?? "unavailable"}</option>)}
-          </select>
-        </label>
-        <div className="workspace-account">
-          <div className="workspace-profile">
-            <p className="flex flex-wrap items-baseline gap-x-2"><span className="font-semibold">{user.displayName}</span><span className="text-xs text-stone-600">{label}</span></p>
-            <p className="text-sm text-stone-600" translate="no">{user.normalizedEmail}</p>
-          </div>
-          {organization?.membership && <NotificationInbox key={`${user.id}:${organization.id}`} organizationId={organization.id} />}
-          <button type="button" onClick={logout} className="workspace-header-button">Sign out</button>
-        </div>
-        {error && <p role="alert" className="basis-full text-sm text-red-700">{error}</p>}
-      </header>
-      <main id="workspace-main" tabIndex={-1} className="workspace-main">{main}</main>
-    </div>
+    <main id="workspace-main" tabIndex={-1} className="workspace-main">{main}</main>
   </div></LiveEvents>;
+}
+
+function WorkspaceAccount({ user, role, accountPath, logout, onNavigate }: {
+  user: User; role: string; accountPath: string; logout: () => void; onNavigate: () => boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pathname = usePathname();
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
+  return <div ref={container} className="workspace-account-menu" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }} onKeyDown={event => {
+    if (open && event.key === "Escape") {
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    }
+  }}>
+    <button type="button" ref={trigger} aria-label="Account menu" aria-expanded={open} aria-controls="workspace-account-actions"
+      className="workspace-icon-button workspace-account-trigger" onClick={() => setOpen(value => !value)}>
+      <WorkspaceAvatar name={user.displayName} />
+      <span className="workspace-account-name">{user.displayName}</span>
+      <WorkspaceIcon name="chevron" size={14} />
+    </button>
+    <div id="workspace-account-actions" hidden={!open} className="workspace-account-popover">
+      <div className="workspace-account-identity">
+        <WorkspaceAvatar name={user.displayName} />
+        <div><p className="font-semibold">{user.displayName}</p><p translate="no">{user.normalizedEmail}</p><p>{role}</p></div>
+      </div>
+      <Link className="workspace-popover-action" href={accountPath} onNavigate={event => {
+        if (pathname !== accountPath && !onNavigate()) event.preventDefault();
+        else {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}><WorkspaceIcon name="user" />Account settings</Link>
+      <button type="button" className="workspace-popover-action" onClick={() => { setOpen(false); logout(); }}>
+        <WorkspaceIcon name="logout" />Sign out
+      </button>
+    </div>
+  </div>;
 }
 
 function AccessReconciliation({ organizationId, reconcile }: { organizationId: string; reconcile: () => void }) {

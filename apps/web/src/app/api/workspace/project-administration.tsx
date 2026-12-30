@@ -9,6 +9,7 @@ import { isAccessError, useWorkspaceQuerySession, workspaceKeys } from "./worksp
 import { TeamPages, useTeamPages } from "./team-pages";
 import { useWorkspace } from "./workspace-context";
 import type { OrganizationDetail } from "./organization-queries";
+import { WorkspaceBadge, WorkspaceIcon } from "./workspace-primitives";
 
 type Project = { id: string; title: string; archivedAt: string | null; hasActiveGrant: boolean };
 type Page = { data: Project[]; nextCursor: string | null };
@@ -49,17 +50,25 @@ function Directory({ organization }: { organization: OrganizationDetail }) {
   const heading = useRef<HTMLHeadingElement>(null);
   if (isAccessError(query.error)) return <p role="alert">Project administration is no longer available.</p>;
   return <section className={`${adminPanel} space-y-5`}>
-    <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">Project administration</h1>
-    <p>Review projects in {organization.name}. Project content requires an explicit personal access grant.</p>
-    <button type="button" className={adminButton} onClick={() => void query.refetch()}>Refresh projects</button>
+    <header className="workspace-page-header">
+      <div className="min-w-0"><h1 ref={heading} tabIndex={-1}>Project administration</h1>
+        <p>Review projects in {organization.name}. Project content requires an explicit personal access grant.</p>
+      </div>
+      <button type="button" className={adminButton} onClick={() => void query.refetch()}>Refresh projects</button>
+    </header>
     {message && <p role="status">{message}</p>}
     <TeamPages pages={pages} query={query} title="administrative projects" searchLabel="Find projects by name" empty="No projects in this organization.">{rows =>
-      <ul className="space-y-3">{rows.map(project => <li key={project.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 p-4">
-        <div className="min-w-0 break-words"><h2 className="font-semibold">{project.title}</h2>
-          <p>{project.archivedAt ? "Archived" : "Active"} / {project.hasActiveGrant ? "Personal access granted" : "No personal access"}</p></div>
+      <ul className="workspace-admin-list">{rows.map(project => <li key={project.id}>
+        <div className="workspace-row-identity min-w-0"><span className="workspace-project-symbol"><WorkspaceIcon name="projects" /></span>
+          <div className="min-w-0"><h2 className="font-bold">{project.title}</h2>
+            <div className="mt-1 flex flex-wrap gap-1.5"><WorkspaceBadge tone={project.archivedAt ? "neutral" : "active"}>{project.archivedAt ? "Archived" : "Active"}</WorkspaceBadge>
+              <WorkspaceBadge tone={project.hasActiveGrant ? "success" : "neutral"}>{project.hasActiveGrant ? "Personal access granted" : "No personal access"}</WorkspaceBadge>
+            </div>
+          </div>
+        </div>
         {!project.archivedAt && (project.hasActiveGrant
-          ? <Link className={adminButton} href={`/api/workspace/organizations/${organization.id}/projects/${project.id}`}>Open project</Link>
-          : <button type="button" className={`${adminButton} max-w-full [overflow-wrap:anywhere]`} onClick={event => { setMessage(""); setAction({ project, trigger: event.currentTarget }); }}>Grant myself access to {project.title}</button>)}
+          ? <Link className="workspace-text-button" href={`/api/workspace/organizations/${organization.id}/projects/${project.id}`}>Open project<WorkspaceIcon name="arrow" size={16} /></Link>
+          : <button type="button" className={adminButton} aria-label={`Grant myself access to ${project.title}`} onClick={event => { setMessage(""); setAction({ project, trigger: event.currentTarget }); }}>Grant myself access</button>)}
       </li>)}</ul>
     }</TeamPages>
     {action && <RecoveryConfirmation project={action.project} trigger={action.trigger} fallback={() => heading.current?.focus()}
@@ -105,7 +114,7 @@ function RecoveryConfirmation({ project, trigger, fallback, close, confirm }: {
     return () => { modal?.close(); if (trigger.isConnected) trigger.focus(); else restore.current(); };
   }, [trigger]);
   return <dialog ref={dialog} aria-labelledby="recovery-title" aria-describedby="recovery-description"
-    className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-stone-300 bg-white p-6 shadow-lg backdrop:bg-stone-900/50"
+    className="workspace-dialog"
     onCancel={event => { event.preventDefault(); if (!pending.current) close(); }}>
     <h2 id="recovery-title" className="text-xl font-semibold">Grant yourself project access?</h2>
     <p id="recovery-description" className="mt-3 break-words">This grants your current organization membership access to {project.title}, including its project content.</p>

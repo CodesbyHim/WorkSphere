@@ -13,7 +13,7 @@ afterEach(() => cleanup());
 it("lets a project owner create and disable a rule through the API", async () => {
   apiRequest.mockImplementation((_path: string, method?: string, body?: { enabled?: boolean }) => method === "POST" ? Promise.resolve({ rule }) : method === "PATCH" ? Promise.resolve({ rule: { ...rule, enabled: body?.enabled } }) : Promise.resolve({ data: [rule], nextCursor: null }));
   render(<WorkflowRules organizationId={org} projectId={project} role="owner" />);
-  await screen.findByText(/TODO → IN PROGRESS/);
+  await screen.findByText(/To do → In progress/);
   fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(`organizations/${org}/projects/${project}/workflow-rules`, "POST", { fromStatus: "TODO", toStatus: "IN_PROGRESS", recipientPolicy: "assignee", enabled: true }));
   fireEvent.click(screen.getByRole("button", { name: "Disable rule" }));
@@ -23,7 +23,7 @@ it("lets a project owner create and disable a rule through the API", async () =>
 it("hides management from readers and rejects identical transitions", async () => {
   apiRequest.mockResolvedValue({ data: [rule], nextCursor: null });
   const view = render(<WorkflowRules organizationId={org} projectId={project} role="auditor" />);
-  await screen.findByText(/TODO → IN PROGRESS/);
+  await screen.findByText(/To do → In progress/);
   expect(screen.queryByRole("button", { name: "Create rule" })).toBeNull();
   view.unmount();
   render(<WorkflowRules organizationId={org} projectId={project} role="manager" />);

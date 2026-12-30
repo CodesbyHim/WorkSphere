@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceAvatar, WorkspaceBadge } from "./workspace-primitives";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -16,7 +18,7 @@ const grantSchema = z.object({ membershipId: z.uuid("Select a member.") });
 export function ProjectAccess({ base, reload }: { base: string; reload: () => void }) {
   const [open, setOpen] = useState(false);
   return <section id="project-access" aria-label="Project access" className={adminPanel}>
-    <h2 className="text-xl font-semibold">Project access</h2>
+    <h2 className="workspace-section-title">Project access</h2>
     <button type="button" className={adminButton + " mt-3"} aria-expanded={open}
       onClick={() => setOpen(!open)}>{open ? "Close access settings" : "Manage project access"}</button>
     {open && <AccessDirectory base={base} reload={reload} />}
@@ -95,10 +97,12 @@ function AccessDirectory({ base, reload }: { base: string; reload: () => void })
         empty="No current grants.">{rows =>
         <ul className="divide-y divide-stone-200">{rows.map(row => <li key={row.memberId}
           className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div className="min-w-0 break-words"><strong>{row.member.user.displayName}</strong>
-            <p className="text-sm">{row.member.role} · {row.member.user.enabled ? "Enabled" : "Disabled"} · Granted {new Date(row.grantedAt).toLocaleString()}</p>
+          <div className="workspace-row-identity min-w-0"><WorkspaceAvatar name={row.member.user.displayName} /><div className="min-w-0"><strong>{row.member.user.displayName}</strong>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm"><span className="capitalize">{row.member.role}</span><WorkspaceBadge tone={row.member.user.enabled ? "success" : "neutral"}>{row.member.user.enabled ? "Enabled" : "Disabled"}</WorkspaceBadge>
+              <time dateTime={row.grantedAt}>Granted {new Date(row.grantedAt).toLocaleString()}</time></div>
           </div>
-          <button className={adminButton} disabled={busy} aria-label={"Revoke access for " + row.member.user.displayName}
+          </div>
+          <button className="workspace-text-button workspace-danger disabled:opacity-50" disabled={busy} aria-label={"Revoke access for " + row.member.user.displayName}
             onClick={() => setReview(row)}>Revoke access</button>
         </li>)}</ul>}
       </TeamPages>
@@ -115,12 +119,12 @@ function Confirmation({ grant, busy, cancel, confirm }: { grant: Grant; busy: bo
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} aria-labelledby="revoke-heading" onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}
-    className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-xl p-6 backdrop:bg-black/40">
+    className="workspace-dialog space-y-4">
     <h3 id="revoke-heading" className="break-words text-lg font-semibold">Revoke project access for {grant.member.user.displayName}?</h3>
     <p>This clears open task assignments in this project. Organization membership, teams and other projects are unchanged.</p>
     <div className="flex flex-wrap gap-3">
       <button className={adminButton} disabled={busy} onClick={cancel}>Cancel</button>
-      <button className="rounded-lg bg-red-800 px-4 py-2 text-white" disabled={busy} onClick={confirm}>Confirm revocation</button>
+      <button className="workspace-destructive-action disabled:opacity-50" disabled={busy} onClick={confirm}>Confirm revocation</button>
     </div>
   </dialog>;
 }

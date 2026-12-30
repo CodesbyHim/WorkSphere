@@ -6,11 +6,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, auth, getSessionGeneration, type AccountProfile } from "@/lib/auth-client";
 import { useWorkspaceQuerySession, workspaceKeys } from "../workspace-query";
+import { WorkspaceAvatar, WorkspaceBadge, WorkspaceIcon } from "../workspace-primitives";
 
-const panel = "space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8";
-const input = "mt-1 block w-full max-w-md rounded-lg border border-stone-400 px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700";
-const button = "rounded-lg bg-teal-800 px-4 py-2 font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60";
-const secondary = "rounded-lg border border-stone-300 px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-60";
+const panel = "workspace-surface space-y-4";
+const input = "workspace-input";
+const button = "workspace-primary-action disabled:opacity-60";
+const secondary = "workspace-header-button disabled:opacity-60";
 const passwordLengthValid = (value: string) => value.length <= 256 && Array.from(value).length >= 15 && Array.from(value).length <= 128;
 
 function errorMessage(error: unknown, fallback: string, passwordProof = false) {
@@ -53,16 +54,21 @@ function ProfileForm({ account, onSave }: { account: AccountProfile; onSave: (na
   }
 
   return <section className={panel} aria-labelledby="account-profile-heading">
-    <h2 id="account-profile-heading" className="text-xl font-semibold">Profile</h2>
+    <div className="workspace-account-profile">
+      <WorkspaceAvatar name={account.displayName} />
+      <div className="min-w-0"><h2 id="account-profile-heading" className="workspace-section-title">Profile</h2>
+        <p className="font-medium [overflow-wrap:anywhere]">{account.displayName}</p>
+      </div>
+    </div>
     <form method="post" onSubmit={submit} className="space-y-4">
       <label className="block font-medium">Display name
-        <input className={input} value={displayName} onChange={event => {
+        <input className={input} name="displayName" value={displayName} onChange={event => {
           setDraft(event.target.value); setSaved(false); setError("");
         }} ref={nameInput} disabled={busy} autoComplete="name" aria-invalid={Boolean(error) || undefined}
           aria-describedby={error ? "account-profile-error" : undefined} />
       </label>
       <label className="block font-medium">Primary email
-        <input className={`${input} bg-stone-50`} value={account.normalizedEmail} readOnly type="email" autoComplete="username" />
+        <input className={input} name="email" value={account.normalizedEmail} readOnly type="email" autoComplete="username" />
       </label>
       <div className="flex flex-wrap gap-3">
         <button className={button} disabled={busy || draft === null || displayName === account.displayName}>{busy ? "Saving…" : "Save changes"}</button>
@@ -105,8 +111,10 @@ function VerificationForm({ account }: { account: AccountProfile }) {
   }
 
   return <section className={panel} aria-labelledby="account-verification-heading">
-    <h2 id="account-verification-heading" className="text-xl font-semibold">Email verification</h2>
-    <p className="font-medium">{account.emailVerifiedAt ? "Verified" : "Unverified"}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="account-verification-heading" className="workspace-section-title">Email verification</h2>
+      <WorkspaceBadge tone={account.emailVerifiedAt ? "success" : "warning"}>{account.emailVerifiedAt ? "Verified" : "Unverified"}</WorkspaceBadge>
+    </div>
     {account.emailVerifiedAt ? <p className="text-stone-700">Your primary email address has been verified.</p>
       : account.canRequestEmailVerification ? <>
         <p className="text-stone-700">Confirm your password to request a verification link for your primary email.</p>
@@ -157,7 +165,7 @@ function PasswordForm() {
   }
 
   return <section className={panel} aria-labelledby="account-password-heading">
-    <h2 id="account-password-heading" className="text-xl font-semibold">Change password</h2>
+    <h2 id="account-password-heading" className="workspace-section-title">Change password</h2>
     <p className="text-stone-700">Changing your password signs you out of all sessions. Sign in again with your new password.</p>
     <form method="post" onSubmit={submit} className="space-y-4">
       <label className="block font-medium">Current password
@@ -185,9 +193,10 @@ export function AccountSettings() {
   const queryKey = [...workspaceKeys.session(session), "account"];
   const { data: account, isPending, refetch } = useQuery({ queryKey, queryFn: ({ signal }) => auth.account(signal), staleTime: 0 });
 
-  return <div className="max-w-3xl space-y-6">
-    <h1 className="text-2xl font-semibold">Account settings</h1>
-    {account ? <>
+  return <div className="workspace-page-stack">
+    <header className="workspace-page-header"><div><h1>Account settings</h1><p>Manage your profile, sign-in details, and recovery options.</p></div></header>
+    {account ? <div className="workspace-account-grid">
+      <div className="workspace-page-stack">
       <ProfileForm account={account} onSave={async displayName => {
         const updated = await auth.updateAccount(displayName);
         await client.cancelQueries({ queryKey, exact: true });
@@ -196,13 +205,14 @@ export function AccountSettings() {
         router.refresh();
       }} />
       <VerificationForm account={account} />
-      <PasswordForm />
       <section className={panel} aria-labelledby="account-recovery-heading">
-        <h2 id="account-recovery-heading" className="text-xl font-semibold">Account recovery</h2>
-        {account.selfServiceRecoveryAvailable ? <p className="text-stone-700">You can reset a forgotten password using your verified email. <Link href="/forgot-password" className="font-medium text-teal-800 underline">Reset password</Link></p>
+        <h2 id="account-recovery-heading" className="workspace-section-title flex items-center gap-2"><WorkspaceIcon name="shield" />Account recovery</h2>
+        {account.selfServiceRecoveryAvailable ? <p className="text-stone-700">You can reset a forgotten password using your verified email. <Link href="/forgot-password" className="workspace-text-link">Reset password</Link></p>
           : <p className="text-stone-700">Self-service password recovery is unavailable for this account. If you lose access, contact your WorkSphere support contact or the administrator who set up your account. They can guide you through identity verification.</p>}
       </section>
-    </> : isPending ? <p role="status">Loading account settings…</p>
+      </div>
+      <PasswordForm />
+    </div> : isPending ? <p role="status">Loading account settings…</p>
       : <div className={panel}><p role="alert">Could not load account settings.</p><button type="button" className={secondary} onClick={() => void refetch()}>Try again</button></div>}
   </div>;
 }

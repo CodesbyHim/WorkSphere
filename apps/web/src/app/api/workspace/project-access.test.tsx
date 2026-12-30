@@ -30,7 +30,8 @@ it("shows account availability, validates selection and hides access controls on
     }]);
   });
   open();
-  await screen.findByText(/auditor · Disabled/);
+  expect(await screen.findByText("auditor", { exact: true })).toBeTruthy();
+  expect(screen.getByText("Disabled", { exact: true })).toBeTruthy();
   const grant = await screen.findByRole("button", { name: "Grant project access" });
   fireEvent.click(grant);
   await screen.findByText("Select a member.");

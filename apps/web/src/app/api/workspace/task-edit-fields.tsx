@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { MilestonePicker } from "./project-task-collections";
+import { MilestonePicker, workInput } from "./project-task-collections";
 import { AssigneePicker } from "./project-people";
 import { priorities, statuses, type Task } from "./project-work-queries";
+import { workLabel } from "./workspace-primitives";
 
 const fields = {
   title: "Title",
@@ -19,8 +20,8 @@ const fieldNames = Object.keys(fields) as Field[];
 export type TaskValues = Record<Field, string> & { assigneeName: string };
 export type EditMode = "all" | "status";
 
-const input = "mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2";
-export const taskAction = "rounded-lg border border-stone-300 px-4 py-2 font-medium disabled:opacity-60";
+const input = workInput;
+export const taskAction = "workspace-header-button disabled:opacity-60";
 
 export function taskValues(task: Task): TaskValues {
   return {
@@ -53,7 +54,7 @@ export function TaskEditFields({ values, onChange, base, mode }: {
   const set = (field: Field, value: string) => onChange({ ...values, [field]: value });
   const select = (field: "status" | "priority", options: string[]) => <label className="block">{fields[field]}
     <select aria-label={fields[field]} className={input} value={values[field]} onChange={(event) => set(field, event.target.value)}>
-      {options.map((option) => <option key={option} value={option}>{option.replaceAll("_", " ")}</option>)}
+      {options.map((option) => <option key={option} value={option}>{workLabel(option)}</option>)}
     </select>
   </label>;
   if (mode === "status") return select("status", statuses);
@@ -78,6 +79,7 @@ export function TaskEditFields({ values, onChange, base, mode }: {
 
 function display(values: TaskValues, field: Field) {
   if (field === "assigneeId") return values.assigneeId ? values.assigneeName || "Existing assignment" : "Unassigned";
+  if (field === "status" || field === "priority") return workLabel(values[field]);
   return values[field] || "Empty";
 }
 

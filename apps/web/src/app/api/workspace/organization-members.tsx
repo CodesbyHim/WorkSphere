@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceAvatar, WorkspaceBadge, WorkspaceTableCell } from "./workspace-primitives";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ApiError } from "@/lib/auth-client";
@@ -12,7 +14,7 @@ export function OrganizationMembers({ organizationId }: { organizationId: string
   const heading = useRef<HTMLHeadingElement>(null);
   const [status, setStatus] = useState("");
   return <section className={`${adminPanel} space-y-5`}>
-    <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold">Organization members</h1>
+    <h1 ref={heading} tabIndex={-1} className="workspace-title">Organization members</h1>
     {status && <p role="status" className="rounded-lg bg-teal-50 p-3 text-teal-900">{status}</p>}
     <OwnerAdministration organizationId={organizationId}>{organization => <MemberDirectory
       key={organization.id} organization={organization} heading={heading} reportStatus={setStatus} />}</OwnerAdministration>
@@ -87,28 +89,28 @@ function MemberDirectory({ organization, heading, reportStatus }: {
     </div>}
     {!members.isPending && !members.isError && !rows.length && <p role="status">{filters.search || filters.role
       ? "No members match these filters." : pages.length > 1 ? "No members on this page." : "There are no members to display."}</p>}
-    {!!rows.length && <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Membership directory">
-      <table className="w-full min-w-[38rem] text-left text-sm">
-        <thead className="border-b border-stone-200 bg-stone-50">
-          <tr>{["Name", "Email", "Role", "Joined", "Account", "Actions"].map(label => <th scope="col" key={label} className="p-3 font-semibold">{label}</th>)}</tr>
+    {!!rows.length && <div className="workspace-directory-table" role="region" aria-label="Membership directory">
+      <table role="table" className="workspace-data-table">
+        <thead role="rowgroup">
+          <tr role="row">{["Name", "Email", "Role", "Joined", "Account", "Actions"].map(label => <th scope="col" role="columnheader" key={label}>{label}</th>)}</tr>
         </thead>
-        <tbody>{rows.map(member => {
+        <tbody role="rowgroup">{rows.map(member => {
           const name = member.user.displayName;
           const self = member.id === organization.membership.id;
-          return <tr key={member.id} className="border-b border-stone-200">
-            <th scope="row" className="p-3 font-medium">{name}{self && <span className="block text-xs text-stone-600">You</span>}</th>
-            <td className="break-all p-3">{member.user.normalizedEmail}</td>
-            <td className="p-3 capitalize">{member.role}</td>
-            <td className="whitespace-nowrap p-3"><time dateTime={member.joinedAt}>{new Date(member.joinedAt).toLocaleDateString()}</time></td>
-            <td className="p-3">{member.enabled ? "Enabled" : "Disabled"}</td>
-            <td className="p-3"><div className="flex min-w-32 flex-wrap gap-2">
-              {!self && <button type="button" className={adminButton} aria-label={`Change role for ${name}`}
+          return <tr key={member.id} role="row">
+            <th scope="row" role="rowheader"><span className="workspace-row-identity"><WorkspaceAvatar name={name} /><span>{name}{self && <span className="block text-xs text-stone-600">You</span>}</span></span></th>
+            <WorkspaceTableCell label="Email"><span translate="no">{member.user.normalizedEmail}</span></WorkspaceTableCell>
+            <WorkspaceTableCell label="Role"><span className="capitalize">{member.role}</span></WorkspaceTableCell>
+            <WorkspaceTableCell label="Joined"><time dateTime={member.joinedAt}>{new Date(member.joinedAt).toLocaleDateString()}</time></WorkspaceTableCell>
+            <WorkspaceTableCell label="Account"><WorkspaceBadge tone={member.enabled ? "success" : "neutral"}>{member.enabled ? "Enabled" : "Disabled"}</WorkspaceBadge></WorkspaceTableCell>
+            <WorkspaceTableCell label="Actions" actions><div className="flex flex-wrap gap-1">
+              {!self && <button type="button" className="workspace-text-button" aria-label={`Change role for ${name}`}
                 onClick={event => begin("role", member, event.currentTarget)}>Change role</button>}
-              <button type="button" className={adminButton} aria-label={`Remove ${name}`}
+              <button type="button" className="workspace-text-button workspace-danger" aria-label={`Remove ${name}`}
                 onClick={event => begin("remove", member, event.currentTarget)}>Remove</button>
-              {!self && member.enabled && <button type="button" className={adminButton} aria-label={`Transfer ownership to ${name}`}
+              {!self && member.enabled && <button type="button" className="workspace-text-button" aria-label={`Transfer ownership to ${name}`}
                 onClick={event => begin("transfer", member, event.currentTarget)}>Transfer ownership</button>}
-            </div></td>
+            </div></WorkspaceTableCell>
           </tr>;
         })}</tbody>
       </table>

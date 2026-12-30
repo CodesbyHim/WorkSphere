@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceAvatar } from "./workspace-primitives";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -170,7 +172,7 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
   }
 
   return <section className={workPanel} aria-labelledby="comments-title">
-    <h2 id="comments-title" className="text-xl font-semibold">Comments</h2>
+    <h2 id="comments-title" className="workspace-section-title">Comments</h2>
     {denied ? <p role="alert">Comments are no longer available to you.</p> : <>
       {query.isPending && <p role="status">Loading comments…</p>}
       {query.isError && <div role="alert"><p>Could not load comments.</p><button className={workButton} onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>Retry comments</button></div>}
@@ -179,25 +181,28 @@ export function TaskComments({ organizationId, projectId, taskId, membership }: 
         const own = comment.author.memberId === membership?.id;
         const canEdit = canWrite && own && !comment.deletedAt;
         const canModerate = membership?.role === "owner" && !own && !comment.deletedAt;
-        return <li key={comment.id} className="min-w-0 space-y-2 py-4">
+        return <li key={comment.id} className="workspace-comment">
+          <WorkspaceAvatar name={comment.author.displayName ?? "Former member"} />
+          <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-baseline gap-x-2 text-sm"><strong className="[overflow-wrap:anywhere]">{comment.author.displayName ?? "Former member"}</strong>
             <time dateTime={comment.createdAt}>{new Date(comment.createdAt).toLocaleString()}</time>{comment.editedAt && !comment.deletedAt && <span>(edited)</span>}</div>
           {comment.deletedAt ? <p className="italic text-stone-600">Comment deleted.</p> : <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.body}</p>}
-          {canEdit && <div className="flex flex-wrap gap-2"><button className={workButton} disabled={busy || uncertain || Boolean(edit)} onClick={event => { returnFocus.current = event.currentTarget; setEdit({ baseline: comment, body: comment.body ?? "", latest: undefined, error: "" }); }}>Edit comment</button>
-            <button className={workButton} disabled={busy || uncertain} onClick={() => void remove(comment)}>Delete comment</button></div>}
-          {canModerate && <button className={workButton} disabled={busy || uncertain} onClick={event => { returnFocus.current = event.currentTarget; setModerating(comment); moderation.reset(); }}>Moderate comment</button>}
+          {canEdit && <div className="flex flex-wrap gap-1"><button className="workspace-text-button disabled:opacity-60" disabled={busy || uncertain || Boolean(edit)} onClick={event => { returnFocus.current = event.currentTarget; setEdit({ baseline: comment, body: comment.body ?? "", latest: undefined, error: "" }); }}>Edit comment</button>
+            <button className="workspace-text-button workspace-danger disabled:opacity-60" disabled={busy || uncertain} onClick={() => void remove(comment)}>Delete comment</button></div>}
+          {canModerate && <button className="workspace-text-button" disabled={busy || uncertain} onClick={event => { returnFocus.current = event.currentTarget; setModerating(comment); moderation.reset(); }}>Moderate comment</button>}
+          </div>
         </li>;
       })}</ol>
       {query.hasNextPage && <button className={workButton} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchingNextPage ? "Loading…" : "Load more comments"}</button>}
       {actionError && <p role="alert">{actionError}</p>}
       {uncertain && <button className={workButton} onClick={async () => { await reconcile(); setUncertain(false); }}>I reviewed the refreshed comments</button>}
-      {canWrite && <form className="space-y-2" onSubmit={composer.handleSubmit(create)}>
+      {canWrite && <form className="workspace-composer" onSubmit={composer.handleSubmit(create)}>
         <label htmlFor="new-comment" className="block font-medium">Add a comment</label>
         <textarea id="new-comment" className={workInput} rows={4} aria-invalid={Boolean(composer.formState.errors.body)}
           aria-describedby={composer.formState.errors.body ? "comment-count comment-error" : "comment-count"} {...composer.register("body")} />
         <p id="comment-count" className="text-sm text-stone-600">{count(composerBody ?? "")} / 5,000 characters</p>
         {composer.formState.errors.body && <p id="comment-error" role="alert">{composer.formState.errors.body.message}</p>}
-        <button className={workButton} disabled={busy || uncertain}>{busy ? "Posting…" : "Post comment"}</button>
+        <button className="workspace-primary-action disabled:opacity-60" disabled={busy || uncertain}>{busy ? "Posting…" : "Post comment"}</button>
       </form>}
       {edit && <div role="dialog" aria-modal="false" aria-labelledby="edit-comment-title" onKeyDown={dismissDialog} className="space-y-2 rounded-xl border border-stone-300 p-4">
         <h3 id="edit-comment-title" className="font-semibold">Edit comment</h3>

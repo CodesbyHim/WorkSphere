@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceIcon } from "./workspace-primitives";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, apiRequest, apiUpload } from "@/lib/auth-client";
@@ -101,16 +103,17 @@ export function TaskAttachments({ base, taskId, membership }: {
   }
 
   return <section className={workPanel} aria-labelledby="attachments-title">
-    <h2 id="attachments-title" className="text-xl font-semibold">Attachments</h2>
-    {canWrite && <div className="flex flex-wrap items-end gap-3">
-      <label className="min-w-0 flex-1 text-sm font-medium">Choose a file
+    <h2 id="attachments-title" className="workspace-section-title">Attachments</h2>
+    {canWrite && <div className="workspace-attachment-upload">
+      <label className="block min-w-0 text-sm font-medium">Choose a file
         <input ref={input} type="file" className={workInput} disabled={busy}
           accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.xlsx,.csv"
           onChange={event => void upload(event.currentTarget.files?.[0])} />
       </label>
-      {busy && <span role="status">{busyAction === "upload" ? "Uploading…" : busyAction === "download" ? "Preparing download…" : "Requesting deletion…"}</span>}
-      <p className="basis-full text-sm text-stone-600">PNG, JPEG, WebP, PDF, DOCX, XLSX, or CSV · up to 10 MiB. Upload progress is unavailable.</p>
+      <p className="text-sm text-stone-600">PNG, JPEG, WebP, PDF, DOCX, XLSX, or CSV · up to 10 MiB.</p>
+      {busyAction === "upload" && <progress className="workspace-progress workspace-analytics-progress" aria-label="Uploading attachment" />}
     </div>}
+    {busy && <span role="status">{busyAction === "upload" ? "Uploading…" : busyAction === "download" ? "Preparing download…" : "Requesting deletion…"}</span>}
     {notice && <p role="status" className="text-teal-800">{notice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {denied ? <p role="alert">Attachments are unavailable for your current project access.</p>
@@ -120,12 +123,13 @@ export function TaskAttachments({ base, taskId, membership }: {
           : !rows.length ? <p role="status">No attachments yet.</p>
             : <ul className="divide-y divide-stone-200">{rows.map(attachment => <li key={attachment.id}
               className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0"><p className="break-all font-medium">{attachment.filename}</p>
-                <p className="text-sm text-stone-600">{formatSize(attachment.sizeBytes)} · {attachment.contentType} · <time dateTime={attachment.createdAt}>{new Date(attachment.createdAt).toLocaleString()}</time></p></div>
-              <div className="flex gap-2"><button type="button" className={workButton} disabled={busy}
-                onClick={() => void download(attachment)}>Download {attachment.filename}</button>
-                {canWrite && <button type="button" className={workButton} disabled={busy}
-                  onClick={() => void remove(attachment)}>Delete {attachment.filename}</button>}</div>
+              <div className="flex min-w-0 items-start gap-2"><span className="workspace-project-symbol"><WorkspaceIcon name="paperclip" /></span>
+                <div className="min-w-0"><p className="break-words font-medium">{attachment.filename}</p>
+                  <p className="text-sm text-stone-600 [overflow-wrap:anywhere]">{formatSize(attachment.sizeBytes)} · {attachment.contentType} · <time dateTime={attachment.createdAt}>{new Date(attachment.createdAt).toLocaleString()}</time></p></div></div>
+              <div className="flex flex-wrap gap-2"><button type="button" className={workButton} disabled={busy}
+                aria-label={`Download ${attachment.filename}`} onClick={() => void download(attachment)}>Download</button>
+                {canWrite && <button type="button" className="workspace-text-button workspace-danger disabled:opacity-60" disabled={busy}
+                  aria-label={`Delete ${attachment.filename}`} onClick={() => void remove(attachment)}>Delete</button>}</div>
             </li>)}</ul>}
   </section>;
 }

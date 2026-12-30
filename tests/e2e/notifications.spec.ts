@@ -7,7 +7,7 @@ const project = `/api/workspace/organizations/${id(1)}/projects/${id(61)}`;
 const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1 });
 test.afterAll(async () => { await db.end(); });
 
-test("project rule produces one live inbox notification that can be read and dismissed", async ({ browser }) => {
+test("project rule produces one live inbox notification that can be read and dismissed", async ({ browser }, testInfo) => {
   const ownerContext = await browser.newContext();
   const recipientContext = await browser.newContext();
   try {
@@ -33,7 +33,7 @@ test("project rule produces one live inbox notification that can be read and dis
     await owner.goto(project);
     await expect(owner.getByRole("heading", { name: "Workflow rules" })).toBeVisible();
     await owner.getByRole("button", { name: "Create rule" }).click();
-    await expect(owner.getByText("TODO → IN PROGRESS")).toBeVisible();
+    await expect(owner.getByText("To do → In progress")).toBeVisible();
     await owner.goto(task);
     await owner.getByRole("button", { name: "Edit task" }).click();
     await owner.getByRole("combobox", { name: "Status", exact: true }).selectOption("IN_PROGRESS");
@@ -43,6 +43,14 @@ test("project rule produces one live inbox notification that can be read and dis
     await recipient.getByRole("button", { name: "Notifications (1 unread)" }).click();
     const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByRole("link", { name: "Task status changed" })).toHaveCount(1);
+    await recipient.screenshot({ path: testInfo.outputPath("inbox-desktop.png") });
+    await recipient.setViewportSize({ width: 320, height: 740 });
+    const bounds = await inbox.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(740);
+    await recipient.screenshot({ path: testInfo.outputPath("inbox-320.png") });
     await inbox.getByRole("button", { name: "Mark read" }).click();
     await expect(recipient.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
     await inbox.getByRole("button", { name: "Dismiss" }).click();
@@ -102,7 +110,7 @@ test("revoking a project grant clears an open task and inbox without deleting hi
     await owner.goto(project);
     await owner.getByLabel("New to status").selectOption("BLOCKED");
     await owner.getByRole("button", { name: "Create rule" }).click();
-    await expect(owner.getByText("TODO → BLOCKED")).toBeVisible();
+    await expect(owner.getByText("To do → Blocked")).toBeVisible();
     await recipient.goto(task);
     await expect(recipient.getByRole("heading", { name: "Revocation journey task" })).toBeVisible();
     await owner.goto(task);

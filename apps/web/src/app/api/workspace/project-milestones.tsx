@@ -10,6 +10,7 @@ import type { WorkspaceRole } from "./workspace-context";
 import { CollectionPages, WorkTaskList, canManageWork, dueDate, workButton, workInput, workLink, workPanel } from "./project-task-collections";
 import { useProjectWorkKey, useProjectWorkLive, useWorkCollection, useWorkReference, type Milestone } from "./project-work-queries";
 import { Notice } from "./workspace-notice";
+import { WorkspaceIcon } from "./workspace-primitives";
 import { reconcileWorkspaceQueries, invalidateWorkspaceQueries, isAccessError, useWorkspaceQuerySession } from "./workspace-query";
 
 const milestoneForm = z.object({
@@ -107,12 +108,17 @@ function MilestoneForm({ base, milestone, onSaved, onCancel }: {
 export function ProjectMilestones({ base, role }: { base: string; role: WorkspaceRole | null }) {
   const query = useWorkCollection<Milestone>(base, "milestones");
   const [saved, setSaved] = useState<Milestone>();
-  return <section className={workPanel} aria-label="Milestones">
-    <h2 className="text-xl font-semibold">Milestones</h2>
-    {query.rows.length > 0 && <ul className="grid gap-3 sm:grid-cols-2">
-      {query.rows.map(row => <li key={row.id} className="min-w-0 rounded-lg border border-stone-200 p-3">
-        <a className={workLink} href={`/api/workspace/${base}/milestones/${row.id}`}>{row.title}</a>
-        <p className="text-sm text-stone-600">{dueDate(row.dueOn)}</p>
+  return <section className={workPanel} aria-label="Milestones" id="project-milestones">
+    <h2 className="workspace-section-title">Milestones</h2>
+    {query.rows.length > 0 && <ul className="workspace-milestone-list">
+      {query.rows.map(row => <li key={row.id}>
+        <a className="workspace-milestone-link" aria-label={row.title} aria-describedby={`milestone-date-${row.id}`} href={`/api/workspace/${base}/milestones/${row.id}`}>
+          <span className="workspace-project-symbol"><WorkspaceIcon name="flag" /></span>
+          <span className="min-w-0"><strong>{row.title}</strong><span className="workspace-task-date" id={`milestone-date-${row.id}`}>
+            {row.dueOn ? <time dateTime={dueDate(row.dueOn)}>{dueDate(row.dueOn)}</time> : "No due date"}
+          </span></span>
+          <WorkspaceIcon name="arrow" size={16} />
+        </a>
       </li>)}
     </ul>}
     {query.isSuccess && !query.rows.length ? <Notice>No milestones yet.</Notice> : <CollectionPages query={query} label="milestones" />}
@@ -141,8 +147,9 @@ export function MilestonePage({ base, milestoneId, role }: { base: string; miles
   return <div className="space-y-6">
     <a className={workLink} href={`/api/workspace/${base}`}>← Back to project</a>
     <section className={workPanel}>
-      <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{milestone.title}</h1>
-      <p>Due date · {dueDate(milestone.dueOn)}</p>
+      <h1 className="workspace-title [overflow-wrap:anywhere]">{milestone.title}</h1>
+      <p className="workspace-task-date"><WorkspaceIcon name="calendar" size={16} />{milestone.dueOn
+        ? <>Due <time dateTime={dueDate(milestone.dueOn)}>{dueDate(milestone.dueOn)}</time></> : "No due date"}</p>
       {query.isError && <div><Notice error>Could not refresh the milestone.</Notice><button className={workButton}
         onClick={() => void query.refetch()}>Retry milestone</button></div>}
       {saved && <Notice>Milestone saved.</Notice>}

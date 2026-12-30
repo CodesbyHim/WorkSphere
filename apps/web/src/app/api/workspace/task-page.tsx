@@ -7,6 +7,7 @@ import type { OrganizationAccess } from "./workspace-context";
 import { Notice, type Task } from "./workspace-ui";
 import { TaskActivity } from "./task-activity";
 import { ConflictReview, TaskEditFields, taskAction, taskChanges, taskValues, type TaskValues } from "./task-edit-fields";
+import { WorkBadge, WorkspaceAvatar, WorkspaceIcon } from "./workspace-primitives";
 import { useLiveHint } from "./live-events";
 import { WorkTaskList, workLink } from "./project-task-collections";
 import { useProjectWorkKey, useProjectWorkLive, useWorkReference, type Milestone } from "./project-work-queries";
@@ -20,7 +21,7 @@ type Review = { kind: "conflict"; latest: Task | null } | { kind: "access"; caus
 
 const accessError = "This task is no longer available to you.";
 const unavailable = "Could not load the task. Try again.";
-const panel = "space-y-4 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8";
+const panel = "workspace-surface space-y-4";
 
 function editMode(membership: Membership, task: Task) {
   if (membership?.role === "owner" || membership?.role === "manager") return "all";
@@ -54,11 +55,20 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
   const [remoteVersion, setRemoteVersion] = useState<number | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const taskRef = useRef<Task | null>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const editForm = useRef<HTMLFormElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
 
   const changes = draft ? taskChanges(draft.baseline, draft.values) : {};
   const dirty = draft !== null && (review !== null || Object.keys(changes).length > 0 ||
     draft.values.title !== draft.baseline.title);
   const mode = task && !writeDenied ? editMode(membership, task) : null;
+  const showEditor = Boolean(draft && !review && mode);
+  const showConflict = review?.kind === "conflict";
+  useEffect(() => {
+    if (showEditor) editForm.current?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")?.focus();
+    if (showConflict) reviewHeading.current?.focus();
+  }, [showEditor, showConflict]);
   draftRef.current = draft;
   taskRef.current = task;
   useLiveHint(useCallback(hint => {
@@ -205,6 +215,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
       setRemoteVersion(null);
       setSuccess(true);
       void reconcileWorkspaceQueries(client, [...projectKey, "tasks"]);
+      requestAnimationFrame(() => editTrigger.current?.focus());
     } catch (cause) {
       if (!active.current) return;
       if (cause instanceof ApiError && cause.status === 409 && cause.code === "CONFLICT") {
@@ -229,6 +240,7 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
     setDraft(null);
     setReview(null);
     setError("");
+    requestAnimationFrame(() => editTrigger.current?.focus());
   }
 
   if (ended) return null;
@@ -240,31 +252,26 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
   </section>;
   if (!task) return <Notice>Loading task…</Notice>;
 
+  const assignee = task.assignee?.member.user.displayName;
   return <div className="workspace-page-stack">
-    <a className="text-sm font-medium text-teal-800 underline" href={`/api/workspace/${base}`}>← Back to project</a>
-    <section className={panel}>
-      <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]">{task.title}</h1>
-      <p className="whitespace-pre-wrap text-stone-700 [overflow-wrap:anywhere]">{task.description || "No description provided."}</p>
-      <dl className="grid grid-cols-2 gap-4 border-y border-stone-200 py-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-3 [&_dt]:font-semibold [&_dd]:mt-0.5">
-        <div><dt>Status</dt><dd>{task.status}</dd></div>
-        <div><dt>Priority</dt><dd>{task.priority}</dd></div>
-        <div><dt>Version</dt><dd>{task.version}</dd></div>
-        <div><dt>Due date</dt><dd>{task.dueOn?.slice(0, 10) ?? "No due date"}</dd></div>
-        <div><dt>Assignee</dt><dd>{task.assigneeId ? task.assignee?.member.user.displayName ?? "Existing assignment" : "Unassigned"}</dd></div>
-        <TaskReferences base={base} task={task} />
-      </dl>
-      {success && <Notice>Task saved.</Notice>}
-      {remoteVersion !== null && draft && <Notice error>A newer task version ({remoteVersion}) is available. Your draft still uses version {draft.baseline.version}; saving it may require conflict review.</Notice>}
-      {error && <Notice error>{error}</Notice>}
-      {!draft && mode && <button className={taskAction} onClick={() => {
-        setDraft({ baseline: task, values: taskValues(task) });
-        setError("");
-        setSuccess(false);
-      }}>Edit task</button>}
-    </section>
+    <header className="workspace-project-header">
+      <a className={`${workLink} text-sm`} href={`/api/workspace/${base}`}>← Back to project</a>
+      <div className="workspace-page-header">
+        <h1 className="min-w-0">{task.title}</h1>
+        {!draft && mode && <button type="button" ref={editTrigger} className="workspace-primary-action" onClick={() => {
+          setDraft({ baseline: task, values: taskValues(task) });
+          setError("");
+          setSuccess(false);
+        }}>Edit task</button>}
+      </div>
+    </header>
+
+    {success && <Notice>Task saved.</Notice>}
+    {remoteVersion !== null && draft && <Notice error>A newer task version ({remoteVersion}) is available. Your draft still uses version {draft.baseline.version}; saving it may require conflict review.</Notice>}
+    {error && <Notice error>{error}</Notice>}
 
     {draft && review?.kind === "conflict" && <section className={panel} aria-labelledby="conflict-title">
-      <h2 id="conflict-title" className="text-xl font-semibold">Review a newer task version</h2>
+      <h2 id="conflict-title" ref={reviewHeading} tabIndex={-1} className="workspace-section-title">Review a newer task version</h2>
       <Notice error>Another update was accepted before this save. Your draft has been preserved.</Notice>
       <ConflictReview baseline={draft.baseline} local={draft.values} latest={review.latest}
         mode={mode} onDiscard={discard} busy={busy}
@@ -278,22 +285,39 @@ function ScopedTaskPage({ organizationId, projectId, taskId, base, path, members
     </section>}
 
     {draft && !review && mode && <section className={panel} aria-labelledby="edit-title">
-      <h2 id="edit-title" className="text-xl font-semibold">Edit task</h2>
+      <h2 id="edit-title" className="workspace-section-title">Edit task</h2>
       <p className="text-sm text-stone-600">Based on version {draft.baseline.version}{dirty ? " · Unsaved changes" : ""}</p>
-      <form aria-labelledby="edit-title" className="space-y-4" onSubmit={save}>
+      <form ref={editForm} aria-labelledby="edit-title" className="space-y-4" onSubmit={save}>
         <fieldset disabled={busy} className="space-y-4">
           <TaskEditFields values={draft.values} onChange={(values) => setDraft({ ...draft, values })}
             base={base} mode={mode} />
           <div className="flex flex-wrap gap-3">
-            <button className={taskAction} disabled={!Object.keys(changes).length}>{busy ? "Saving…" : "Save changes"}</button>
+            <button className="workspace-primary-action disabled:opacity-60" disabled={!Object.keys(changes).length}>{busy ? "Saving…" : "Save changes"}</button>
             <button className={taskAction} type="button" onClick={discard}>Cancel editing</button>
           </div>
         </fieldset>
       </form>
     </section>}
-    {!task.parentId && <WorkTaskList base={base} filters={{ parentId: task.id }} title="Subtasks" label="subtasks"
-      empty="No subtasks yet." action={mode === "all" &&
-        <a className={workLink} href={`/api/workspace/${path}/subtasks/new`}>New subtask</a>} />}
+    <div className="workspace-task-overview">
+      <section className={panel} aria-labelledby="task-description-title">
+        <h2 id="task-description-title" className="workspace-section-title">Task description</h2>
+        <p className="whitespace-pre-wrap text-stone-700 [overflow-wrap:anywhere]">{task.description || "No description provided."}</p>
+      </section>
+      <section className={`${panel} workspace-task-properties-panel`} aria-labelledby="task-properties-title">
+        <h2 id="task-properties-title" className="workspace-section-title">Properties</h2>
+        <dl className="workspace-task-properties">
+          <div><dt>Status</dt><dd><WorkBadge value={task.status} /></dd></div>
+          <div><dt>Priority</dt><dd><WorkBadge value={task.priority} /></dd></div>
+          <div><dt>Assignee</dt><dd>{assignee && <WorkspaceAvatar name={assignee} />}<span>{task.assigneeId ? assignee ?? "Existing assignment" : "Unassigned"}</span></dd></div>
+          <div><dt>Due date</dt><dd>{task.dueOn ? <time dateTime={task.dueOn.slice(0, 10)}>{task.dueOn.slice(0, 10)}</time> : "No due date"}</dd></div>
+          <TaskReferences base={base} task={task} />
+          <div><dt>Version</dt><dd><WorkspaceIcon name="history" size={14} />{task.version}</dd></div>
+        </dl>
+      </section>
+      {!task.parentId && <WorkTaskList base={base} filters={{ parentId: task.id }} title="Subtasks" label="subtasks"
+        empty="No subtasks yet." action={mode === "all" &&
+          <a className={workLink} href={`/api/workspace/${path}/subtasks/new`}>New subtask</a>} />}
+    </div>
     <TaskComments organizationId={organizationId} projectId={projectId} taskId={taskId} membership={membership} />
     <TaskAttachments base={base} taskId={taskId} membership={membership} />
     <TaskActivity key={`${path}:${task.version}`} path={path} />

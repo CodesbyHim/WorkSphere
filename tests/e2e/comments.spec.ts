@@ -14,12 +14,12 @@ async function login(page: Page, name: string) {
   await page.getByLabel("Email", { exact: true }).fill(`${name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
   await page.goto(task);
   await expect(page.getByRole("heading", { name: "Comments" })).toBeVisible();
 }
 
-test("task comments reconcile across writer, owner and auditor sessions", async ({ browser }) => {
+test("task comments reconcile across writer, owner and auditor sessions", async ({ browser }, testInfo) => {
   const writerContext = await browser.newContext(), ownerContext = await browser.newContext(), auditorContext = await browser.newContext();
   try {
     const writer = await writerContext.newPage(), owner = await ownerContext.newPage(), auditor = await auditorContext.newPage();
@@ -29,6 +29,9 @@ test("task comments reconcile across writer, owner and auditor sessions", async 
     await writer.getByRole("button", { name: "Post comment" }).click();
     await expect(owner.getByText("Browser comment one")).toBeVisible();
     await expect(auditor.getByText("Browser comment one")).toBeVisible();
+    await writer.getByRole("region", { name: "Comments" }).screenshot({ path: testInfo.outputPath("comments-desktop.png") });
+    await auditor.setViewportSize({ width: 390, height: 844 });
+    await auditor.getByRole("region", { name: "Comments" }).screenshot({ path: testInfo.outputPath("comments-mobile.png") });
     await writer.getByRole("button", { name: "Edit comment" }).click();
     await writer.getByRole("dialog", { name: "Edit comment" }).getByRole("textbox").fill("Browser comment edited");
     await writer.getByRole("button", { name: "Save edit" }).click();

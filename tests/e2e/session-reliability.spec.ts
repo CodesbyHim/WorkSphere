@@ -11,7 +11,7 @@ test("two tabs share one refresh rotation and logout invalidates both", async ({
     await first.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(first).toHaveURL(/\/api\/workspace/);
     await second.goto("/api/workspace");
-    await expect(second.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(second.getByRole("button", { name: "Account menu" })).toBeVisible();
 
     // Stop workspace requests before expiring the shared cookie. Otherwise a
     // background refresh can rotate it just as goto unloads its response owner.
@@ -25,9 +25,10 @@ test("two tabs share one refresh rotation and logout invalidates both", async ({
     await expect(first).toHaveURL(/\/api\/workspace/);
     await expect(second).toHaveURL(/\/api\/workspace/);
     expect(refreshes).toEqual([204]);
-    await expect(first.getByRole("button", { name: "Sign out" })).toBeVisible();
-    await expect(second.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(first.getByRole("button", { name: "Account menu" })).toBeVisible();
+    await expect(second.getByRole("button", { name: "Account menu" })).toBeVisible();
 
+    await first.getByRole("button", { name: "Account menu" }).click();
     await first.getByRole("button", { name: "Sign out" }).click();
     await expect(first).toHaveURL(/\/login/);
     await expect(second).toHaveURL(/\/login/);

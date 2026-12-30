@@ -6,6 +6,7 @@ import { useWorkspace } from "../workspace-context";
 import { auth } from "@/lib/auth-client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { WorkspaceBadge, WorkspaceIcon } from "../workspace-primitives";
 
 export function PlatformDashboard({ user, serviceAvailable }: { user: User; serviceAvailable: boolean }) {
   const router = useRouter();
@@ -38,27 +39,29 @@ export function PlatformDashboard({ user, serviceAvailable }: { user: User; serv
     return () => { active = false; window.removeEventListener("focus", verify); window.removeEventListener("pageshow", verify); };
   }, [router, user.id]);
   const { organizations, loading, error, refresh } = useWorkspace();
-  if (!verified) return <section role={verificationFailed ? "alert" : "status"} className="rounded-2xl border border-stone-200 bg-white p-6">{verificationFailed ? "Platform identity could not be verified. Reload this page to try again." : "Verifying platform administrator access…"}</section>;
-  return <div className="space-y-6">
-    <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-      <p className="text-sm font-medium uppercase tracking-wide text-teal-800">Platform administration</p>
-      <h1 className="mt-2 text-2xl font-semibold">Platform administrator dashboard</h1>
-      <p className="mt-3 text-stone-700">Signed in as {user.displayName} ({user.normalizedEmail})</p>
-      <p className="mt-1 text-sm text-stone-600">Verified platform role: Platform administrator</p>
-      <div className="mt-5 rounded-lg bg-stone-50 p-4 text-sm text-stone-700">Platform identity does not grant access to organization data. Organization workspaces below are available only through your separately verified membership and project grants.</div>
+  if (!verified) return <section role={verificationFailed ? "alert" : "status"} className="workspace-notice" data-error={verificationFailed}>{verificationFailed ? "Platform identity could not be verified. Reload this page to try again." : "Verifying platform administrator access…"}</section>;
+  return <div className="workspace-page-stack">
+    <section className="workspace-hero">
+      <div className="min-w-0">
+        <h1>Platform administrator dashboard</h1>
+        <p>Signed in as {user.displayName} (<span translate="no">{user.normalizedEmail}</span>)</p>
+        <p>Organization data requires separate memberships and project grants.</p>
+      </div>
+      <WorkspaceBadge tone="success">Verified platform role</WorkspaceBadge>
     </section>
-    <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8" aria-labelledby="service-status">
-      <h2 id="service-status" className="text-xl font-semibold">Service availability</h2>
-      <p className="mt-2 text-stone-700">Core API liveness: <strong>{serviceAvailable ? "Available" : "Unavailable"}</strong></p>
+    <section className="workspace-surface" aria-labelledby="service-status">
+      <h2 id="service-status" className="workspace-section-title">Service availability</h2>
+      <p className="mt-2 flex flex-wrap items-center gap-2 text-stone-700"><WorkspaceIcon name="activity" />Core API liveness
+        <WorkspaceBadge tone={serviceAvailable ? "success" : "danger"}>{serviceAvailable ? "Available" : "Unavailable"}</WorkspaceBadge></p>
       <p className="mt-1 text-sm text-stone-600">This check exposes only the public health response; it contains no dependency diagnostics.</p>
     </section>
-    <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8" aria-labelledby="org-workspaces">
-      <h2 id="org-workspaces" className="text-xl font-semibold">Your organization workspaces</h2>
+    <section className="workspace-surface" aria-labelledby="org-workspaces">
+      <h2 id="org-workspaces" className="workspace-section-title">Your organization workspaces</h2>
       <p className="mt-1 text-sm text-stone-600">Only organizations where your account has an active membership are listed.</p>
       {loading && <p role="status" className="mt-4">Loading independently authorized workspaces…</p>}
-      {error && <div className="mt-4"><p role="alert" className="text-red-700">{error}</p><button type="button" onClick={refresh} className="mt-2 rounded-lg border border-stone-300 px-4 py-2">Retry</button></div>}
-      {!loading && !error && organizations.length === 0 && <p className="mt-4 rounded-lg bg-stone-50 p-4 text-stone-700">No organization memberships are available for this account.</p>}
-      {!loading && !error && organizations.length > 0 && <ul className="mt-4 grid gap-3 sm:grid-cols-2">{organizations.map(organization => <li key={organization.id} className="rounded-xl border border-stone-200 p-4"><p className="font-semibold">{organization.name}</p><p className="mt-1 text-sm text-stone-600">Organization role: {organization.membership?.role}</p><Link className="mt-3 inline-block font-medium text-teal-900 underline" href={`/api/workspace/organizations/${organization.id}`}>Open authorized workspace</Link></li>)}</ul>}
+      {error && <div className="mt-4"><p role="alert" className="workspace-notice" data-error="true">{error}</p><button type="button" onClick={refresh} className="workspace-header-button mt-2">Retry</button></div>}
+      {!loading && !error && organizations.length === 0 && <p className="workspace-empty">No organization memberships are available for this account.</p>}
+      {!loading && !error && organizations.length > 0 && <ul className="workspace-admin-list mt-4">{organizations.map(organization => <li key={organization.id}><div><p className="font-semibold">{organization.name}</p><p className="mt-1 text-sm text-stone-600 capitalize">{organization.membership?.role}</p></div><Link className="workspace-text-button" href={`/api/workspace/organizations/${organization.id}`}>Open authorized workspace<WorkspaceIcon name="arrow" size={16} /></Link></li>)}</ul>}
     </section>
   </div>;
 }

@@ -12,7 +12,7 @@ async function login(page: Page, name: string) {
   await page.getByLabel("Email", { exact: true }).fill(`${name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 }
 test("owner discovers inaccessible projects and explicitly recovers ordinary access with an audited grant on mobile", async ({ page }) => {
   await login(page, "workflow-owner");
@@ -51,7 +51,9 @@ test("non-owners and platform flag alone have no project administration navigati
       const page = await context.newPage();
       await login(page, name);
       await page.goto(org);
+      await page.getByRole("button", { name: "Account menu" }).click();
       await expect(page.getByText(`${name}@example.test`, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
       if (name === "platform-admin") {
         await expect(page.getByText("This organization is no longer available.")).toBeVisible();
       } else {

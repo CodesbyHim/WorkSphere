@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { OwnerGettingStarted } from "./owner-getting-started";
 import { ProjectDirectory } from "./project-directory";
 import { useWorkspace } from "./workspace-context";
+import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-primitives";
+import { Notice } from "./workspace-notice";
 
 export default function WorkspacePage() {
   const { organization, organizations, projects, loading, projectsLoading, error, projectsError, refresh, platformAdmin } = useWorkspace();
@@ -14,15 +16,20 @@ export default function WorkspacePage() {
   useEffect(() => {
     if (first) router.replace("/api/workspace/new-organization?first=1");
   }, [first, router]);
-  if (loading) return <section role="status" className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-10">Loading your workspace…</section>;
-  if (error) return <section role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-6 sm:p-10"><h1 className="text-xl font-semibold text-red-950">Workspace unavailable</h1><p className="mt-2 text-red-800">{error}</p><button type="button" onClick={refresh} className="mt-5 rounded-lg border border-red-300 px-4 py-2 font-medium text-red-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700">Try again</button></section>;
-  if (!organization && projectsError) return <section className="rounded-2xl border border-red-200 bg-red-50 p-6 sm:p-10"><p role="alert" className="text-red-800">{projectsError}</p><button type="button" onClick={refresh} className="mt-5 rounded-lg border border-red-300 px-4 py-2 font-medium text-red-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700">Try again</button></section>;
+  if (loading) return <Notice>Loading your workspace…</Notice>;
+  if (error || (!organization && projectsError)) return <section className="workspace-surface space-y-3">
+    <h1 className="workspace-title">Workspace unavailable</h1><Notice error>{error || projectsError}</Notice>
+    <button type="button" onClick={refresh} className="workspace-header-button">Try again</button>
+  </section>;
   if (!organization) return <section id="organization-overview" className="workspace-hero">
-    <h1>Welcome to WorkSphere</h1>
-    <p>You do not currently belong to an organization.</p>
-    <div className="mt-5 flex flex-wrap gap-3">
-      <Link href={first ? "/api/workspace/new-organization?first=1" : "/api/workspace/new-organization"} className="workspace-primary-action">Create your first organization</Link>
-      {platformAdmin && <Link href="/api/workspace/platform" className="workspace-header-button inline-flex items-center">Platform administration</Link>}
+    <div>
+      <h1>Welcome to WorkSphere</h1>
+      <p>You do not currently belong to an organization.</p>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {platformAdmin && <Link href="/api/workspace/platform" className="workspace-primary-action"><WorkspaceIcon name="shield" />Platform administration</Link>}
+      <Link href={first ? "/api/workspace/new-organization?first=1" : "/api/workspace/new-organization"}
+        className={platformAdmin ? "workspace-header-button" : "workspace-primary-action"}><WorkspaceIcon name="plus" />Create your first organization</Link>
     </div>
   </section>;
   const base = `/api/workspace/organizations/${organization.id}`;
@@ -33,31 +40,35 @@ export default function WorkspacePage() {
     : role === "manager" ? "Open a project to plan milestones, manage tasks, and track delivery."
     : role === "member" ? "Open a project to see your assigned tasks and update their progress."
     : "Review project tasks, milestones, and activity with read-only access.";
-  const primaryLinks = role === "owner" ? [
-    ["Create a project", "projects/new"], ["Project administration", "project-administration"], ["Organization settings", "settings"],
-    ["Membership administration", "members"], ["Invitations", "invitations"], ["Organization audit history", "audit"], ["Teams", "teams"],
-  ] : role === "manager" ? [["Authorized projects", "#authorized-projects"], ["Teams", "teams"]]
-    : role === "member" ? [["Assigned work", "#authorized-projects"], ["Teams", "teams"]]
-      : [["Read-only projects", "#authorized-projects"], ["Teams", "teams"]];
+  const primaryLinks: [string, string, WorkspaceIconName][] = role === "owner" ? [
+    ["Project administration", "project-administration", "projects"],
+    ["Organization settings", "settings", "settings"], ["Membership administration", "members", "people"],
+    ["Invitations", "invitations", "mail"], ["Organization audit history", "audit", "history"], ["Teams", "teams", "people"],
+  ] : [["Teams", "teams", "people"]];
   return <div className="workspace-page-stack">
     <section id="organization-overview" className="workspace-hero">
-      <p className="workspace-hero-context">{workspaceTitle}</p>
-      <h1>Welcome to {organization.name}</h1>
-      <p>{description}</p>
+      <div className="min-w-0">
+        <p className="workspace-hero-context">{workspaceTitle}</p>
+        <h1>Welcome to {organization.name}</h1>
+        <p>{description}</p>
+      </div>
+      {role === "owner" && <Link className="workspace-primary-action" href={`${base}/projects/new`}>
+        <WorkspaceIcon name="plus" />New project
+      </Link>}
     </section>
     <div className="workspace-overview-grid">
       <div className="workspace-page-stack min-w-0">
         <ProjectDirectory organizationId={organization.id} projects={projects} loading={projectsLoading} error={projectsError} onRetry={refresh}
-          title={role === "member" ? "Assigned work and authorized projects" : role === "auditor" ? "Read-only authorized projects" : "Authorized projects"}
-          description={role === "owner" ? "Project content requires a separate grant, even for organization owners." : "Projects shared with you in this organization."} />
+          title={role === "member" ? "Your projects" : role === "auditor" ? "Read-only projects" : "Authorized projects"}
+          description={role === "owner" ? "Each project requires a personal access grant." : undefined}
+          accessLabel={role === "auditor" ? "Read only" : undefined} />
         {role === "owner" && <OwnerGettingStarted organizationId={organization.id} />}
       </div>
       <nav className="workspace-panel" aria-label={`${role ?? "Organization"} workspace actions`}>
         <div className="workspace-panel-heading"><h2>{role === "owner" ? "Organization tools" : "Quick links"}</h2></div>
-        <ul className="workspace-shortcuts">{primaryLinks.map(([label, path]) => <li key={label}>
-          <Link href={path.startsWith("#") ? path : `${base}/${path}`}
-            className={path === "projects/new" ? "workspace-primary-action" : "workspace-shortcut"}>
-            {label}<span className="workspace-chevron" aria-hidden="true" />
+        <ul className="workspace-shortcuts">{primaryLinks.map(([label, path, icon]) => <li key={label}>
+          <Link href={`${base}/${path}`} className="workspace-shortcut">
+            <WorkspaceIcon name={icon} />{label}<WorkspaceIcon name="arrow" size={15} />
           </Link>
         </li>)}</ul>
       </nav>
