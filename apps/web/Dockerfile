@@ -9,11 +9,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 WEB_STANDALONE=1
 RUN npm run build:web
 
 FROM node:24.23.0-bookworm-slim AS runtime
-# Exact Bookworm security versions; fail rather than silently selecting new versions.
-COPY infra/debian-runtime-packages.txt /tmp/debian-runtime-packages.txt
-RUN apt-get update \
-    && (tr -d '\r' < /tmp/debian-runtime-packages.txt | xargs -r apt-get install -y --no-install-recommends --only-upgrade) \
-    && rm -rf /var/lib/apt/lists/* /tmp/debian-runtime-packages.txt
+# Refresh installed packages from the signed Bookworm repositories.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 # Application startup uses node directly; keep package-manager tooling out of runtime.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg

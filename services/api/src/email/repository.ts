@@ -11,6 +11,7 @@ import { buildIdentityMessage, lockIdentityDelivery, type IdentityDelivery } fro
 import type { IdentityEmailRuntime } from "./identity-intake.js";
 import { sweepIdentityMail } from "./identity-maintenance.js";
 import type { IdentityPurpose } from "../identity/challenge-policy.js";
+import { permitsEmailDelivery } from "./recipient-policy.js";
 
 export const emailRetryDelays = [30_000, 120_000, 600_000, 1_800_000, 7_200_000, 21_600_000, 43_200_000] as const;
 const identityRetryDelays = [30_000, 120_000, 300_000] as const;
@@ -96,6 +97,9 @@ export function createEmailRepository(pool: Pool, config: IntegrationEnvironment
       try { message = await buildIdentityMessage(db, locked, identity.secrets, earliestCompletion); }
       catch { await finish("failed", "secret_unavailable"); return; }
       if (!message) { await finish("cancelled", "identity_source_unavailable"); return; }
+      if (!(locked.challenge ? identity.permitsIntake(locked.challenge.purpose, message.to) : identity.permitsDelivery(message.to))) {
+        await finish("cancelled", "recipient_unavailable"); return;
+      }
       if (!admitted) return;
       const leaseToken = await reserveLease(db, row);
       return { row, leaseToken, message, deadline, maxAttempts: 4, retryDelays: identityRetryDelays };
@@ -147,6 +151,9 @@ export function createEmailRepository(pool: Pool, config: IntegrationEnvironment
       }
       if (row.provider !== config.EMAIL_PROVIDER) {
         await terminal(db, row, "failed", "provider_configuration_changed"); await completeEvent(db, job); return;
+      }
+      if (!permitsEmailDelivery(config, row.recipient)) {
+        await terminal(db, row, "cancelled", "recipient_unavailable"); await completeEvent(db, job); return;
       }
       if (!admitted) return;
       let token: string;

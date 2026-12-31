@@ -28,6 +28,7 @@ x-integrations: &integrations
   INTEGRATIONS_ENABLED: ${INTEGRATIONS_ENABLED:-false}
   EMAIL_PROVIDER: ${EMAIL_PROVIDER:-disabled}
   EMAIL_FROM: ${EMAIL_FROM:-}
+  RESEND_TEST_SENDER_RECIPIENT: ${RESEND_TEST_SENDER_RECIPIENT:-}
   RESEND_API_KEY: ${RESEND_API_KEY:-}
   RESEND_WEBHOOK_SIGNING_SECRET: ${RESEND_WEBHOOK_SIGNING_SECRET:-}
   INVITATION_VERIFICATION_MODE: ${INVITATION_VERIFICATION_MODE:-legacy}
@@ -68,6 +69,8 @@ services:
     image: ${WEB_IMAGE:-${IMAGE_REGISTRY:-}worksphere-web:${IMAGE_TAG:?Set an immutable release tag}}
     build: {context: ., dockerfile: apps/web/Dockerfile}
     environment:
+      REGISTRATION_RESTRICTED: ${REGISTRATION_ALLOWED_RECIPIENTS:+true}
+      DEMO_EMAIL_RESTRICTED: ${RESEND_TEST_SENDER_RECIPIENT:+true}
       CORE_API_BASE_URL: http://api:4000
       REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
       PASSWORD_RECOVERY_ENABLED: ${PASSWORD_RECOVERY_ENABLED:-false}
@@ -88,6 +91,7 @@ services:
       <<: [*database, *queue, *integrations]
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set the JWT signing secret}
       AUTH_ALLOW_MANUAL_INVITATION_PROVISIONING: "false"
+      REGISTRATION_ALLOWED_RECIPIENTS: ${REGISTRATION_ALLOWED_RECIPIENTS:-}
       TRUST_INVITATION_MAILBOX_PROOF: ${TRUST_INVITATION_MAILBOX_PROOF:-false}
       ACCOUNT_EMAIL_VERIFICATION_ENABLED: ${ACCOUNT_EMAIL_VERIFICATION_ENABLED:-false}
       REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
@@ -127,7 +131,7 @@ services:
       postgres: {condition: service_healthy}
 
   postgres:
-    image: postgres:17.12-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17.12-alpine}
     restart: unless-stopped
     stop_grace_period: 60s
     environment:
@@ -144,7 +148,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7.4.12-alpine
+    image: ${REDIS_IMAGE:-redis:7.4.12-alpine}
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
@@ -229,6 +233,7 @@ services:
     profiles: [integrations]
     command: [node, services/api/dist/email-worker.js]
     environment:
+      REGISTRATION_ALLOWED_RECIPIENTS: ${REGISTRATION_ALLOWED_RECIPIENTS:-}
       <<: [*database, *queue, *integrations]
       IDENTITY_EMAIL_ENABLED: ${IDENTITY_EMAIL_ENABLED:-false}
       IDENTITY_EMAIL_KEYS: ${IDENTITY_EMAIL_KEYS:-}

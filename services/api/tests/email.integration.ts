@@ -88,6 +88,27 @@ afterAll(async () => {
   redis.disconnect();
 });
 
+it("rejects unsupported invitation recipients and cancels queued mail after a testing-recipient change", async () => {
+  const allowed = `${randomUUID()}@example.test`, excluded = `${randomUUID()}@example.test`;
+  const restricted = { ...config, EMAIL_PROVIDER: "resend" as const, EMAIL_FROM: "onboarding@resend.dev",
+    RESEND_TEST_SENDER_RECIPIENT: allowed };
+  const restrictedService = createOrganizationService(prisma, restricted);
+  await expect(restrictedService.invite(ownerId, orgId, excluded, "member", "email-test"))
+    .rejects.toMatchObject({ code: "EMAIL_UNAVAILABLE" });
+  expect(await prisma.invitation.count({ where: { organizationId: orgId, normalizedEmail: excluded } })).toBe(0);
+  const issued = await restrictedService.invite(ownerId, orgId, allowed, "member", "email-test");
+  expect(issued).not.toHaveProperty("token");
+  const delivery = await prisma.emailDelivery.findFirstOrThrow({ where: { invitationId: issued.invitation.id } });
+  const event = await prisma.outboxEvent.findFirstOrThrow({ where: { emailDeliveryId: delivery.id } });
+  const data: OutboxJobPayload = { organizationId: orgId, eventId: event.id, version: 1 };
+  const send = vi.fn(submitted);
+  await createEmailRepository(pool, { ...restricted, RESEND_TEST_SENDER_RECIPIENT: excluded }, { send })
+    .process({ name: outboxJobName, id: outboxJobId(data), data });
+  expect(send).not.toHaveBeenCalled();
+  expect(await current(delivery.id)).toMatchObject({ state: "cancelled", attempts: 0 });
+  expect(await prisma.invitationDeliverySecret.findUnique({ where: { deliveryId: delivery.id } })).toBeNull();
+});
+
 it("commits digest, encrypted secret, identifier-only outbox and audit atomically without returning the token", async () => {
   const offer = await issue();
   expect(offer.result).not.toHaveProperty("token");

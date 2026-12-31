@@ -7,6 +7,7 @@ import { finishIdentityRequest, identityDatabaseTime, lockIdentityAccount, lockI
 import { createIdentityChallengeSecrets, type IdentityChallengeSecrets, type IdentityKeyConfig } from "../identity/challenge-secrets.js";
 import { eventContractError, type IdentityOutboxJob } from "../outbox/contract.js";
 import type { IdentityNotice } from "./template.js";
+import { permitsEmailDelivery, permitsRegistration } from "./recipient-policy.js";
 
 export type IdentityEmailRuntime = ReturnType<typeof createIdentityEmailRuntime>;
 type ReservationAdmission = () => Promise<boolean>;
@@ -35,7 +36,10 @@ export function createIdentityEmailRuntime(
   if (config.EMAIL_PROVIDER === "disabled" || !config.EMAIL_FROM || !config.FRONTEND_ORIGIN ||
       config.FRONTEND_ORIGIN !== config.AUTH_TRUSTED_ORIGIN) throw new Error("IDENTITY_EMAIL_CONFIGURATION_INVALID");
   const sender = config.EMAIL_FROM, origin = config.FRONTEND_ORIGIN;
-  const challenges = createIdentityChallenges(policy, secrets);
+  const permitsDelivery = (address: string) => permitsEmailDelivery(config, address);
+  const permitsIntake = (purpose: IdentityPurpose, address: string) =>
+    purpose === "registration" ? permitsRegistration(config, address) : permitsDelivery(address);
+  const challenges = createIdentityChallenges(policy, secrets, permitsIntake);
 
   async function insertDelivery(tx: Prisma.TransactionClient, id: string, kind: IdentityPurpose | IdentityNotice,
     createdAt: Date, sendDeadline: Date, source: Pick<Prisma.EmailDeliveryUncheckedCreateInput,
@@ -52,7 +56,7 @@ export function createIdentityEmailRuntime(
   }
 
   return {
-    enabled, secrets,
+    enabled, secrets, permitsDelivery, permitsIntake,
     async enqueueIntake(tx: Prisma.TransactionClient, input: Parameters<typeof challenges.createIntake>[1]) {
       if (!enabled) return null;
       const request = await challenges.createIntake(tx, input);

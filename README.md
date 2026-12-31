@@ -44,11 +44,11 @@ The API checks active membership, role, and project grants on the server. Securi
 
 Use Docker Engine with Compose, Node.js 24, and npm 11. Clone the repository, copy `.env.example` to an ignored `.env`, and set fresh local secrets. The [setup guide](docs/local-development.md) walks through dependencies, migrations, and a synthetic account. Open [http://127.0.0.1:3000](http://127.0.0.1:3000) to explore the landing page or sign in. The guide also covers local Mailpit, RustFS, and optional analytics.
 
-## Verification and release status
+## Hosted demonstration
 
-The integrated local review recorded passing evidence for **38 core browser journeys**, **5 opt-in browser journeys**, and **450 default database cases** across full and focused runs. Windows process exits interrupted full browser reruns, and an attachment-worker case passed in a focused database rerun. A clean uninterrupted regression result and this branch’s remote CI are pending. [Browser and integration checks](docs/testing-browser.md) · [GitHub Actions CI](.github/workflows/ci.yml)
+The WorkSphere core deployment is hosted on Azure. The existing demonstration uses provisioned owner, manager and member accounts. This release adds an option for approved-mailbox registration. With Resend's test sender, identity email and invitations can reach only the registered Resend mailbox. Attachments require private storage scoped to the WorkSphere project. [Hosted application](https://worksphere.eastasia.cloudapp.azure.com/) | [Activation and demo checklist](docs/operations/production-deployment.md#manual-demo-activation-on-azure)
 
-Local Docker is the development and demo environment. The upgraded version has yet to be deployed to the existing Azure VM. Temporary GitHub Codespaces demos are planned and unverified. Public production readiness remains pending release approval and hosted checks. [Deployment strategy](docs/operations/deployment-strategy.md) · [Release and rollback](docs/operations/release-pipeline.md)
+The integration activation and new image verification are pending on Azure. Unrestricted self-service registration needs a verified sending domain, deliverable email, signed callbacks and the normal identity rollout checks. The [image patch and scan procedure](docs/operations/production-deployment.md#rebuild-and-review-patched-images) records the remaining risk in the demonstration images. [Browser verification](docs/testing-browser.md) | [Reviewed release and rollback](docs/operations/release-pipeline.md)
 
 ## Documentation
 

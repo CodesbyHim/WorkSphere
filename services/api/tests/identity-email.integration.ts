@@ -84,6 +84,25 @@ beforeAll(async () => {
 });
 afterAll(async () => { redis.disconnect(); await db.$disconnect(); await pool.end(); });
 
+it("suppresses queued identity mail under the current recipient restrictions", async () => {
+  const email = recipient();
+  const pending = await intake({ purpose: "registration", email }, resend);
+  const queued = await deliverable({ purpose: "registration", email: recipient() }, resend);
+  const restricted = { ...resend, REGISTRATION_ALLOWED_RECIPIENTS: new Set([recipient()]) };
+  const send = vi.fn(success().send);
+  const repository = createEmailRepository(pool, restricted, { send }, { identity: runtime(restricted) });
+  await repository.process(pending.intakeJob);
+  await repository.process(queued.sendJob);
+  expect(send).not.toHaveBeenCalled();
+  expect(await db.identityEmailRequest.findUniqueOrThrow({ where: { id: pending.row.id } })).toMatchObject({
+    status: "suppressed", recipientCiphertext: null,
+  });
+  expect(await db.emailDelivery.findUniqueOrThrow({ where: { id: queued.delivery.id } })).toMatchObject({
+    state: "cancelled", attempts: 0,
+  });
+  expect(await db.identityDeliverySecret.findUnique({ where: { deliveryId: queued.delivery.id } })).toBeNull();
+});
+
 it.runIf(process.env.TEST_IDENTITY_EMAIL_UPGRADE === "1")("retains a previous-schema invitation and v1 dispatch payload", async () => {
   const old = await db.outboxEvent.findUniqueOrThrow({ where: { id: "00000000-0000-4000-8000-000000000956" },
     include: { emailDelivery: { include: { invitation: true } } } });

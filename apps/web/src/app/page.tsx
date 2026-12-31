@@ -1,6 +1,7 @@
 import type { Viewport } from "next";
 import Link from "next/link";
 import { BrandLockup } from "./brand";
+import { demoAccess } from "./public/demo-access";
 import { PublicNavigation } from "./public/product-navigation";
 import { WorkSphereOrbit } from "./public/workflow-orbit";
 import { ProductPreview } from "./public/product-preview";
@@ -25,13 +26,14 @@ const journey = [
 
 export default function HomePage() {
   const registrationEnabled = process.env.REGISTRATION_ENABLED === "true";
-  const start = registrationEnabled ? { href: "/register", label: "Get started" } : { href: "/login", label: "Sign in" };
+  const { registrationRestricted, emailRestricted } = demoAccess();
+  const start = registrationEnabled ? { href: "/register", label: registrationRestricted ? "Demo registration" : "Get started" } : { href: "/login", label: "Sign in" };
 
   return <div className="public-site">
     <a className="public-skip" href="#public-main">Skip to main content</a>
     <header className="public-header" id="top"><div className="public-container public-header-inner">
       <BrandLockup />
-      <PublicNavigation registrationEnabled={registrationEnabled} />
+      <PublicNavigation registrationEnabled={registrationEnabled} registrationLabel={start.label} />
     </div></header>
     <WorkspaceDemo><main id="public-main" tabIndex={-1}>
       <section className="public-hero public-container" aria-labelledby="hero-title">
@@ -64,10 +66,10 @@ export default function HomePage() {
       <section id="how-it-works" tabIndex={-1} className="public-section" aria-labelledby="journey-heading">
         <div className="public-container public-journey">
           <div><h2 id="journey-heading" className="public-title">From first sign-in to first delivery.</h2>
-            <p>{registrationEnabled ? "Create an account with an email verification link, or join through an invitation from your team." : "Sign in with an existing account or open the invitation link sent by your organization."}</p>
+            <p>{registrationEnabled && registrationRestricted ? "Demo registration requires an approved email address. Use Sign in if you have a demo account." : emailRestricted ? "Sign in with an existing demo account. Email delivery is limited during the demonstration." : registrationEnabled ? "Create an account with an email verification link, or join through an invitation from your team." : "Sign in with an existing account or open the invitation link sent by your organization."}</p>
           </div>
           <ol>{journey.map((step, index) => <li key={step.title}><span className="public-step-number" aria-hidden="true">{index + 1}</span>
-            <div><h3>{step.title}</h3><p>{step.description}</p></div>
+            <div><h3>{step.title}</h3><p>{emailRestricted && index === 1 ? "Assign organization roles to teammates as they join. Email invitations are limited during the demonstration." : step.description}</p></div>
           </li>)}</ol>
         </div>
       </section>

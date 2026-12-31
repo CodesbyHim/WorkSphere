@@ -11,6 +11,8 @@ the four image references and four raw scan reports. Staging and production cons
 that same bundle and use digest references, rather than resolving tags again.
 Local/mock verification does not establish hosted release success.
 
+The manual Azure demo rollout uses targeted service recreation and supports reviewed host-local patched images. Keep the workflow's four-image digest bundle and verified history for workflow deployments. The workflow leaves the running data stores in place. The manual runbook covers optional `POSTGRES_IMAGE` and `REDIS_IMAGE` overrides, the data image recipes and the operator's rollback record. [Manual Azure rollout](production-deployment.md#manual-demo-activation-on-azure)
+
 ## Required GitHub and host setup
 
 1. Protect `main` and require Express, Frontend, Python and Chromium core workflow, code review,

@@ -18,7 +18,8 @@ export function createAccountSettings(db: PrismaClient, capabilities: { recovery
   function profile(account: Awaited<ReturnType<typeof readProfile>>) {
     if (!account || account.disabledAt) throw new AuthenticationError();
     const { id, normalizedEmail, displayName, emailVerifiedAt } = account;
-    const canonicalMailbox = canonicalIdentityRecipient(normalizedEmail) === normalizedEmail;
+    const canonicalMailbox = canonicalIdentityRecipient(normalizedEmail) === normalizedEmail &&
+      (email?.permitsDelivery(normalizedEmail) ?? true);
     return { id, normalizedEmail, displayName, emailVerifiedAt,
       selfServiceRecoveryAvailable: capabilities.recovery && canonicalMailbox && identityAccountEligible(account, "password_reset"),
       canRequestEmailVerification: capabilities.verification && canonicalMailbox && !emailVerifiedAt && account.identityOrigin !== "synthetic" };
@@ -64,7 +65,8 @@ export function createAccountSettings(db: PrismaClient, capabilities: { recovery
         await retireCredentialProofs(tx, session.userId, now);
         const audit = await tx.auditEvent.create({ data: { actorKind: "user", actorUserId: session.userId,
           action: "user.password_changed", subjectType: "user", subjectKey: session.userId, requestId }, select: { id: true } });
-        if (email?.enabled && account.emailVerifiedAt && account.identityOrigin !== "synthetic" &&
+        if (email?.enabled && email.permitsDelivery(account.normalizedEmail) &&
+          account.emailVerifiedAt && account.identityOrigin !== "synthetic" &&
           canonicalIdentityRecipient(account.normalizedEmail) === account.normalizedEmail &&
           !await email.enqueueNotice(tx, { userId: session.userId, auditId: audit.id, kind: "password_change_notice" })) {
           throw new Error("Password change notice could not be queued.");
