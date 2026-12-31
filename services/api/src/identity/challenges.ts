@@ -33,7 +33,8 @@ export function identityAccountEligible<T extends Pick<Account, "disabledAt" | "
       && account.identityOrigin !== "operator" && account.identityOrigin !== "synthetic"));
 }
 
-export function createIdentityChallenges(policy: IdentityChallengePolicy, secrets: IdentityChallengeSecrets) {
+export function createIdentityChallenges(policy: IdentityChallengePolicy, secrets: IdentityChallengeSecrets,
+  permitsIntake: (purpose: IdentityPurpose, email: string) => boolean = () => true) {
   const ttl = { registration: policy.registrationTtlSeconds, password_reset: policy.resetTtlSeconds,
     verify_existing_email: policy.verificationTtlSeconds };
 
@@ -60,6 +61,7 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
     if (challenge.consumedAt || challenge.invalidatedAt || challenge.expiresAt <= await identityDatabaseTime(db)) return null;
     if (purpose === "registration") {
       const email = decryptedRecipient(challenge, purpose, "challenge");
+      if (!permitsIntake(purpose, email)) return null;
       const existing = await db.user.findUnique({ where: { normalizedEmail: email }, select: { id: true } });
       return existing ? null : { email };
     }
@@ -75,11 +77,13 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
       if (!email || !uuid.test(requestId)) throw new Error("Invalid identity request.");
       let binding = {};
       if (input.purpose === "verify_existing_email") {
+        if (!permitsIntake(input.purpose, email)) return null;
         const account = await lockIdentityAccount(tx, input.userId);
         if (!identityAccountEligible(account, input.purpose) || account.credentialVersion !== input.credentialVersion
           || account.normalizedEmail !== email) return null;
         binding = { userId: account.id, credentialVersion: account.credentialVersion };
       }
+      // Anonymous intake uses the same durable path for every admitted request.
       const id = randomUUID();
       const key = secrets.recipientFingerprint(email);
       await lockIdentityRecipient(tx, key);
@@ -117,7 +121,7 @@ export function createIdentityChallenges(policy: IdentityChallengePolicy, secret
       }
       const existingRegistration = purpose === "registration" &&
         await tx.user.findUnique({ where: { normalizedEmail: email }, select: { id: true } });
-      if (existingRegistration || (purpose !== "registration" &&
+      if (!permitsIntake(purpose, email) || existingRegistration || (purpose !== "registration" &&
         (!identityAccountEligible(account, purpose) || account.normalizedEmail !== email ||
           (purpose === "verify_existing_email" && account.credentialVersion !== intake.credentialVersion) ||
           (purpose === "password_reset" && account.credentialChangedAt && account.credentialChangedAt >= intake.createdAt)))) {

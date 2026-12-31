@@ -28,7 +28,7 @@ const flows = {
 } as const;
 type Flow = keyof typeof flows;
 
-export function IdentityEmailRequest({ flow }: { flow: Flow }) {
+export function IdentityEmailRequest({ flow, restricted = false }: { flow: Flow; restricted?: boolean }) {
   const copy = flows[flow];
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
@@ -72,26 +72,33 @@ export function IdentityEmailRequest({ flow }: { flow: Flow }) {
     setCooldown(false);
     setError("");
   }
-  return <AuthFrame title={accepted ? "Check your email" : copy.title} description={accepted ? undefined : copy.description}>
+  const restrictedDescription = flow === "registration"
+    ? "Demo registration is limited to approved email addresses. If you have a demo account, sign in."
+    : "Reset emails are limited to eligible demo accounts with approved email addresses. Contact the operator for help with other demo accounts.";
+  const title = flow === "registration" && restricted ? "Demo registration" : copy.title;
+  const requested = restricted ? "Request received" : "Check your email";
+  const requesting = restricted ? "Requesting…" : "Sending…";
+  return <AuthFrame title={accepted ? requested : title}
+    description={restricted ? restrictedDescription : accepted ? undefined : copy.description}>
     {accepted ? <>
       <p role="status">{copy.confirmation}</p>
       <p className="break-all">{email.trim()}</p>
       <div className="flex flex-wrap gap-3">
-        <button type="button" className={button} disabled={busy || cooldown} onClick={() => void submit()}>{busy ? "Sending…" : "Resend email"}</button>
+        <button type="button" className={button} disabled={busy || cooldown} onClick={() => void submit()}>{busy ? requesting : restricted ? "Request another link" : "Resend email"}</button>
         <button type="button" className={link} disabled={busy} onClick={edit}>Change email address</button>
       </div>
       {cooldown && <p className="text-sm text-stone-600">You can resend after 90 seconds.</p>}
     </> : <form method="post" onSubmit={submit} className="space-y-4">
       <label className="block">Email <input name="email" className={input} disabled={!ready || busy} required type="email" autoComplete="email" maxLength={320} spellCheck={false}
         value={email} onChange={event => setEmail(event.target.value)} /></label>
-      <button disabled={!ready || busy} className={button}>{busy ? "Sending…" : copy.send}</button>
+      <button disabled={!ready || busy} className={button}>{busy ? requesting : restricted ? "Request a link" : copy.send}</button>
     </form>}
     {error && <p role="alert">{error}</p>}
     <Link href="/login" className={link}>Sign in</Link>
   </AuthFrame>;
 }
 
-export function IdentityEmailProof({ flow }: { flow: Flow }) {
+export function IdentityEmailProof({ flow, restricted = false }: { flow: Flow; restricted?: boolean }) {
   const copy = flows[flow];
   const registration = flow === "registration";
   const token = useRef("");
@@ -156,7 +163,10 @@ export function IdentityEmailProof({ flow }: { flow: Flow }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  return <AuthFrame title={stage === "done" ? copy.doneTitle : copy.formTitle}>
+  const restrictedDescription = registration ? "Use the verification link for your approved demo registration."
+    : "Use the reset link requested for your eligible demo account.";
+  return <AuthFrame title={stage === "done" ? copy.doneTitle : copy.formTitle}
+    description={restricted && stage !== "done" ? restrictedDescription : undefined}>
     {stage === "loading" && <p role="status">Opening verification link…</p>}
     {stage === "check" && <><p>Continue to check this link and open the form.</p><button type="button" className={button} disabled={busy} onClick={() => void proceed()}>{busy ? "Checking link…" : "Continue"}</button></>}
     {stage === "form" && <form method="post" className="space-y-4" onSubmit={proceed}>

@@ -4,6 +4,8 @@ Use this procedure only after hosted testing is authorized. The runner creates f
 
 For hosted email flows, set both `FRONTEND_ORIGIN` and `AUTH_TRUSTED_ORIGIN` in `.env.hosted` to exactly `http://127.0.0.1:3400` (no trailing slash). The browser origin, generated invitation links, and authentication CSRF origin must match. The runner explicitly uses this same origin for its hosted invitation check.
 
+When using `onboarding@resend.dev`, set `RESEND_TEST_SENDER_RECIPIENT` privately in `.env.hosted` to the registered Resend mailbox. Use that same mailbox for the runner's `RESEND_TEST_RECIPIENT` input. With a verified sending domain, set only the runner input.
+
 ## Resend webhook forwarding
 
 In a terminal at the repository root, start the disposable database, Redis, and local API:

@@ -6,7 +6,7 @@ production evidence.
 Use `compose.yaml` unchanged for local development. Use `compose.production.yaml`
 **alone** for staging and production. Do not combine the two Compose files.
 
-The upgraded workspace release is pending merge and Azure verification. See the [deployment strategy](deployment-strategy.md#azure-release-after-merge) for the release handoff and VM deallocation guidance.
+The current Azure baseline is the WorkSphere core deployment. Use the [manual demo activation](#manual-demo-activation-on-azure) for the next release and verify each enabled integration through the live HTTPS origin.
 
 ## Resources and isolation
 
@@ -34,7 +34,7 @@ connections. Do not expose it to an Internet database endpoint as-is.
 Prefer a separate staging VM; otherwise use separate Compose project names,
 `.env.staging`/`.env.production`, loopback ports, databases, volumes, domains,
 JWT/encryption/internal secrets, Resend credentials/webhook destinations and S3
-buckets/credentials. Never share production data or sessions with staging.
+projects and credentials. Never share production data or sessions with staging.
 All configuration variables are enumerated in `.env.production.example` and
 `compose.production.yaml`; the template contains names and empty secret values only.
 
@@ -82,7 +82,7 @@ docker compose --env-file .env.production -p worksphere-production -f compose.pr
 `POSTGRES_DB` in the shell command must match the protected environment file. No
 application startup command runs migrations or seeds. Do not run development migration
 or fixture commands against production. Existing migrations remain immutable.
-For a synthetic evaluation workspace, use the separate
+For a synthetic demonstration workspace, use the separate
 [production provisioning command](production-provisioning.md) after installing runtime grants.
 The migration image includes development tooling intentionally; application images
 contain production dependencies only, with npm/Yarn and global Python installer
@@ -117,29 +117,60 @@ the proxy is `/api/v1/webhooks/resend`, preserving the raw signed body; Express
 retains its tighter 32 KiB webhook limit and signature/deduplication checks.
 Do not log query strings, cookies, invitation tokens or provider payloads.
 
-## Existing provider compatibility
+## Manual demo activation on Azure
 
-No provider account was accessed for this task. Keep integrations disabled for isolated
-smoke verification. For deployment, configure the existing Resend sender/domain,
-API key, webhook signing secret and HTTPS callback; use email verification mode plus
-versioned AES encryption keys. Configure `OBJECT_STORAGE_PROVIDER=supabase` with the
-existing HTTPS S3 endpoint, region, private bucket and scoped S3 credentials. Existing
-AWS SDK signing and 60-second signed downloads remain in use. Browser downloads go
-directly to the signed HTTPS object URL; keep its hostname reachable. Do not expose
-S3 credentials to Next.js build arguments or browser variables.
+Use the existing HTTPS origin and the `worksphere-production-fresh` Compose project. Schedule a single rollout window and check for overlapping workflow or manual releases. Keep the previous projects stopped and preserve their volumes.
 
-Enable `INTEGRATIONS_ENABLED=true`, `EMAIL_PROVIDER=resend`,
-`INVITATION_VERIFICATION_MODE=email` and hosted storage together, then start with
-`--profile integrations`. That profile starts email, webhook and attachment workers;
-all core workers/schedulers start by default. In the reviewed release workflow,
-`integrations_enabled=false` explicitly stops any previously running optional
-workers and overrides the API toggle without removing persistent data. Omitting a
-Compose profile in manual commands alone does not stop existing workers.
-Integration workers intentionally fail
-configuration validation if their provider is disabled. See existing integration
-architecture/runbooks for verified provider behavior. Public documentation:
-[Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)
-and [S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
+1. **Record the running baseline.** Confirm the 11 core services, the 14 applied migrations and runtime grants. Record actual image IDs, locally available rollback references, the protected environment and Compose/overlay revision. Verify a recoverable backup and the project labels and mounts for `worksphere-production-fresh_postgres_data` at `/var/lib/postgresql/data` and `worksphere-production-fresh_redis_data` at `/data`. Preserve stable JWT, database and Redis configuration. Use the [backup and restore runbook](backup-restore.md).
+2. **Prepare reviewed images.** Build and scan the new API, web and migrator from the same reviewed revision. Use the new API reference for the API and every worker. The migrator is a tool for future use, and this update adds no migrations. Keep the existing analytics image. Keep the Azure PostgreSQL and Redis containers running if their actual patched images pass evidence review. The reported tags are `worksphere-postgres:17.12-patched-v3` and `worksphere-redis:7.4.12-patched-20261231`. Match each tag to the running image ID. Use the patched data images described below for repeatable fresh installs or separately approved replacements.
+3. **Configure Resend in the protected environment.** Reuse the Azure `RESEND_API_KEY` and the signature secret for the actual callback endpoint in `RESEND_WEBHOOK_SIGNING_SECRET`. Set `EMAIL_PROVIDER=resend`, `EMAIL_FROM=onboarding@resend.dev`, `INVITATION_VERIFICATION_MODE=email` and `RESEND_TEST_SENDER_RECIPIENT` to the Resend account's registered mailbox. Set `REGISTRATION_ALLOWED_RECIPIENTS` to that mailbox for the demo. Leave `TRUST_INVITATION_MAILBOX_PROOF=false` unless separately approved. Verify the configured mailbox with the operator and confirm proof links will not be rewritten or tracked. The testing sender delivers only to the account mailbox. Invitations to other recipients are unavailable. [Resend testing sender behavior](https://resend.com/docs/guides/neon-integration)
+4. **Set independent versioned keys.** Generate three different 32-byte random values encoded as unpadded base64url. Run the following on a trusted operator host into a fresh protected file, then transfer the resulting assignments into the protected deployment environment. Keep any existing live key versions for pending work and use the documented rotation procedure if keys already exist.
+
+   ```sh
+   umask 077
+   keyfile=$(mktemp)
+   node -e '
+     const {randomBytes} = require("node:crypto");
+     const key = () => randomBytes(32).toString("base64url");
+     const keyset = () => ({currentVersion: "v1", versions: {v1: key()}});
+     console.log("INVITATION_TOKEN_ENCRYPTION_KEY_VERSION=v1");
+     console.log("INVITATION_TOKEN_ENCRYPTION_KEYS=" + JSON.stringify({v1: key()}));
+     console.log("IDENTITY_EMAIL_KEYS=" + JSON.stringify({fingerprints: keyset(), encryption: keyset()}));
+   ' > "$keyfile"
+   ```
+
+   Use the file through a protected editor or secret store, then remove the temporary file after transfer. Keep keys and mailbox configuration out of shell history, deployment output and screenshots. [Key rotation and pending work](../architecture/identity-email.md#local-verification-and-rollout)
+5. **Configure private storage.** Prefer an existing Supabase project dedicated to WorkSphere storage. If the existing project has unrelated data, create a dedicated Free Plan project if a free slot is available, create a private bucket, and generate that project's S3 credentials. A private bucket protects unauthenticated access. Project S3 access keys bypass RLS and can access all buckets in that project, so use a separate project for any staging or unrelated data. The current adapter uses server-side static S3 keys. Configure `OBJECT_STORAGE_PROVIDER=supabase`, `OBJECT_STORAGE_ENDPOINT` (HTTPS S3 API endpoint), `OBJECT_STORAGE_REGION`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_ACCESS_KEY_ID` and `OBJECT_STORAGE_SECRET_ACCESS_KEY` from that same project. Check upload quota, browser access to the signed-download hostname and private-bucket behavior. If credentials are shared with unrelated assets and a dedicated project is unavailable, defer attachment activation. [S3 credential scope](https://supabase.com/docs/guides/storage/s3/authentication) | [Supabase plan limits](https://supabase.com/docs/guides/platform/billing-faq)
+6. **Confirm ingress and set feature gates.** Keep `AUTH_TRUSTED_ORIGIN=https://worksphere.eastasia.cloudapp.azure.com` without a trailing slash. Compose derives `FRONTEND_ORIGIN`. Verify Nginx already forwards `POST /api/v1/webhooks/resend` at that HTTPS origin with the raw body and signed headers. Subscribe to `email.delivered` and `email.bounced` and validate the exact route and secret. Keep per-client limits on the identity and organization creation routes at the trusted edge. Set `IDENTITY_EMAIL_ENABLED=true`, `REGISTRATION_ENABLED=true`, `ACCOUNT_EMAIL_VERIFICATION_ENABLED=true` and `PASSWORD_RECOVERY_ENABLED=true` after rehearsing each flow. With both providers ready, set `INTEGRATIONS_ENABLED=true`. The web container receives runtime gates plus derived restriction booleans. It needs recreation to pick up environment changes.
+7. **Recreate only the intended services.** Use the new standalone Compose file, protected project settings, and final reviewed image references. Set `API_IMAGE`, `WEB_IMAGE`, `MIGRATE_IMAGE`, `ANALYTICS_IMAGE`, `POSTGRES_IMAGE` and `REDIS_IMAGE` to the intended references. Account for overrides from the prior release environment or historical overlay and verify resolved **image names only**. The old overlay overrides the API and several workers individually and omits the three optional workers. Use the shared API image setting instead of including that overlay. Default image tag interpolation still requires a valid `IMAGE_TAG`. Review runtime grants against the target API using the read-only verifier in the release workflow.
+
+   ```sh
+   compose=(docker compose --env-file .env.production-fresh -p worksphere-production-fresh -f compose.production.yaml)
+   "${compose[@]}" --profile tools --profile integrations config --quiet
+   "${compose[@]}" --profile tools --profile integrations config --images
+   "${compose[@]}" ps
+   "${compose[@]}" run --rm --no-deps -T --pull never --entrypoint node \
+     -v "$PWD/infra/runtime-verify.cjs:/release-runtime-verify.cjs:ro" api /release-runtime-verify.cjs
+   "${compose[@]}" --profile integrations up -d --no-deps --no-build --pull never --wait --wait-timeout 180 \
+     dispatcher notification-worker reminder-scheduler analytics-scheduler analytics-dispatcher analytics-worker \
+     email-worker webhook-worker attachment-worker
+   "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 api web
+   ```
+
+   Pull reviewed registry digests or load reviewed artifacts before these commands. Host-local references must exist on Azure. If email is ready and storage must wait, keep `INTEGRATIONS_ENABLED=false` and `OBJECT_STORAGE_PROVIDER=disabled`, stop any already running attachment worker, and omit `attachment-worker` from the targeted startup. Email, signed callbacks and identity gates can run with their individually configured provider in manual Compose. The reviewed release workflow groups all three optional workers under one toggle.
+8. **Verify through HTTPS before recording.** Check the [demo checklist](#demo-readiness-checklist). Store sanitized evidence and the exact image references privately.
+
+### Demo readiness checklist
+
+- [ ] Verify TLS, landing and login pages, session cookies, sign-out, and the provisioned owner, manager and member journeys. Check role and project boundaries.
+- [ ] Confirm restricted registration and recovery copy, generic responses for ineligible recipients, approved-mailbox registration, proof expiry and single use. Check verification and recovery only on eligible fixtures. The single mailbox can represent only one identity at a time. Use separate staged scenarios for existing unverified accounts and new registration. Keep controlled recovery for privileged or synthetic demo accounts.
+- [ ] Check an approved invitation, a rejected invitation to a synthetic non-allowed address, signed callback reconciliation and queue progress. If the approved mailbox already has an account, test signed-in invitation acceptance.
+- [ ] Upload and download a synthetic file, confirm unauthorized access is denied and check storage cleanup. Confirm API/worker/analytics readiness and data volume names after rollout.
+- [ ] Record the reviewed image identities, scan results and exceptions, HTTPS and provider checks, and rollback references before filming.
+
+### Rollback
+
+For an integration issue, disable the affected identity gates on API/web and recreate those containers. For queued work, keep compatible workers, keys and callbacks through the drain where safe. To stop submissions immediately, stop `email-worker` and keep the webhook worker configured while callbacks settle. If invitation issuance must also pause, temporarily block the invitation creation POST at ingress while leaving the signed callback route active. Pause attachments separately and retain the existing provider/bucket if files already exist. For application rollback, restore the prior protected environment and Compose configuration, restore the previously recorded image references, stop newly introduced optional workers as appropriate and recreate only the affected application services. Check binary compatibility with current schema and version 2 jobs first. Keep PostgreSQL, Redis, stored objects, credential changes and revocations. Verify HTTPS, role access, health and queue progress again. See [account lifecycle rollout](#account-lifecycle-rollout) and the separate [reviewed workflow rollback](release-pipeline.md#application-rollback).
 
 ## Account lifecycle rollout
 
@@ -214,21 +245,20 @@ volumes after verifying their Compose project labels. Keep `.vscode/` and privat
 planning files out of images and Git changes.
 
 
-## Runtime security package pins
+## Rebuild and review patched images
 
-The three runtime stages share `infra/debian-runtime-packages.txt`: exact Bookworm
-security versions for glibc, util-linux, PAM, shadow and zlib. Application dependency
-locks and language runtime versions remain unchanged. Only existing OS packages
-are upgraded. The pin reader accepts Windows CRLF checkouts. Refresh these pins
-when changing a base image; missing versions or required downgrades deliberately
-fail the build. Keep the configured Debian signature checks enabled and rescan the
-resulting images; cached builds do not establish current CVE status.
+The API and web runtimes and Prisma migration target upgrade installed packages from signed Bookworm repositories during image build and remove APT lists. This covers packages outside the previous exact runtime pins, including `libzstd1`. Runtime application images still run as `node` and omit npm/Yarn tooling. Prisma retains its tooling and runs as `node`. The analytics image retains its existing Debian pin file and stays on the deployed source tag for this rollout.
 
-The pinned runtime package updates removed six fixable CVEs from each application image in the recorded local scan. Residual findings
-remain (web/API: 2 critical + 5 high each; analytics: 2 critical + 21 high). Some
-refer to absent components or mismatched product associations, and others have no
-compatible Bookworm fix. No findings are suppressed. A production release requires
-review and explicit acceptance of any documented residual risk; local health/smoke
-success is not security approval. The detailed inventory and conditional acceptance
-record are retained in private release evidence; recheck their assumptions and rescan
-every candidate image before release.
+Build the standalone data-store recipes only when a new artifact is needed. They keep upstream entrypoints and apply signed Alpine package updates. The PostgreSQL build requires Alpine's gosu 1.19-r6 or newer from the base release's repository, replaces the downloaded entrypoint binary path with the APK-managed binary and verifies the switch to the PostgreSQL UID at build time. Do not mix Alpine branches or bypass signature verification.
+
+```sh
+docker build --pull --no-cache -f services/api/Dockerfile --target runtime -t worksphere-api:"$release" .
+docker build --pull --no-cache -f apps/web/Dockerfile --target runtime -t worksphere-web:"$release" .
+docker build --pull --no-cache -f services/api/Dockerfile --target migrate -t worksphere-migrate:"$release" .
+docker build --pull --no-cache -f infra/postgres.Dockerfile -t worksphere-postgres:"$release" .
+docker build --pull --no-cache -f infra/redis.Dockerfile -t worksphere-redis:"$release" .
+```
+
+These recipes reproduce the upgrade procedure using supportable packages. Repository contents change over time. Record the base and resulting image digests, installed packages and unsuppressed scan results for each reviewed release. Supply digest-qualified `POSTGRES_BASE` and `REDIS_BASE` via build arguments if reproducing a reviewed base. Retain approved image artifacts/digests for exact redeployment. Verify PostgreSQL privilege switching, runtime data and health, Redis authenticated PING and persistence, application runtime UIDs and migration tooling before replacing images.
+
+The supplied amd64 scans total 6 critical and 209 high findings before patching. The supplied patched candidates plus unchanged analytics total 6 critical and 173 high. The PostgreSQL scan identifies an earlier patched tag and still finds Go standard library issues in the inherited gosu executable. The operator recorded 5 critical and 149 high after the final patch, a reduction of 61 findings. The exact deployed PostgreSQL v3 image needs its own scan and privilege-switching evidence before attributing that total to the new build. These counts are aggregate scanner findings. Examples in the supplied reports include `libzstd1` 1.5.4+dfsg2-5 with a fix in 1.5.4+dfsg2-5+deb12u1 and remaining Debian zlib and analytics SQLite findings with no fix listed in those scans. Residual risks were accepted for the portfolio demonstration only. The deployment and new artifacts require their own verification and review.

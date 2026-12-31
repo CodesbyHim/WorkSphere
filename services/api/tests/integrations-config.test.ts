@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseIntegrationEnvironment } from "../src/config/integrations.js";
+import { permitsEmailDelivery, permitsRegistration } from "../src/email/recipient-policy.js";
 
 const key = Buffer.alloc(32, 19).toString("base64url");
 const local = {
@@ -53,6 +54,37 @@ describe("integration environment", () => {
 
   it("accepts complete secure production settings", () => {
     expect(parseIntegrationEnvironment(production).success).toBe(true);
+  });
+
+  it("canonicalizes the registration allowlist and the Resend testing recipient", () => {
+    const result = parseIntegrationEnvironment({ ...production, EMAIL_FROM: "Onboarding@Resend.dev",
+      REGISTRATION_ALLOWED_RECIPIENTS: " Demo@Example.test , backup@example.test, DEMO@example.test ",
+      RESEND_TEST_SENDER_RECIPIENT: " Demo@Example.test ",
+    });
+    expect(result).toMatchObject({ success: true, data: {
+      REGISTRATION_ALLOWED_RECIPIENTS: new Set(["demo@example.test", "backup@example.test"]),
+      RESEND_TEST_SENDER_RECIPIENT: "demo@example.test",
+    } });
+    if (!result.success) throw new Error("Synthetic testing sender config is invalid.");
+    expect(permitsRegistration(result.data, "demo@example.test")).toBe(true);
+    expect(permitsRegistration(result.data, "backup@example.test")).toBe(false);
+    expect(permitsEmailDelivery(result.data, "backup@example.test")).toBe(false);
+  });
+
+  it.each([" ", "fixture", "demo@example.test,", "demo@example.test,broken"])(
+    "rejects a malformed allowlist without retaining the supplied addresses", value => {
+      const result = parseIntegrationEnvironment({ ...production, REGISTRATION_ALLOWED_RECIPIENTS: value });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(JSON.stringify(result.error.issues)).not.toContain("demo@example.test");
+    },
+  );
+
+  it("requires exactly one testing recipient for the Resend testing sender", () => {
+    const testing = { ...production, EMAIL_FROM: "onboarding@resend.dev" };
+    for (const value of [undefined, "", "demo@example.test,other@example.test"]) {
+      expect(parseIntegrationEnvironment({ ...testing, RESEND_TEST_SENDER_RECIPIENT: value }).success).toBe(false);
+    }
+    expect(parseIntegrationEnvironment({ ...production, RESEND_TEST_SENDER_RECIPIENT: "demo@example.test" }).success).toBe(false);
   });
 
   it("accepts standard Base64 webhook secrets with plus, slash and valid padding", () => {

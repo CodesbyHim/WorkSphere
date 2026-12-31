@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 
 const sections = [["#product", "Product"], ["#preview", "Preview"], ["#how-it-works", "How it works"]] as const;
 
-export function PublicNavigation({ registrationEnabled }: { registrationEnabled: boolean }) {
+export function PublicNavigation({ registrationEnabled, registrationLabel = "Get started" }: { registrationEnabled: boolean; registrationLabel?: string }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="public-navigation" onKeyDown={event => {
@@ -18,7 +18,7 @@ export function PublicNavigation({ registrationEnabled }: { registrationEnabled:
       <div className="public-nav-sections">{sections.map(([href, label]) => <a key={href} href={href} onClick={() => setOpen(false)}>{label}</a>)}</div>
       <div className="public-nav-account">
         <Link className="public-nav-signin" href="/login">Sign in</Link>
-        {registrationEnabled && <Link className="public-button" href="/register">Get started<span aria-hidden="true">↗</span></Link>}
+        {registrationEnabled && <Link className="public-button" href="/register">{registrationLabel}<span aria-hidden="true">↗</span></Link>}
       </div>
     </nav>
   </div>;

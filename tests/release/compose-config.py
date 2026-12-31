@@ -18,7 +18,8 @@ values = {
     "MIGRATION_DATABASE_URL": "postgresql://worksphere_migrator:synthetic-migrator@postgres:5432/release_test",
 }
 environment = {k: v for k, v in os.environ.items() if k not in values and k not in {
-    "WEB_IMAGE", "API_IMAGE", "ANALYTICS_IMAGE", "MIGRATE_IMAGE", "INTEGRATIONS_ENABLED"}}
+    "WEB_IMAGE", "API_IMAGE", "ANALYTICS_IMAGE", "MIGRATE_IMAGE", "INTEGRATIONS_ENABLED",
+    "POSTGRES_IMAGE", "REDIS_IMAGE", "REGISTRATION_ALLOWED_RECIPIENTS", "RESEND_TEST_SENDER_RECIPIENT"}}
 
 
 def resolve_project(env_file, overrides, project):
@@ -56,4 +57,25 @@ with tempfile.TemporaryDirectory(prefix="worksphere-release-config-") as directo
     overrides.write_text("")
     services = resolve_project(env_file, overrides, "worksphere-production")
     assert services["api"]["image"] == "ghcr.io/codesbyhim/worksphere/worksphere-api:synthetic"
+    assert services["postgres"]["image"] == "postgres:17.12-alpine"
+    assert services["redis"]["image"] == "redis:7.4.12-alpine"
+    assert services["web"]["environment"]["REGISTRATION_RESTRICTED"] == ""
+    assert services["web"]["environment"]["DEMO_EMAIL_RESTRICTED"] == ""
     print("PASS: default production volume names and manual tag configuration remain valid")
+    overrides.write_text(
+        "API_IMAGE=worksphere-api:local\nPOSTGRES_IMAGE=worksphere-postgres:local\n"
+        "REDIS_IMAGE=worksphere-redis:local\nREGISTRATION_ALLOWED_RECIPIENTS=approved@example.invalid\n"
+        "RESEND_TEST_SENDER_RECIPIENT=mailbox@example.invalid\n"
+    )
+    services = resolve_project(env_file, overrides, "worksphere-production-fresh")
+    assert services["postgres"]["image"] == "worksphere-postgres:local"
+    assert services["redis"]["image"] == "worksphere-redis:local"
+    for name in ("api", *CORE):
+        assert services[name]["image"] == "worksphere-api:local"
+    for name in ("api", "email-worker"):
+        assert services[name]["environment"]["REGISTRATION_ALLOWED_RECIPIENTS"] == "approved@example.invalid"
+        assert services[name]["environment"]["RESEND_TEST_SENDER_RECIPIENT"] == "mailbox@example.invalid"
+    web = services["web"]["environment"]
+    assert web["REGISTRATION_RESTRICTED"] == web["DEMO_EMAIL_RESTRICTED"] == "true"
+    assert "RESEND_TEST_SENDER_RECIPIENT" not in web and "REGISTRATION_ALLOWED_RECIPIENTS" not in web
+    print("PASS: manual patched image selection and private recipient configuration")

@@ -6,8 +6,8 @@ import Link from "next/link";
 import { ApiError, auth, safeDestination } from "@/lib/auth-client";
 import { AuthFrame, authButton, authInput, authLink } from "../auth-frame";
 
-export function LoginForm({ registrationEnabled = false, recoveryEnabled = false }: {
-  registrationEnabled?: boolean; recoveryEnabled?: boolean;
+export function LoginForm({ registrationEnabled = false, recoveryEnabled = false, registrationRestricted = false }: {
+  registrationEnabled?: boolean; recoveryEnabled?: boolean; registrationRestricted?: boolean;
 }) {
   const params = useSearchParams();
   const destination = safeDestination(params.get("next"));
@@ -72,6 +72,6 @@ export function LoginForm({ registrationEnabled = false, recoveryEnabled = false
           <button type="submit" disabled={busy} className={`${authButton} w-full`}>{busy ? "Signing in…" : "Sign in"}</button>
           {recoveryEnabled && <Link href="/forgot-password" className={authLink}>Forgot password?</Link>}
         </form>}
-      {!initializing && registrationEnabled && <Link href="/register" className={authLink}>Create an account</Link>}
+      {!initializing && registrationEnabled && <Link href="/register" className={authLink}>{registrationRestricted ? "Demo registration" : "Create an account"}</Link>}
   </AuthFrame>;
 }

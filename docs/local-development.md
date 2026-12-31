@@ -13,6 +13,8 @@ On Linux and macOS, use `npm` and `cp -n .env.example .env` or copy the file man
 
 [Docker startup](#run-the-complete-stack-in-docker) · [Synthetic account](#provision-a-synthetic-demo-workspace) · [Optional integrations](#optional-mailpit-and-rustfs) · [Guided demonstration](#guided-demonstration) · [Native development](#start-the-connected-services)
 
+For restricted registration with local Mailpit, set `REGISTRATION_ALLOWED_RECIPIENTS` in the ignored Compose environment and enable the existing registration and identity email flags. Compose passes only derived booleans to the web container. If you start Next.js directly, set `REGISTRATION_RESTRICTED=true` for the same UI copy. [Local identity email setup](architecture/identity-email.md#local-verification-and-rollout)
+
 ## Run the complete stack in Docker
 
 Start Docker Engine in Linux container mode. Configure the ignored root `.env` using the [data service setup](#run-postgresql-and-redis-locally). Set `AUTH_JWT_SECRET` to a random base64url value as described in `.env.example` and set `AUTH_TRUSTED_ORIGIN` to the exact browser origin. Stop native servers on the host ports reserved for Compose. Run from the repository root in PowerShell.

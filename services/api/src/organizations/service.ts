@@ -1,3 +1,4 @@
+import { permitsEmailDelivery } from "../email/recipient-policy.js";
 import {
   organizationOnboarding, callerFields, consumePendingInvitation, findActiveMemberByEmail, findActiveOrganization, findInvitationByDigest,
   findMemberForReview, findOrganizationActor, findOrganizationMembership, findOtherEnabledOwner, findPendingInvitation,
@@ -315,7 +316,10 @@ export function createOrganizationService(db: PrismaClient, integrations?: Integ
       }
       await actor(db, userId, id);
       await checkLimit?.();
-      if (emailInvitations && integrations?.EMAIL_PROVIDER === "disabled") throw new DomainError(503, "EMAIL_UNAVAILABLE", "Invitation delivery is unavailable.");
+      if (emailInvitations && integrations && (integrations.EMAIL_PROVIDER === "disabled" ||
+        !permitsEmailDelivery(integrations, normalizedEmail))) {
+        throw new DomainError(503, "EMAIL_UNAVAILABLE", "Invitation delivery is unavailable for this recipient.");
+      }
       const token = opaqueToken();
       const invitation = await db.$transaction(async tx => {
         await lock(tx, id);

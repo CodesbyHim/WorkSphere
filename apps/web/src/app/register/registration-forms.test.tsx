@@ -27,6 +27,16 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
+it("describes restricted demo access and acknowledges a request without claiming delivery", async () => {
+  render(<RegistrationRequest restricted />);
+  expect(screen.getByRole("heading", { name: "Demo registration" })).toBeTruthy();
+  expect(screen.getByText(/limited to approved email addresses/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "fixture@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request a link" }));
+  expect(await screen.findByRole("heading", { name: "Request received" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toMatch(/^If this address/);
+});
+
 it("shows a pending email request and prevents resend until cooldown ends", async () => {
   vi.useFakeTimers();
   let resolve!: () => void;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalIdentityRecipient } from "../identity/challenge-secrets.js";
 
 const bool = z.enum(["true", "false"]).default("false").transform(value => value === "true");
 const boundedInt = (min: number, max: number, fallback: number) => z
@@ -9,6 +10,12 @@ const url = (protocol: RegExp) => z.url({ protocol }).refine(value => {
   return !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
 });
 const optional = <T extends z.ZodType>(schema: T) => z.preprocess(value => value === "" ? undefined : value, schema.optional());
+const recipient = z.string().transform((value, ctx) => {
+  const email = canonicalIdentityRecipient(value);
+  if (email) return email;
+  ctx.addIssue({ code: "custom", message: "Expected a valid recipient email address." });
+  return z.NEVER;
+});
 const base = z.object({
   INTEGRATIONS_ENABLED: bool,
   EMAIL_PROVIDER: z.enum(["disabled", "mailpit", "resend"]).default("disabled"),
@@ -18,6 +25,7 @@ const base = z.object({
   MAILPIT_HOST: z.string().trim().min(1).max(253).default("mailpit"),
   MAILPIT_PORT: boundedInt(1, 65535, 1025),
   RESEND_API_KEY: optional(z.string().regex(/^re_[A-Za-z0-9_-]{12,}$/)),
+  RESEND_TEST_SENDER_RECIPIENT: optional(recipient),
   RESEND_WEBHOOK_SIGNING_SECRET: optional(z.string()
     .regex(/^whsec_(?:[A-Za-z0-9+/]{16,}|[A-Za-z0-9_-]{16,})={0,2}$/)
     .refine(value => {
@@ -31,6 +39,8 @@ const base = z.object({
   TRUST_INVITATION_MAILBOX_PROOF: bool,
   ACCOUNT_EMAIL_VERIFICATION_ENABLED: bool,
   REGISTRATION_ENABLED: bool,
+  REGISTRATION_ALLOWED_RECIPIENTS: optional(z.string().transform(value => value.split(","))
+    .pipe(z.array(recipient).max(100)).transform(values => new Set(values))),
   PASSWORD_RECOVERY_ENABLED: bool,
   INVITATION_TOKEN_ENCRYPTION_KEYS: optional(z.string()),
   INVITATION_TOKEN_ENCRYPTION_KEY_VERSION: optional(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)),
@@ -94,6 +104,11 @@ const base = z.object({
   }
   if (config.EMAIL_PROVIDER === "resend" && (!config.RESEND_API_KEY || !config.RESEND_WEBHOOK_SIGNING_SECRET)) {
     ctx.addIssue({ code: "custom", path: ["RESEND_API_KEY"], message: "Resend API and webhook signing secrets are required for Resend." });
+  }
+  const testingSender = config.EMAIL_PROVIDER === "resend" && config.EMAIL_FROM?.toLowerCase() === "onboarding@resend.dev";
+  if (testingSender !== Boolean(config.RESEND_TEST_SENDER_RECIPIENT)) {
+    ctx.addIssue({ code: "custom", path: ["RESEND_TEST_SENDER_RECIPIENT"],
+      message: "The Resend testing sender requires one configured test recipient. Other senders must omit it." });
   }
   if (config.OBJECT_STORAGE_PROVIDER !== "disabled" && (!config.OBJECT_STORAGE_ENDPOINT || !config.OBJECT_STORAGE_REGION ||
       !config.OBJECT_STORAGE_BUCKET || !config.OBJECT_STORAGE_ACCESS_KEY_ID || !config.OBJECT_STORAGE_SECRET_ACCESS_KEY)) {

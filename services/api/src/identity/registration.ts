@@ -9,7 +9,7 @@ import { hashPassword } from "./password.js";
 const purpose = "registration" as const;
 
 export function createRegistration(db: PrismaClient, email: IdentityEmailRuntime) {
-  const challenges = createIdentityChallenges(createIdentityChallengePolicy(), email.secrets);
+  const challenges = createIdentityChallenges(createIdentityChallengePolicy(), email.secrets, email.permitsIntake);
   return {
     async request(address: string, requestId: string) {
       await db.$transaction(tx => email.enqueueIntake(tx, { purpose, email: address, requestId }));

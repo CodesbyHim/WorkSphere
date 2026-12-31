@@ -15,6 +15,7 @@ import { lockIdentityRecipient } from "../src/identity/challenge.repository.js";
 import { createIdentityChallengeSecrets } from "../src/identity/challenge-secrets.js";
 import { createIdentityChallenges } from "../src/identity/challenges.js";
 import { hashPassword } from "../src/identity/password.js";
+import { createRegistration } from "../src/identity/registration.js";
 import { createSessionService } from "../src/identity/sessions.js";
 import { opaqueToken } from "../src/identity/tokens.js";
 import { createOrganizationService } from "../src/organizations/service.js";
@@ -65,6 +66,35 @@ async function issue(address: string, issuer = challenges, purpose: "registratio
 }
 const waitUntil = (time: Date, marginMs: number) =>
   pool.query("SELECT pg_sleep_until($1::timestamptz + $2 * interval '1 millisecond')", [time, marginMs]);
+
+it("receives generic intake and enforces the current allowlist at issuance, proof checking and completion", async () => {
+  const allowed = email(), removed = email(), excluded = email();
+  const restricted = { ...defaults.integrations, REGISTRATION_ALLOWED_RECIPIENTS: new Set([allowed]) };
+  const identity = createIdentityEmailRuntime(prisma, restricted, { enabled: true, secrets }, async () => true);
+  const registration = createRegistration(prisma, identity);
+  const previousProof = await issue(removed);
+  expect(await createRegistration(prisma, identityEmail).check(previousProof.token)).toBe(removed);
+  for (const address of [` ${allowed.toUpperCase()} `, excluded]) {
+    await expect(registration.request(address, randomUUID())).resolves.toBeUndefined();
+  }
+  const issuer = createIdentityChallenges(createIdentityChallengePolicy(), secrets, identity.permitsIntake);
+  const blocked = await prisma.identityEmailRequest.findFirstOrThrow({ where: secrets.recipientFingerprint(excluded) });
+  expect(await prisma.$transaction(tx => issuer.issueChallenge(tx, blocked.id))).toBeNull();
+  expect(await prisma.identityEmailRequest.findUniqueOrThrow({ where: { id: blocked.id } })).toMatchObject({
+    status: "suppressed", recipientCiphertext: null,
+  });
+  const intake = await prisma.identityEmailRequest.findFirstOrThrow({ where: secrets.recipientFingerprint(allowed) });
+  const proof = await prisma.$transaction(tx => issuer.issueChallenge(tx, intake.id));
+  expect(proof).not.toBeNull();
+  expect(await registration.check(proof!.token)).toBe(allowed);
+  await registration.complete({ token: proof!.token, displayName, password }, randomUUID());
+  expect(await prisma.user.findUnique({ where: { normalizedEmail: allowed } })).toBeTruthy();
+  await expect(registration.check(previousProof.token)).rejects.toMatchObject({ code: "INVALID_OR_EXPIRED_LINK" });
+  await expect(registration.complete({ token: previousProof.token, displayName, password }, randomUUID()))
+    .rejects.toMatchObject({ code: "INVALID_OR_EXPIRED_LINK" });
+  expect(await prisma.user.findUnique({ where: { normalizedEmail: removed } })).toBeNull();
+  expect(await prisma.identityChallenge.findUniqueOrThrow({ where: { id: previousProof.id } })).toMatchObject({ consumedAt: null });
+});
 
 it("keeps intake generic and encrypted for new, existing, disabled and recipient-limited addresses", async () => {
   const address = email(), existing = await account(), disabled = await account();
