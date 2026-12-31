@@ -112,7 +112,7 @@ export function MemberConfirmation({ action, organization, close, completed, fal
   }
 
   return <dialog ref={dialog} aria-labelledby="member-confirmation-title" aria-describedby="member-confirmation-description"
-    className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-stone-300 bg-white p-6 shadow-lg backdrop:bg-stone-900/50"
+    className="workspace-dialog"
     onCancel={event => { event.preventDefault(); if (!pending.current) close(); }}>
     <h2 id="member-confirmation-title" className="text-xl font-semibold">{headings[kind]}</h2>
     <div id="member-confirmation-description" className="mt-2 space-y-2 text-sm text-stone-700">
@@ -137,7 +137,8 @@ export function MemberConfirmation({ action, organization, close, completed, fal
       {busy && <p role="status" className="text-sm text-stone-700">Applying change…</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button ref={cancel} type="button" disabled={busy} onClick={close} className={adminButton}>Cancel</button>
-        <button type="submit" disabled={busy || requiresReview || (kind === "role" && role === member.role)} className={adminPrimary}>{submitLabels[kind]}</button>
+        <button type="submit" disabled={busy || requiresReview || (kind === "role" && role === member.role)}
+          className={kind === "remove" ? "workspace-destructive-action disabled:opacity-50" : adminPrimary}>{submitLabels[kind]}</button>
       </div>
     </form>
   </dialog>;

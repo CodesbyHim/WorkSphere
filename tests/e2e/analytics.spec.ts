@@ -14,7 +14,7 @@ async function login(page: Page, name: string) {
   await expect(page).toHaveURL(/\/api\/workspace/);
 }
 
-test("real analytics refresh retries, persists known metrics, and revalidates tenant access", async ({ browser }) => {
+test("real analytics refresh retries, persists known metrics, and revalidates tenant access", async ({ browser }, testInfo) => {
   const project = (await db.query<{ id: string }>(
     "SELECT id FROM projects WHERE organization_id=$1 AND project_key='ANALYTICS-E2E'",
     [id(1)],
@@ -66,6 +66,13 @@ test("real analytics refresh retries, persists known metrics, and revalidates te
     await expect(page.getByText(/Sample size: 1/)).toBeVisible();
     await expect(page.getByText(/2 completed/)).toBeVisible();
     await expect(page.getByText(/Snapshot \d{4}-\d{2}-\d{2} · computed/)).toBeVisible();
+    const analytics = page.getByRole("region", { name: "Project analytics" });
+    await expect(analytics.getByRole("progressbar", { name: "Task completion" })).toHaveAttribute("value", "50");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await analytics.screenshot({ path: testInfo.outputPath("analytics-desktop.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await analytics.screenshot({ path: testInfo.outputPath("analytics-mobile.png") });
 
     const repeatedResponse = page.waitForResponse(response =>
       response.url().endsWith("/analytics/refresh") && response.request().method() === "POST",

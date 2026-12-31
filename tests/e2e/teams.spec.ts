@@ -12,7 +12,7 @@ async function login(page: Page, username: string) {
   await page.getByLabel("Email", { exact: true }).fill(`${username}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 }
 
 test("a workspace owner creates and renames a team, manages a later-page candidate, and updates a reader's roster", async ({ page, browser }) => {

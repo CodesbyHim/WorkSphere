@@ -2,7 +2,7 @@
 
 WorkSphere helps organizations plan projects, coordinate work, and track delivery. A tenant is one organization. Each organization must be able to access only the records permitted by its membership, role, and resource assignments.
 
-This page defines target behavior and engineering acceptance criteria. See the [current capabilities and limitations](../README.md#current-capabilities) for implementation status.
+This page defines target behavior and engineering acceptance criteria. See the [current capabilities](../README.md#what-teams-can-do) for implementation status.
 
 ## Product capabilities
 

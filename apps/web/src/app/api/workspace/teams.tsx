@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkspaceAvatar, WorkspaceBadge, WorkspaceIcon } from "./workspace-primitives";
+
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -31,11 +33,12 @@ export function TeamDirectory({ organizationId }: { organizationId: string }) {
   const query = useQuery({ ...teamDirectory(session, organizationId, pages.filters), enabled: Boolean(role) });
   const denied = useReadDenial(query.error, checkAccess);
   return <section className={`${adminPanel} space-y-5`}>
-    <h1 className="text-2xl font-semibold">Teams</h1>
+    <h1 className="workspace-title">Teams</h1>
     {role === "owner" && !denied && <CreateTeam organizationId={organizationId} refresh={refreshTeams} checkAccess={checkAccess} />}
     {role && <TeamPages pages={pages} query={query} title="teams" searchLabel="Search team names" empty="There are no teams in this organization.">
-      {rows => <ul className="divide-y divide-stone-200">{rows.map(team => <li key={team.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-        <Link href={teamWorkspacePath(organizationId, team.id)} className="min-w-0 break-words font-semibold text-teal-800 underline">{team.name}</Link>
+      {rows => <ul className="workspace-admin-list">{rows.map(team => <li key={team.id}>
+        <div className="workspace-row-identity min-w-0"><span className="workspace-project-symbol"><WorkspaceIcon name="people" /></span>
+          <Link href={teamWorkspacePath(organizationId, team.id)} className="workspace-text-link font-semibold">{team.name}</Link></div>
         <span className="text-sm text-stone-700">{team.rosterCount} {team.rosterCount === 1 ? "member" : "members"}</span>
       </li>)}</ul>}
     </TeamPages>}
@@ -114,7 +117,7 @@ function RosterContent({ team, pages, query, canManage, refresh, checkAccess }: 
     requestAnimationFrame(() => heading.current?.focus());
   }
   return <>
-    <h1 ref={heading} tabIndex={-1} className="break-words text-2xl font-semibold">{team.name}</h1>
+    <h1 ref={heading} tabIndex={-1} className="workspace-title [overflow-wrap:anywhere]">{team.name}</h1>
     <p>{team.rosterCount} {team.rosterCount === 1 ? "member" : "members"}</p>
     {status && <p role="status">{status}</p>}
     {canManage && !action && <div className="flex flex-wrap gap-2">
@@ -125,17 +128,18 @@ function RosterContent({ team, pages, query, canManage, refresh, checkAccess }: 
       actions={actions} close={close} completed={completed} />}
     {canManage && action?.kind === "add" && <CandidatePicker organizationId={team.organizationId} teamId={team.id}
       actions={actions} close={close} completed={completed} checkAccess={checkAccess} />}
-    <h2 className="text-lg font-semibold" id="team-roster">Team roster</h2>
+    <h2 className="workspace-section-title" id="team-roster">Team roster</h2>
     <TeamPages pages={pages} query={query} title="roster members" searchLabel="Search roster members" empty="This team has no members.">
-      {rows => <ul aria-labelledby="team-roster" className="divide-y divide-stone-200">{rows.map(row => {
+      {rows => <ul aria-labelledby="team-roster" className="workspace-admin-list">{rows.map(row => {
         const name = row.member.user.displayName;
-        return <li key={row.memberId} className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div className="min-w-0 break-words">
-            <p className="font-medium">{name}</p>
-            <p className="text-sm text-stone-700"><span className="capitalize">{row.member.role}</span> · {row.member.enabled ? "Enabled" : "Disabled"} · Joined{" "}
-              <time dateTime={row.joinedAt}>{new Date(row.joinedAt).toLocaleDateString()}</time></p>
+        return <li key={row.memberId}>
+          <div className="workspace-row-identity min-w-0"><WorkspaceAvatar name={name} />
+            <div className="min-w-0"><p className="font-medium">{name}</p>
+              <p className="flex flex-wrap items-center gap-1.5 text-sm text-stone-700"><span className="capitalize">{row.member.role}</span>
+                <WorkspaceBadge tone={row.member.enabled ? "success" : "neutral"}>{row.member.enabled ? "Enabled" : "Disabled"}</WorkspaceBadge>
+                <time dateTime={row.joinedAt}>Joined {new Date(row.joinedAt).toLocaleDateString()}</time></p></div>
           </div>
-          {canManage && <button type="button" className={adminButton} aria-label={`Remove ${name}`} disabled={actions.busy || Boolean(action)}
+          {canManage && <button type="button" className="workspace-text-button workspace-danger disabled:opacity-50" aria-label={`Remove ${name}`} disabled={actions.busy || Boolean(action)}
             onClick={event => begin({ kind: "remove", row, trigger: event.currentTarget })}>Remove</button>}
         </li>;
       })}</ul>}

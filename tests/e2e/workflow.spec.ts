@@ -62,7 +62,7 @@ async function submitLogin(page: Page, name: string) {
   await page.getByLabel("Password", { exact: true }).fill(process.env.E2E_PASSWORD!);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/api\/workspace/);
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 }
 
 async function login(page: Page, name: string) {
@@ -108,7 +108,7 @@ test("combined concurrency: two editors, transactional history, durable notifica
     await b.getByLabel("New from status").selectOption("TODO");
     await b.getByLabel("New to status").selectOption("DONE");
     await b.getByRole("button", { name: "Create rule", exact: true }).click();
-    await expect(b.getByText("TODO \u2192 DONE")).toBeVisible();
+    await expect(b.getByText("To do \u2192 Done")).toBeVisible();
     await openEditor(a); await openEditor(b); await clean.goto(task);
     await expect(clean.getByRole("heading", { name: "Fixture cobalt task", exact: true })).toBeVisible();
     await expect(a.getByText("Based on version 1")).toBeVisible();
@@ -124,7 +124,7 @@ test("combined concurrency: two editors, transactional history, durable notifica
     await expect(b.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Preserved B title");
     await expect(b.getByText(/Based on version 1/)).toBeVisible();
     await expect(clean.getByRole("heading", { name: "Accepted A title", exact: true })).toBeVisible();
-    await expect(clean.getByText("task.updated · Version 2", { exact: true })).toBeVisible();
+    await expect(clean.getByText("Task updated · Version 2", { exact: true })).toBeVisible();
     expect((await save(b, 409, 1)).error.code).toBe("CONFLICT");
     await integrity(2, 1);
     // Assert delivery for this accepted event before the separate deliberate retry.
@@ -162,14 +162,14 @@ test("combined concurrency: two editors, transactional history, durable notifica
     // Check the complete memory draft, not only the conflicting title.
     await review.getByText("Review local draft", { exact: true }).click();
     const draft = review.locator("details");
-    for (const value of ["Preserved B title", "Combined B description", "TODO", "MEDIUM", "Empty", "cobalt-owner", id(71)]) {
+    for (const value of ["Preserved B title", "Combined B description", "To do", "Medium", "Empty", "cobalt-owner", id(71)]) {
       await expect(draft.getByText(value, { exact: true }).first()).toBeVisible();
     }
     const titleComparison = review.locator("div.rounded-lg").filter({ has: b.getByRole("heading", { name: "Title", exact: true }) });
     for (const value of ["Fixture cobalt task", "Preserved B title", "Accepted A title"]) {
       await expect(titleComparison.getByText(value, { exact: true })).toBeVisible();
     }
-    await expect(review.getByText("HIGH", { exact: true })).toBeVisible();
+    await expect(review.getByText("High", { exact: true })).toBeVisible();
     await review.getByLabel("Value for Title").selectOption("latest");
     await review.getByLabel("Value for Description").selectOption("local");
     let patches = 0;
@@ -191,8 +191,8 @@ test("combined concurrency: two editors, transactional history, durable notifica
       await expect(page.getByRole("heading", { name: "Accepted A title", exact: true })).toBeVisible();
       await expect(page.getByText("Combined B description", { exact: true })).toBeVisible();
       await expect(page.locator("dd").filter({ hasText: /^3$/ })).toBeVisible();
-      await expect(page.locator("dd").filter({ hasText: /^HIGH$/ })).toBeVisible();
-      await expect(page.getByText("task.updated · Version 3", { exact: true })).toBeVisible();
+      await expect(page.locator("dd").filter({ hasText: /^High$/ })).toBeVisible();
+      await expect(page.getByText("Task updated · Version 3", { exact: true })).toBeVisible();
     }
     console.log("Concurrency: PATCH 200 v2; PATCH 409 CONFLICT (still v2); apply 0 PATCH; PATCH 200 v3; DB: 2 updates, activity v1/v2/v3, 3 matching outbox events.");
   } finally { await aContext.close(); await bContext.close(); await cleanContext.close(); }
@@ -208,7 +208,7 @@ test("authentication: protected routes, invalid login, restoration, actual refre
   expect((await invalid).status()).toBe(401);
   await login(page, "cobalt-owner");
   await page.reload();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
   // Stop workspace requests before expiring the cookie and starting restoration.
   await page.goto("about:blank");
   // Remove only the access cookie to exercise real refresh with a valid refresh cookie.
@@ -217,6 +217,7 @@ test("authentication: protected routes, invalid login, restoration, actual refre
   await page.goto("/login");
   expect((await refreshed).status()).toBe(204);
   await expect(page).toHaveURL(/\/api\/workspace/);
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);
   await page.goto(task); await expect(page).toHaveURL(/\/login/);
@@ -259,6 +260,7 @@ test("tenant isolation and organization switching", async ({ page }) => {
   await expect(page.getByText(/not available|not have access|no longer available/i)).toBeVisible();
   await expect(page.getByText("Fixture willow task", { exact: true })).toHaveCount(0);
   expect((await page.request.get(taskApi.replace(id(1), id(2)).replace(id(61), id(62)).replace(id(81), id(82)))).status()).toBe(404);
+  await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
@@ -296,7 +298,7 @@ test("owner creates project, milestone and task; desktop/mobile and keyboard", a
     await page.getByRole("button", { name: "Create task", exact: true }).click();
     expect((await taskCreated).status()).toBe(201);
     await expect(page.getByRole("heading", { name: "Browser task", exact: true })).toBeVisible();
-    await expect(page.getByText("task.created · Version 1", { exact: true })).toBeVisible();
+    await expect(page.getByText("Task created · Version 1", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => Reflect.get(window, "workflowNavigationMarker"))).toBe(true);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -376,7 +378,7 @@ test("owner manages grants while a manager assigns a task and a revoked member l
     await expect(member.getByText("Delegated work")).toHaveCount(0);
     await expect(picker).toHaveValue("");
     await expect(picker.locator("option", { hasText: "Assigned member" })).toHaveCount(0);
-    await expect(manager.getByText("task.assignment_revoked · Version 2")).toBeVisible();
+    await expect(manager.getByText("Task assignment removed · Version 2")).toBeVisible();
     await member.goto(`${project}/tasks/${id(84)}`);
     await expect(member.getByRole("heading", { name: "Assigned task", exact: true })).toBeVisible();
     await expect(member.getByRole("button", { name: "Edit task" })).toBeVisible();
@@ -399,6 +401,7 @@ test("pages project work, updates a milestone live, and edits a one-level subtas
     await tasks.getByRole("button", { name: "Load more tasks", exact: true }).click();
     await expect(tasks.getByRole("link", { name: "Directory task 22", exact: true })).toBeVisible();
     await expect(tasks.getByRole("link", { name: "Directory task 1", exact: true })).toBeVisible();
+    await tasks.locator("summary").getByText("Filters", { exact: true }).click();
     await tasks.getByLabel("Filter tasks by status").selectOption("TODO");
     await tasks.getByLabel("Filter tasks by priority").selectOption("HIGH");
     await tasks.getByLabel("Filter tasks by overdue status").selectOption("true");
@@ -435,7 +438,12 @@ test("pages project work, updates a milestone live, and edits a one-level subtas
     await ownerPage.getByRole("button", { name: "Save milestone" }).click();
     await expect(ownerPage.getByText("Milestone saved.")).toBeVisible();
     await expect(auditorPage.getByRole("heading", { name: longTitle, exact: true })).toBeVisible();
-    await expect(auditorPage.getByText("2027-02-01", { exact: false })).toBeVisible();
+    const due = auditorPage.locator('time[datetime="2027-02-01"]');
+    const formatted = await auditorPage.evaluate(() => new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeZone: "UTC",
+    }).format(new Date("2027-02-01T00:00:00Z")));
+    await expect(due).toBeVisible();
+    await expect(due).toHaveText(formatted);
     expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(ownerPage.getByRole("region", { name: "Milestone tasks" }).getByRole("link", { name: "Directory task 20", exact: true })).toBeVisible();
 
@@ -459,11 +467,11 @@ test("pages project work, updates a milestone live, and edits a one-level subtas
     await ownerPage.getByLabel("Priority", { exact: true }).selectOption("URGENT");
     await ownerPage.getByRole("button", { name: "Save changes" }).click();
     await expect(ownerPage.getByText("Task saved.")).toBeVisible();
-    await expect(ownerPage.getByText(/task.updated · Version 2/)).toBeVisible();
+    await expect(ownerPage.getByText(/Task updated · Version 2/)).toBeVisible();
     await ownerPage.getByRole("link", { name: "Directory parent" }).click();
     await expect(ownerPage).toHaveURL(parentPath);
     const subtasks = ownerPage.getByRole("region", { name: "Subtasks" });
-    await expect(subtasks.getByText(/URGENT/)).toBeVisible();
+    await expect(subtasks.getByText("Urgent", { exact: true })).toBeVisible();
     await subtasks.getByRole("link", { name: "Directory child" }).click();
     await expect(ownerPage.getByRole("heading", { name: "Directory child" })).toBeVisible();
     expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

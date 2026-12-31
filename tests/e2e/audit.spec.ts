@@ -9,10 +9,10 @@ const org=`${workspace}/organizations/${orgId}`;
 async function login(page:Page,username:string){
   const password=process.env.E2E_PASSWORD;if(!password)throw new Error("Isolated browser fixture password required.");
   await page.goto("/login");await page.getByLabel("Email",{exact:true}).fill(`${username}@example.test`);await page.getByLabel("Password",{exact:true}).fill(password);
-  await page.getByRole("button",{name:"Sign in",exact:true}).click();await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();await expect(page.getByRole("button",{name:"Account menu"})).toBeVisible();
 }
 
-test("owners browse persisted organization events, filter pages, and keep the feed usable on mobile",async({page})=>{
+test("owners browse persisted organization events, filter pages, and keep the feed usable on mobile",async({page},testInfo)=>{
   await login(page,"cobalt-owner");await expect(page.getByRole("link",{name:"Audit history",exact:true})).toBeVisible();
   await page.getByRole("link",{name:"Audit history",exact:true}).click();await expect(page.getByText("Organization audit history",{exact:true})).toBeVisible();
   await expect(page.getByRole("heading",{name:"Project settings updated"}).first()).toBeVisible();
@@ -20,7 +20,9 @@ test("owners browse persisted organization events, filter pages, and keep the fe
   await expect(page.getByRole("heading",{name:"Project settings updated"}).first()).toBeVisible();
   await page.getByRole("button",{name:"Load more events"}).click();
   await expect(page.getByRole("heading",{name:"Project settings updated"})).toHaveCount(55);
+  await page.screenshot({ path: testInfo.outputPath("organization-audit-desktop.png") });
   await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("organization-audit-mobile.png") });
 });
 
 test("a granted auditor can browse project history but not organization history",async({page})=>{
@@ -36,7 +38,9 @@ test("manager and platform flag alone do not expose audit navigation or routes",
     const context=await browser.newContext();
     try{
       const page=await context.newPage();await login(page,name);await page.goto(org);
+      await page.getByRole("button",{name:"Account menu"}).click();
       await expect(page.getByText(`${name}@example.test`,{exact:true})).toBeVisible();
+      await page.keyboard.press("Escape");
       if(name==="platform-admin") await expect(page.getByText("This organization is no longer available.")).toBeVisible();
       else await expect(page.getByLabel("Current organization").locator("option:checked")).toHaveText("Fixture cobalt · manager");
       await expect(page.getByRole("link",{name:"Audit history",exact:true})).toHaveCount(0);

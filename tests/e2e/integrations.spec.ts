@@ -84,13 +84,27 @@ test("owner sends real Mailpit invitations and new and existing recipients onboa
   await existingPage.close(); await recipient.close();
 });
 
-test("revoked invitations reject and task attachments stream through authorized browser proxy", async ({ page, browser }) => {
+test("revoked invitations reject and task attachments stream through authorized browser proxy", async ({ page, browser }, testInfo) => {
   await login(page);
   await createInvitationWorkspace(page, `Revoked onboarding ${Date.now()}`);
   const email = `revoked-${Date.now()}@example.test`;
   await inviteSettings(page, email);
   const inviteLink = linkFrom(await messageFor(email));
   await page.reload();
+  await expect(page.getByRole("row", { name: new RegExp(email) })).toBeVisible();
+  const row = page.getByRole("row", { name: new RegExp(email) });
+  const shortValues = row.locator('[data-column="Role"] .capitalize, time, button');
+  expect(await shortValues.count()).toBe(4);
+  expect(await shortValues.evaluateAll(nodes => nodes.every(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set(Array.from(range.getClientRects()).filter(rect => rect.width).map(rect => Math.round(rect.top))).size === 1;
+  }))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("invitations-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("row", { name: new RegExp(email) }).screenshot({ path: testInfo.outputPath("invitation-mobile.png") });
   page.once("dialog", dialog => void dialog.accept());
   await page.getByRole("button", { name: new RegExp(`Revoke invitation for ${email}`) }).click();
   const recipient = await browser.newPage(); await recipient.goto(inviteLink);
@@ -105,6 +119,10 @@ test("revoked invitations reject and task attachments stream through authorized 
   const input = page.getByLabel("Choose a file");
   await input.setInputFiles({ name: "browser-check.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2\n") });
   await expect(page.getByText("browser-check.csv", { exact: true })).toBeVisible();
+  const attachments = page.getByRole("region", { name: "Attachments" });
+  await attachments.screenshot({ path: testInfo.outputPath("attachments-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await attachments.screenshot({ path: testInfo.outputPath("attachments-desktop.png") });
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download browser-check.csv" }).click(); await download;
   page.once("dialog", dialog => void dialog.accept());

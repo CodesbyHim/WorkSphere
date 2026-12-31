@@ -83,15 +83,14 @@ export function organizationDirectory(session: QuerySession) {
   });
 }
 
-export function organizationProjects(session: QuerySession, organizationId: string) {
+export function organizationProjects(session: QuerySession, organizationId: string, search = "", cursor?: string) {
+  const firstPage = workspaceKeys.projects(session, organizationId);
+  const params = new URLSearchParams({ limit: String(firstPage[6].limit) });
+  if (search) params.set("search", search);
+  if (cursor) params.set("cursor", cursor);
   return queryOptions({
-    queryKey: workspaceKeys.projects(session, organizationId),
-    async queryFn({ signal, queryKey }) {
-      const { limit } = queryKey[6];
-      const result = await apiRequest<Page<Project>>(
-        `organizations/${organizationId}/projects?limit=${limit}`, "GET", undefined, { signal },
-      );
-      return result.data;
-    },
+    queryKey: search || cursor ? [...firstPage, search, cursor ?? null] : firstPage,
+    queryFn: ({ signal }) => apiRequest<Page<Project>>(
+      `organizations/${organizationId}/projects?${params}`, "GET", undefined, { signal }),
   });
 }

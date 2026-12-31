@@ -1,15 +1,29 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
 import { useEffect, useState } from "react";
 import { ApiError, apiRequest } from "@/lib/auth-client";
-import { Notice } from "./workspace-ui";
+import { Notice } from "./workspace-notice";
+import { WorkspaceIcon, workLabel } from "./workspace-primitives";
 
 export type Activity = {
   id: string; kind: string; occurredAt: string; acceptedVersion: number | null;
   actorKind: string; actor: { displayName: string } | null; delta: Record<string, unknown>;
 };
-const fields = ["title", "description", "status", "priority", "dueOn", "completedAt", "milestoneId", "assigneeId", "parentId"];
-const value = (v: unknown) => v === null ? "None" : typeof v === "string" || typeof v === "number" ? String(v) : "Unavailable";
+const fields = {
+  title: "Title", description: "Description", status: "Status", priority: "Priority", dueOn: "Due date",
+  completedAt: "Completed at", milestoneId: "Milestone", assigneeId: "Assignee", parentId: "Parent task",
+};
+const events: Record<string, string> = {
+  "task.created": "Task created", "task.updated": "Task updated",
+  "task.assignment_revoked": "Task assignment removed",
+};
+const value = (v: unknown, field: string) => {
+  if (v === null) return "None";
+  if (typeof v === "string") return field === "status" || field === "priority" ? workLabel(v) : v;
+  return typeof v === "number" ? String(v) : "Unavailable";
+};
 
 // The parent keys this component by task scope and accepted version. Activity refresh
 // never replaces task editor state, and cleanup rejects late requests after unmount.
@@ -40,24 +54,25 @@ export function TaskActivity({ path }: { path: string }) {
     setLoading(true);
     setRequest({ cursor: next, attempt: request.attempt + 1 });
   }
-  return <section aria-labelledby="activity-title" className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
-    <h2 id="activity-title" className="text-xl font-semibold">Activity history</h2>
-    <ol className="space-y-4">
-      {entries.map((entry) => <li key={entry.id} className="space-y-2 border-b border-stone-200 pb-4 break-words">
-        <p className="font-medium">{entry.kind}{entry.acceptedVersion !== null && ` · Version ${entry.acceptedVersion}`}</p>
-        <p>{entry.actor?.displayName ?? (entry.actorKind === "system" ? "System" : "Unavailable actor")} · <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time></p>
-        <dl className="space-y-2">
-          {fields.filter((field) => Object.hasOwn(entry.delta, field)).map((field) => {
+  return <section aria-labelledby="activity-title" className="workspace-surface space-y-4">
+    <h2 id="activity-title" className="workspace-section-title">Activity history</h2>
+    <ol className="workspace-timeline">
+      {entries.map((entry) => <li key={entry.id}>
+        <span className="workspace-timeline-marker"><WorkspaceIcon name={entry.kind === "task.created" ? "plus" : "history"} size={15} /></span>
+        <p className="font-semibold">{events[entry.kind] ?? "Task activity"}{entry.acceptedVersion !== null && ` · Version ${entry.acceptedVersion}`}</p>
+        <p className="text-sm text-stone-600">{entry.actor?.displayName ?? (entry.actorKind === "system" ? "System" : "Unavailable actor")} · <time dateTime={entry.occurredAt}>{localTimestamp(entry.occurredAt)}</time></p>
+        <dl className="workspace-activity-changes">
+          {Object.entries(fields).filter(([field]) => Object.hasOwn(entry.delta, field)).map(([field, label]) => {
             const change = entry.delta[field];
             const pair = change !== null && typeof change === "object" ? change as Record<string, unknown> : null;
-            return <div key={field}><dt className="font-medium">{field}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{pair && Object.hasOwn(pair, "old") ? `${value(pair.old)} → ${value(pair.new)}` : value(pair && Object.hasOwn(pair, "new") ? pair.new : change)}</dd></div>;
+            return <div key={field}><dt>{label}</dt><dd>{pair && Object.hasOwn(pair, "old") ? `${value(pair.old, field)} → ${value(pair.new, field)}` : value(pair && Object.hasOwn(pair, "new") ? pair.new : change, field)}</dd></div>;
           })}
         </dl>
       </li>)}
     </ol>
     {loading && <Notice>Loading activity…</Notice>}
-    {error && <><Notice error>Could not load activity history.</Notice><button type="button" className="underline" onClick={() => load(request.cursor)}>Retry activity</button></>}
+    {error && <><Notice error>Could not load activity history.</Notice><button type="button" className="workspace-header-button" onClick={() => load(request.cursor)}>Retry activity</button></>}
     {!loading && !error && entries.length === 0 && <Notice>No activity yet.</Notice>}
-    {!loading && !error && cursor && <button type="button" className="underline" onClick={() => load(cursor)}>Load more activity</button>}
+    {!loading && !error && cursor && <button type="button" className="workspace-header-button" onClick={() => load(cursor)}>Load more activity</button>}
   </section>;
 }

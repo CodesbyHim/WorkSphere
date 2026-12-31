@@ -136,7 +136,7 @@ export function RosterRemoval({ team, row, actions, close, completed }: {
       () => completed(`${name} was removed from the team.`),
     );
   }
-  return <dialog ref={dialog} aria-labelledby={titleId} className="m-auto w-[min(90vw,30rem)] rounded-xl p-6 backdrop:bg-stone-900/40"
+  return <dialog ref={dialog} aria-labelledby={titleId} className="workspace-dialog"
     onCancel={event => { event.preventDefault(); if (!actions.busy) close(); }}>
     <form onSubmit={submit} className="space-y-4">
       <h2 id={titleId} className="text-lg font-semibold">Remove team member</h2>
@@ -144,7 +144,7 @@ export function RosterRemoval({ team, row, actions, close, completed }: {
       {actions.error && <p role="alert" className="text-sm text-red-700">{actions.error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={adminButton} disabled={actions.busy} onClick={close}>Cancel</button>
-        <button type="submit" className={adminPrimary} disabled={actions.busy}>Confirm removal</button>
+        <button type="submit" className="workspace-destructive-action disabled:opacity-50" disabled={actions.busy}>Confirm removal</button>
       </div>
     </form>
   </dialog>;

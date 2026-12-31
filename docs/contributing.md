@@ -31,7 +31,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs on PRs targeting `main` and 
 | Frontend | `npm.cmd run lint:web`, `npm.cmd run typecheck:web`, `npm.cmd run test:web`, `npm.cmd run build:web` |
 | Express | `npm.cmd run lint:api`, `npm.cmd run typecheck:api`, `npm.cmd run test:api`, `node tests/e2e/run.mjs --integration`, `npm.cmd run build:api` |
 
-For **Python**, first [set up the Python 3.11 environment](../README.md#run-analytics-locally) through the dependency installation step. Then run the following from `services/analytics`.
+For **Python**, first [set up the Python 3.11 environment](local-development.md#run-analytics-locally) through the dependency installation step. Then run the following from `services/analytics`.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip check

@@ -3,16 +3,21 @@ import { expect, test } from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
-test("registers through Mailpit and signs in normally", async ({ page }) => {
+test("registers through Mailpit, onboards, and changes the account password", async ({ page, browser, baseURL }, testInfo) => {
   const inbox = process.env.E2E_MAILPIT_HTTP_URL;
   const password = process.env.E2E_PASSWORD;
   if (!inbox || !password) throw new Error("Disposable registration fixtures are required.");
   const email = `registration-${randomUUID()}@example.test`;
 
   await page.goto("/login");
-  await page.getByRole("link", { name: "Create an account" }).click();
+  await expect(page.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/register");
+  await page.goto("/");
+  const getStarted = page.getByRole("main").getByRole("link", { name: "Get started", exact: true }).first();
+  await expect(getStarted).toHaveAttribute("href", "/register");
+  await getStarted.click();
   const send = page.getByRole("button", { name: "Send verification email" });
   await expect(send).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath("registration.png"), fullPage: true });
   await page.getByLabel("Email").fill(email);
   const intake = page.waitForResponse(res => new URL(res.url()).pathname === "/api/v1/auth/registration/request");
   await send.click();
@@ -62,4 +67,38 @@ test("registers through Mailpit and signs in normally", async ({ page }) => {
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect.poll(async () => (await page.request.get("/api/v1/auth/me")).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Create your first organization" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("first-organization.png"), fullPage: true });
+  await page.getByLabel("Organization name", { exact: true }).fill("Studio Launch");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Getting started progress" })).toHaveAttribute("value", "1");
+
+  const otherSession = await browser.newPage({ baseURL });
+  try {
+    await otherSession.goto("/login");
+    await otherSession.getByLabel("Email", { exact: true }).fill(email);
+    await otherSession.getByLabel("Password", { exact: true }).fill(password);
+    await otherSession.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(otherSession.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
+
+    await page.goto("/api/workspace/account");
+    const replacement = randomUUID();
+    await page.getByLabel("Current password", { exact: true }).fill(password);
+    await page.getByLabel("New password", { exact: true }).fill(replacement);
+    await page.getByLabel("Confirm new password", { exact: true }).fill(replacement);
+    await page.getByRole("button", { name: "Change password", exact: true }).click();
+    await expect(page).toHaveURL(/\/login(?:\?|$)/);
+    expect((await otherSession.request.get("/api/v1/auth/me")).status()).toBe(401);
+
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Email or password is incorrect." })).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill(replacement);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Studio Launch" })).toBeVisible();
+  } finally {
+    await otherSession.close();
+  }
 });

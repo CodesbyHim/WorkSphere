@@ -69,7 +69,7 @@ it("keeps upload failures retryable and hides write controls from read-only role
   const input = screen.getByLabelText<HTMLInputElement>("Choose a file");
   const file = new File(["a,b\n"], "retry.csv", { type: "text/csv" });
   fireEvent.change(input, { target: { files: [file] } });
-  expect((await screen.findByRole("alert")).textContent).toMatch(/request failed/);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/storage is temporarily unavailable/);
   expect(input.value).toBe("");
   fireEvent.change(input, { target: { files: [file] } });
   await screen.findByText("Attachment uploaded.");

@@ -1,5 +1,9 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
+import { WorkspaceBadge, WorkspaceTableCell } from "./workspace-primitives";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +26,7 @@ const invitationForm = z.object({
 
 export function OrganizationInvitations({ organizationId }: { organizationId: string }) {
   return <section className={`${adminPanel} space-y-5`}>
-    <h1 className="text-2xl font-semibold">Organization invitations</h1>
+    <h1 className="workspace-title">Organization invitations</h1>
     <OwnerAdministration organizationId={organizationId}>{organization => (
       <InvitationDirectory key={organization.id} organizationId={organization.id} name={organization.name} />
     )}</OwnerAdministration>
@@ -187,24 +191,24 @@ function InvitationDirectory({ organizationId, name }: { organizationId: string;
       <button type="button" className={adminButton} onClick={() => void invitations.refetch()}>Try again</button>
     </div>}
     {invitations.isSuccess && rows.length === 0 && <p role="status">No invitations on this page.</p>}
-    {rows.length > 0 && <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Invitation directory">
-      <table className="w-full min-w-[44rem] text-left text-sm">
-        <thead className="border-b border-stone-200 bg-stone-50">
-          <tr>{["Recipient", "Role", "Sponsor", "Created", "Expires", "Status", "Actions"].map(label =>
-            <th scope="col" key={label} className="p-3">{label}</th>)}</tr>
+    {rows.length > 0 && <div className="workspace-directory-table" role="region" aria-label="Invitation directory">
+      <table role="table" className="workspace-data-table">
+        <thead role="rowgroup">
+          <tr role="row">{["Recipient", "Role", "Sponsor", "Created", "Expires", "Status", "Actions"].map(label =>
+            <th scope="col" role="columnheader" key={label}>{label}</th>)}</tr>
         </thead>
-        <tbody>{rows.map(row => <tr key={row.id} className="border-b border-stone-200">
-          <th scope="row" className="break-all p-3 font-medium">{row.normalizedEmail}</th>
-          <td className="p-3 capitalize">{row.offeredRole}</td>
-          <td className="p-3">{row.sponsor.displayName}</td>
-          <td className="p-3"><time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time></td>
-          <td className="p-3"><time dateTime={row.expiresAt}>{new Date(row.expiresAt).toLocaleString()}</time></td>
-          <td className="p-3"><span className="capitalize">{row.state}</span>
+        <tbody role="rowgroup">{rows.map(row => <tr key={row.id} role="row">
+          <th scope="row" role="rowheader" translate="no">{row.normalizedEmail}</th>
+          <WorkspaceTableCell label="Role"><span className="capitalize">{row.offeredRole}</span></WorkspaceTableCell>
+          <WorkspaceTableCell label="Sponsor">{row.sponsor.displayName}</WorkspaceTableCell>
+          <WorkspaceTableCell label="Created"><time dateTime={row.createdAt}>{localTimestamp(row.createdAt)}</time></WorkspaceTableCell>
+          <WorkspaceTableCell label="Expires"><time dateTime={row.expiresAt}>{localTimestamp(row.expiresAt)}</time></WorkspaceTableCell>
+          <WorkspaceTableCell label="Status"><WorkspaceBadge tone={row.state === "accepted" ? "success" : row.state === "pending" ? "warning" : "neutral"}><span className="capitalize">{row.state}</span></WorkspaceBadge>
             <span className="block text-xs text-stone-600">{row.emailDeliveryStatus
-              ? deliveryLabels[row.emailDeliveryStatus] : "No email delivery record"}</span></td>
-          <td className="p-3">{row.state === "pending" &&
-            <button type="button" className={adminButton} disabled={busy} aria-label={`Revoke invitation for ${row.normalizedEmail}`}
-              onClick={() => void write("DELETE", undefined, row)}>Revoke</button>}</td>
+              ? deliveryLabels[row.emailDeliveryStatus] : "No email delivery record"}</span></WorkspaceTableCell>
+          <WorkspaceTableCell label="Actions" actions>{row.state === "pending" ?
+            <button type="button" className="workspace-text-button workspace-danger disabled:opacity-50" disabled={busy} aria-label={`Revoke invitation for ${row.normalizedEmail}`}
+              onClick={() => void write("DELETE", undefined, row)}>Revoke</button> : <span className="text-stone-600">None</span>}</WorkspaceTableCell>
         </tr>)}</tbody>
       </table>
     </div>}

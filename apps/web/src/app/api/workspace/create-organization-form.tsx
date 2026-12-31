@@ -129,11 +129,11 @@ export function CreateOrganizationForm({ onCreated, first = false, displayName }
     }
   }
 
-  return <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-    <h1 className="text-xl font-semibold">{first ? "Create your first organization" : "Create an organization"}</h1>
-    {first && displayName && <p className="mt-2 break-words">Welcome, {displayName}.</p>}
-    <p className="mt-1 text-sm text-stone-600">An organization is where your team manages projects and tasks. You?ll be the owner.</p>
-    <form noValidate onSubmit={submit} className="mt-4 max-w-xl space-y-3">
+  return <section className="workspace-panel workspace-setup-form">
+    <h1>{first ? "Create your first organization" : "Create an organization"}</h1>
+    {first && displayName && <p className="mt-3 font-medium">Welcome, {displayName}.</p>}
+    <p className="mt-1 text-stone-600">This is where your team will manage its projects and tasks. You’ll be the organization owner.</p>
+    <form noValidate onSubmit={submit} className="mt-6 max-w-xl space-y-4">
       <div>
         <label htmlFor="organization-name" className="block text-sm font-medium">Organization name</label>
         <input id="organization-name" {...register("name")} required readOnly={isSubmitting}
@@ -150,7 +150,7 @@ export function CreateOrganizationForm({ onCreated, first = false, displayName }
         {errors.slug?.message && <p role="alert" className="mt-1 text-sm text-red-700">{errors.slug.message}</p>}
       </div>
       {errors.root?.server?.message && <p role="alert" className="text-sm text-red-700">{errors.root.server.message}</p>}
-      <button type="submit" disabled={isSubmitting} className="rounded-lg bg-stone-900 px-4 py-2 font-medium text-white disabled:opacity-60">
+      <button type="submit" disabled={isSubmitting} className="workspace-primary-action disabled:cursor-default disabled:opacity-60">
         {isSubmitting ? "Creating…" : "Create organization"}
       </button>
       {succeeded && <p role="status" className="text-sm text-teal-800">Organization created. You can select it from the organization menu.</p>}

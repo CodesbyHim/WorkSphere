@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiRequest, ApiError } from "@/lib/auth-client";
-import { Notice } from "./workspace-ui";
+import { Notice } from "./workspace-notice";
+import { workLabel } from "./workspace-primitives";
 import type { WorkspaceRole } from "./workspace-context";
 
 const statuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "BLOCKED"] as const;
 type Status = typeof statuses[number];
 type Rule = { id: string; projectId: string; fromStatus: Status; toStatus: Status; recipientPolicy: "assignee"; enabled: boolean; createdAt: string; updatedAt: string };
-const label = (status: string) => status.replaceAll("_", " ");
-const action = "rounded-lg bg-teal-800 px-4 py-2 font-medium text-white disabled:opacity-50";
+const action = "workspace-primary-action disabled:opacity-50";
 
 export function WorkflowRules({ organizationId, projectId, role }: { organizationId: string; projectId: string; role: WorkspaceRole | null }) {
   const base = `organizations/${organizationId}/projects/${projectId}/workflow-rules`;
@@ -57,21 +57,21 @@ export function WorkflowRules({ organizationId, projectId, role }: { organizatio
     try { const { rule: saved } = await apiRequest<{ rule: Rule }>(`${base}/${rule.id}`, "PATCH", changes); setRules(old => old.map(item => item.id === saved.id ? saved : item)); setEditing(null); }
     catch (cause) { setError(failure(cause)); } finally { setBusy(false); }
   }
-  return <section aria-labelledby="workflow-title" className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
-    <div><h2 id="workflow-title" className="text-xl font-semibold">Workflow rules</h2><p className="mt-1 text-sm text-stone-600">Matching status changes notify the eligible task assignee.</p></div>
+  return <section aria-labelledby="workflow-title" className="workspace-surface space-y-4">
+    <div><h2 id="workflow-title" className="workspace-section-title">Workflow rules</h2><p className="mt-1 text-sm text-stone-600">Matching status changes notify the eligible task assignee.</p></div>
     {error && <><Notice error>{error}</Notice><button type="button" className="text-teal-800 underline" onClick={() => void load()}>Retry rules</button></>}
     {loading && <Notice>Loading workflow rules…</Notice>}
     {!loading && !error && rules.length === 0 && <Notice>No workflow rules yet.</Notice>}
     {!denied && <ul className="divide-y divide-stone-200">{rules.map(rule => <li key={rule.id} className="space-y-2 py-3">
-      <p className="font-medium">{label(rule.fromStatus)} → {label(rule.toStatus)} <span className="text-sm font-normal text-stone-600">· {rule.enabled ? "Enabled" : "Disabled"} · Assignee</span></p>
+      <p className="font-medium">{workLabel(rule.fromStatus)} → {workLabel(rule.toStatus)} <span className="text-sm font-normal text-stone-600">· {rule.enabled ? "Enabled" : "Disabled"} · Assignee</span></p>
       {canWrite && <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} className="text-teal-800 underline" onClick={() => { setEditing(rule.id); setFrom(rule.fromStatus); setTo(rule.toStatus); setEnabled(rule.enabled); }}>Edit rule</button>
         <button type="button" disabled={busy} className="text-teal-800 underline" onClick={() => void update(rule, { enabled: !rule.enabled })}>{rule.enabled ? "Disable" : "Enable"} rule</button></div>}
-      {canWrite && editing === rule.id && <form onSubmit={event => { event.preventDefault(); void update(rule, { fromStatus, toStatus, enabled }); }} className="flex flex-wrap items-end gap-3"><StatusSelect title="From status" value={fromStatus} set={setFrom}/><StatusSelect title="To status" value={toStatus} set={setTo}/><label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>Enabled</label><button disabled={busy} className={action}>Save rule</button><button type="button" onClick={() => setEditing(null)}>Cancel</button></form>}
+      {canWrite && editing === rule.id && <form onSubmit={event => { event.preventDefault(); void update(rule, { fromStatus, toStatus, enabled }); }} className="workspace-rule-fields"><StatusSelect title="From status" value={fromStatus} set={setFrom}/><StatusSelect title="To status" value={toStatus} set={setTo}/><label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>Enabled</label><button disabled={busy} className={action}>Save rule</button><button type="button" onClick={() => setEditing(null)}>Cancel</button></form>}
     </li>)}</ul>}
     {cursor && <button type="button" disabled={loading} className="text-teal-800 underline" onClick={() => void load(cursor)}>Load more rules</button>}
-    {canWrite && !denied && <form onSubmit={create} className="flex flex-wrap items-end gap-3 border-t border-stone-200 pt-4"><StatusSelect title="New from status" value={fromStatus} set={setFrom}/><StatusSelect title="New to status" value={toStatus} set={setTo}/><label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>Enabled</label><button disabled={busy} className={action}>Create rule</button></form>}
+    {canWrite && !denied && <form onSubmit={create} className="workspace-rule-fields border-t border-stone-200 pt-4"><StatusSelect title="New from status" value={fromStatus} set={setFrom}/><StatusSelect title="New to status" value={toStatus} set={setTo}/><label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)}/>Enabled</label><button disabled={busy} className={action}>Create rule</button></form>}
   </section>;
 }
 function StatusSelect({ title, value, set }: { title: string; value: Status; set: (value: Status) => void }) {
-  return <label className="text-sm">{title}<select aria-label={title} value={value} onChange={event => set(event.target.value as Status)} className="mt-1 block rounded-lg border border-stone-300 bg-white px-3 py-2">{statuses.map(status => <option key={status} value={status}>{label(status)}</option>)}</select></label>;
+  return <label className="text-sm">{title}<select aria-label={title} value={value} onChange={event => set(event.target.value as Status)} className="workspace-input">{statuses.map(status => <option key={status} value={status}>{workLabel(status)}</option>)}</select></label>;
 }

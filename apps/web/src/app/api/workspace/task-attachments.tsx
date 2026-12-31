@@ -1,5 +1,9 @@
 "use client";
 
+import { localTimestamp } from "./work-dates";
+
+import { WorkspaceIcon } from "./workspace-primitives";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, apiRequest, apiUpload } from "@/lib/auth-client";
@@ -18,6 +22,7 @@ const allowed = new Map<string, string>([
 const formatSize = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
   ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 const message = (error: unknown) => error instanceof ApiError && error.status === 413 ? "Files must be 10 MiB or smaller."
+  : error instanceof ApiError && error.code === "STORAGE_UNAVAILABLE" ? "Attachment storage is temporarily unavailable. Try again."
   : isAccessError(error) ? "You do not have permission to manage or view these attachments."
   : error instanceof ApiError && [400, 415, 422].includes(error.status) ? "The file type or file contents are not supported."
     : error instanceof ApiError && error.status === 429 ? "Uploads are busy. Wait briefly and try again."
@@ -101,31 +106,33 @@ export function TaskAttachments({ base, taskId, membership }: {
   }
 
   return <section className={workPanel} aria-labelledby="attachments-title">
-    <h2 id="attachments-title" className="text-xl font-semibold">Attachments</h2>
-    {canWrite && <div className="flex flex-wrap items-end gap-3">
-      <label className="min-w-0 flex-1 text-sm font-medium">Choose a file
-        <input ref={input} type="file" className={workInput} disabled={busy}
+    <h2 id="attachments-title" className="workspace-section-title">Attachments</h2>
+    {canWrite && <div className="workspace-attachment-upload">
+      <label className="block min-w-0 text-sm font-medium">Choose a file
+        <input aria-describedby="attachment-types" ref={input} type="file" className={workInput} disabled={busy}
           accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.xlsx,.csv"
           onChange={event => void upload(event.currentTarget.files?.[0])} />
       </label>
-      {busy && <span role="status">{busyAction === "upload" ? "Uploading…" : busyAction === "download" ? "Preparing download…" : "Requesting deletion…"}</span>}
-      <p className="basis-full text-sm text-stone-600">PNG, JPEG, WebP, PDF, DOCX, XLSX, or CSV · up to 10 MiB. Upload progress is unavailable.</p>
+      <p id="attachment-types" className="text-sm text-stone-600">Uploads when selected. PNG, JPEG, WebP, PDF, DOCX, XLSX, or CSV · up to 10 MiB.</p>
+      {busyAction === "upload" && <progress className="workspace-progress workspace-analytics-progress" aria-label="Uploading attachment" />}
     </div>}
+    {busy && <span role="status">{busyAction === "upload" ? "Uploading…" : busyAction === "download" ? "Preparing download…" : "Requesting deletion…"}</span>}
     {notice && <p role="status" className="text-teal-800">{notice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {denied ? <p role="alert">Attachments are unavailable for your current project access.</p>
       : directory.isPending ? <p role="status">Loading attachments…</p>
-        : directory.isError ? <div><p role="alert">Could not load attachments.</p>
+        : directory.isError ? <div><p role="alert">{directory.error instanceof ApiError && directory.error.code === "STORAGE_UNAVAILABLE" ? "Attachment storage is temporarily unavailable." : "Could not load attachments."}</p>
           <button type="button" className={workButton} onClick={() => void directory.refetch()}>Retry attachments</button></div>
           : !rows.length ? <p role="status">No attachments yet.</p>
             : <ul className="divide-y divide-stone-200">{rows.map(attachment => <li key={attachment.id}
               className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0"><p className="break-all font-medium">{attachment.filename}</p>
-                <p className="text-sm text-stone-600">{formatSize(attachment.sizeBytes)} · {attachment.contentType} · <time dateTime={attachment.createdAt}>{new Date(attachment.createdAt).toLocaleString()}</time></p></div>
-              <div className="flex gap-2"><button type="button" className={workButton} disabled={busy}
-                onClick={() => void download(attachment)}>Download {attachment.filename}</button>
-                {canWrite && <button type="button" className={workButton} disabled={busy}
-                  onClick={() => void remove(attachment)}>Delete {attachment.filename}</button>}</div>
+              <div className="flex min-w-0 items-start gap-2"><span className="workspace-project-symbol"><WorkspaceIcon name="paperclip" /></span>
+                <div className="min-w-0"><p className="break-words font-medium">{attachment.filename}</p>
+                  <p className="text-sm text-stone-600 [overflow-wrap:anywhere]">{formatSize(attachment.sizeBytes)} · {attachment.contentType} · <time dateTime={attachment.createdAt}>{localTimestamp(attachment.createdAt)}</time></p></div></div>
+              <div className="flex flex-wrap gap-2"><button type="button" className={workButton} disabled={busy}
+                aria-label={`Download ${attachment.filename}`} onClick={() => void download(attachment)}>Download</button>
+                {canWrite && <button type="button" className="workspace-text-button workspace-danger disabled:opacity-60" disabled={busy}
+                  aria-label={`Delete ${attachment.filename}`} onClick={() => void remove(attachment)}>Delete</button>}</div>
             </li>)}</ul>}
   </section>;
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ApiError, auth, safeDestination } from "@/lib/auth-client";
+import { AuthFrame, authButton, authInput, authLink } from "../auth-frame";
 
 export function LoginForm({ registrationEnabled = false, recoveryEnabled = false }: {
   registrationEnabled?: boolean; recoveryEnabled?: boolean;
@@ -57,25 +58,20 @@ export function LoginForm({ registrationEnabled = false, recoveryEnabled = false
     }
   }
 
-  return <main className="grid min-h-dvh place-items-center px-5 py-10">
-    <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-7 shadow-sm sm:p-10">
-      <p className="text-2xl font-bold tracking-tight text-teal-800">WorkSphere</p>
-      <h1 className="mt-8 text-3xl font-semibold">Sign in</h1>
-      <p className="mt-2 text-stone-600">Access your workspace.</p>
-      {initializing ? <p role="status" className="mt-8">Checking your session…</p> :
-        <form onSubmit={submit} className="mt-8 space-y-5">
+  return <AuthFrame title="Sign in" description="Pick up where you left off in your workspace.">
+      {initializing ? <p role="status">Checking your session…</p> :
+        <form method="post" onSubmit={submit} className="space-y-4">
           <div><label htmlFor="email" className="block font-medium">Email</label>
-            <input id="email" type="email" autoComplete="username" required maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} className="mt-2 w-full rounded-lg border border-stone-400 px-3 py-2 focus-visible:outline-2 focus-visible:outline-teal-700" /></div>
+            <input id="email" name="email" type="email" autoComplete="username" spellCheck={false} required maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} className={authInput} /></div>
           <div><label htmlFor="password" className="block font-medium">Password</label>
-            <div className="mt-2 flex rounded-lg border border-stone-400 focus-within:outline-2 focus-within:outline-teal-700">
-              <input id="password" type={visible ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} className="min-w-0 flex-1 px-3 py-2 outline-none" />
-              <button type="button" onClick={() => setVisible(!visible)} aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} className="px-3 text-sm font-medium text-teal-800 focus-visible:outline-2 focus-visible:outline-teal-700">{visible ? "Hide" : "Show"}</button>
+            <div className="auth-password">
+              <input id="password" name="password" type={visible ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+              <button type="button" onClick={() => setVisible(value => !value)} aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible}>{visible ? "Hide" : "Show"}</button>
             </div></div>
-          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button type="submit" disabled={busy} className="w-full rounded-lg bg-teal-800 px-4 py-3 font-semibold text-white hover:bg-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60">{busy ? "Signing in…" : "Sign in"}</button>
-          {recoveryEnabled && <Link href="/forgot-password" className="inline-block font-medium text-teal-800 underline">Forgot password?</Link>}
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" disabled={busy} className={`${authButton} w-full`}>{busy ? "Signing in…" : "Sign in"}</button>
+          {recoveryEnabled && <Link href="/forgot-password" className={authLink}>Forgot password?</Link>}
         </form>}
-      {!initializing && registrationEnabled && <Link href="/register" className="mt-5 inline-block font-medium text-teal-800 underline">Create an account</Link>}
-    </div>
-  </main>;
+      {!initializing && registrationEnabled && <Link href="/register" className={authLink}>Create an account</Link>}
+  </AuthFrame>;
 }

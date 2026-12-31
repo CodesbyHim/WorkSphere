@@ -22,7 +22,7 @@ type SettingsValues = z.infer<ReturnType<typeof settingsSchema>>;
 
 export function OrganizationSettings({ organizationId }: { organizationId: string }) {
   return <section className={`${adminPanel} space-y-5`}>
-    <h1 className="text-2xl font-semibold">Organization settings</h1>
+    <h1 className="workspace-title">Organization settings</h1>
     <OwnerAdministration organizationId={organizationId}>{organization => <SettingsForm key={organization.id} organization={organization} />}</OwnerAdministration>
   </section>;
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiRequest, auth } from "@/lib/auth-client";
+import { AuthFrame, authButton, authInput, authLink } from "../../auth-frame";
 
 export function EmailVerification() {
   const token = useRef("");
@@ -60,18 +61,18 @@ export function EmailVerification() {
     }
   }
 
-  const button = "rounded-lg bg-teal-800 px-4 py-2 font-semibold text-white disabled:opacity-60";
-  return <main className="mx-auto max-w-md space-y-4 p-6">
-    <h1 className="text-2xl font-semibold">Verify your email</h1>
-    {state === "ready" && <button className={button} disabled={busy} onClick={() => void submit()}>Verify email</button>}
+  return <AuthFrame title="Verify your email">
+    {state === "loading" && <p role="status">Opening verification link…</p>}
+    {state === "ready" && <><p>Confirm the email address associated with your account.</p>
+      <button type="button" className={authButton} disabled={busy} onClick={() => void submit()}>{busy ? "Verifying…" : "Verify email"}</button></>}
     {state === "signin" && <form method="post" className="space-y-3" onSubmit={submit}>
       <p>Sign in to the account that requested this link.</p>
-      <label className="block">Email <input className="block w-full rounded border p-2" name="email" type="email" autoComplete="username" required /></label>
-      <label className="block">Password <input className="block w-full rounded border p-2" name="password" type="password" autoComplete="current-password" required /></label>
-      <button className={button} disabled={busy}>Sign in</button>
+      <label className="block">Email <input className={authInput} name="email" type="email" autoComplete="username" spellCheck={false} required /></label>
+      <label className="block">Password <input className={authInput} name="password" type="password" autoComplete="current-password" required /></label>
+      <button type="submit" className={authButton} disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>}
-    {state === "done" && <p role="status">Your email is verified. <Link href="/api/workspace/account" className="underline">Return to account settings</Link></p>}
+    {state === "done" && <p role="status">Your email is verified. <Link href="/api/workspace/account" className={authLink}>Return to account settings</Link></p>}
     {state === "invalid" && <p role="status">This verification link is unavailable. Open a current link from your email.</p>}
     {error && <p role="alert">{error}</p>}
-  </main>;
+  </AuthFrame>;
 }

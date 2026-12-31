@@ -6,10 +6,10 @@ import { organizationDetails, type OrganizationDetail } from "./organization-que
 import { useWorkspace } from "./workspace-context";
 import { invalidateWorkspaceQueries, isAccessError, useWorkspaceQuerySession, workspaceKeys, type QuerySession } from "./workspace-query";
 
-export const adminPanel = "rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-8";
-export const adminInput = "mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700";
-export const adminButton = "rounded-lg border border-stone-300 px-3 py-2 font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50";
-export const adminPrimary = "rounded-lg bg-teal-800 px-4 py-2 font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50";
+export const adminPanel = "workspace-surface";
+export const adminInput = "workspace-input";
+export const adminButton = "workspace-header-button disabled:opacity-50";
+export const adminPrimary = "workspace-primary-action disabled:opacity-50";
 
 export async function refreshAdministration(client: QueryClient, session: QuerySession, organizationId: string) {
   await Promise.all([

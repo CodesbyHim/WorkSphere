@@ -92,7 +92,7 @@ it("keeps drafts through activity retry and refreshes history only from accepted
   await screen.findByText("Task saved.");
   await screen.findByText("No activity yet.");
   expect(reads).toBe(3);
-  expect(screen.queryByText("task.updated")).toBeNull();
+  expect(screen.queryByText(/Task updated/)).toBeNull();
 });
 
 beforeEach(() => {

@@ -31,6 +31,8 @@ export function createProjectRoutes(prisma: PrismaClient, sessions: ReturnType<t
     router.get(rosterPath, controllers.listRoster);
     router.get(teamPath + "/eligible-members", controllers.listEligibleMembers);
     router.delete(rosterPath + "/:membershipId", controllers.unenrollMember);
+    router.get("/organizations/:organizationId/dashboard", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, controllers.dashboard);
+    router.get("/organizations/:organizationId/assigned-tasks", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, controllers.assignedTasks);
     router.post("/organizations/:organizationId/projects", controllers.createProject);
     router.get("/organizations/:organizationId/projects", controllers.listProjects);
     router.get("/organizations/:organizationId/projects/administration", (req, res, next) => {

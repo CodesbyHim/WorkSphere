@@ -7,7 +7,7 @@ const project = `/api/workspace/organizations/${id(1)}/projects/${id(61)}`;
 const db = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 1 });
 test.afterAll(async () => { await db.end(); });
 
-test("project rule produces one live inbox notification that can be read and dismissed", async ({ browser }) => {
+test("project rule produces one live inbox notification that can be read and dismissed", async ({ browser }, testInfo) => {
   const ownerContext = await browser.newContext();
   const recipientContext = await browser.newContext();
   try {
@@ -33,7 +33,7 @@ test("project rule produces one live inbox notification that can be read and dis
     await owner.goto(project);
     await expect(owner.getByRole("heading", { name: "Workflow rules" })).toBeVisible();
     await owner.getByRole("button", { name: "Create rule" }).click();
-    await expect(owner.getByText("TODO → IN PROGRESS")).toBeVisible();
+    await expect(owner.getByText("To do → In progress")).toBeVisible();
     await owner.goto(task);
     await owner.getByRole("button", { name: "Edit task" }).click();
     await owner.getByRole("combobox", { name: "Status", exact: true }).selectOption("IN_PROGRESS");
@@ -43,6 +43,14 @@ test("project rule produces one live inbox notification that can be read and dis
     await recipient.getByRole("button", { name: "Notifications (1 unread)" }).click();
     const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByRole("link", { name: "Task status changed" })).toHaveCount(1);
+    await recipient.screenshot({ path: testInfo.outputPath("inbox-desktop.png") });
+    await recipient.setViewportSize({ width: 320, height: 740 });
+    const bounds = await inbox.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(740);
+    await recipient.screenshot({ path: testInfo.outputPath("inbox-320.png") });
     await inbox.getByRole("button", { name: "Mark read" }).click();
     await expect(recipient.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
     await inbox.getByRole("button", { name: "Dismiss" }).click();
@@ -102,7 +110,7 @@ test("revoking a project grant clears an open task and inbox without deleting hi
     await owner.goto(project);
     await owner.getByLabel("New to status").selectOption("BLOCKED");
     await owner.getByRole("button", { name: "Create rule" }).click();
-    await expect(owner.getByText("TODO → BLOCKED")).toBeVisible();
+    await expect(owner.getByText("To do → Blocked")).toBeVisible();
     await recipient.goto(task);
     await expect(recipient.getByRole("heading", { name: "Revocation journey task" })).toBeVisible();
     await owner.goto(task);
@@ -113,6 +121,23 @@ test("revoking a project grant clears an open task and inbox without deleting hi
     await recipient.getByRole("button", { name: "Notifications (1 unread)" }).click();
     const inbox = recipient.getByRole("dialog", { name: "Notifications" });
     await expect(inbox.getByRole("link", { name: "Task status changed" })).toHaveCount(1);
+    const dashboard = await recipientContext.newPage();
+    await dashboard.goto("/api/workspace");
+    const assignments = dashboard.getByRole("region", { name: "Assigned tasks" });
+    const directory = dashboard.getByRole("region", { name: "Your projects" });
+    const search = directory.getByRole("searchbox");
+    const projectLink = directory.getByRole("link", { name: /Fixture cobalt project/ });
+    await expect(assignments.getByRole("link", { name: "Revocation journey task" })).toBeVisible();
+    const searched = dashboard.waitForResponse(response =>
+      new URL(response.url()).searchParams.get("search") === "FIXTURE-1");
+    await search.fill("FIXTURE-1");
+    expect((await searched).status()).toBe(200);
+    await expect(projectLink).toBeVisible();
+    const secondSearch = dashboard.waitForResponse(response =>
+      new URL(response.url()).searchParams.get("search") === "Fixture cobalt");
+    await search.fill("Fixture cobalt");
+    expect((await secondSearch).status()).toBe(200);
+    await expect(projectLink).toBeVisible();
     const revokePath = `/api/v1/organizations/${id(1)}/projects/${id(61)}/grants/${member.rows[0].id}`;
     const revoked = await owner.evaluate(async path => {
       const csrf = document.cookie.split("; ").find(value => value.startsWith("ws_csrf="))?.slice(8) ?? "";
@@ -120,6 +145,22 @@ test("revoking a project grant clears an open task and inbox without deleting hi
           .data.find((row: { memberId: string }) => path.endsWith("/" + row.memberId)).grantedAt }) })).status;
     }, revokePath);
     expect(revoked).toBe(204);
+    await expect(assignments.getByText("You have no assigned tasks.")).toBeVisible();
+    await expect(directory.getByText("No listed projects match your search.")).toBeVisible();
+    await expect(dashboard.getByRole("region", { name: "Assigned work" }).locator("dd").first()).toHaveText("0");
+    // Inspect the old search while its replacement is held at the network boundary.
+    const cachedPath = "**/projects?limit=20&search=FIXTURE-1";
+    let release!: () => void;
+    const hold = new Promise<void>(done => { release = done; });
+    await dashboard.route(cachedPath, async route => { await hold; await route.continue(); });
+    const replacement = dashboard.waitForRequest(cachedPath);
+    try {
+      await search.fill("FIXTURE-1");
+      await replacement;
+      await expect(directory.getByText("Loading authorized projects…")).toBeVisible();
+      await expect(projectLink).toHaveCount(0);
+    } finally { release(); }
+    await expect(directory.getByText("No listed projects match your search.")).toBeVisible();
     await expect(recipient.getByText("This task is no longer available to you.")).toBeVisible();
     await expect(recipient.getByRole("button", { name: "Edit task" })).toHaveCount(0);
     await expect(recipient.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
