@@ -35,7 +35,7 @@ Local/mock verification does not establish hosted release success.
    each host; never copy the workflow's publish token there.
 4. Keep an operator-managed checkout at `/srv/worksphere` on each host, with
    `compose.production.yaml` and the reviewed revision checked out. Configure the
-   protected `.env.staging` or `.env.production` with all required Compose settings,
+   protected `.env.staging`, `.env.production` or `.env.production-fresh` with all required Compose settings,
    including `IMAGE_REGISTRY=ghcr.io/codesbyhim/worksphere/` in lowercase. The release
    script requires that exact SHA for both deployment and rollback, clean tracked
    `infra/` and Compose files, no extra untracked `infra/` files, and main ancestry in
@@ -43,7 +43,8 @@ Local/mock verification does not establish hosted release success.
    revision on each host. Keep `.release-*` history files across checkout changes.
    The target must include this bundle protocol; historical tag-only releases are
    not eligible rollback targets. Provision staging stores and
-   credentials separately; this workflow does not create infrastructure.
+   credentials separately; this workflow does not create infrastructure. For an
+   isolated first production install, select its dedicated project as described below.
 5. Choose a backup retention, destination, recovery objective and restore test.
    Verify a recoverable backup before approving a production deployment that may run
    migrations. Enter a non-secret backup reference in the workflow form. The workflow
@@ -64,6 +65,42 @@ reports with the private residual inventory and current applicability. Reject ne
 applicable or unmitigated findings; do not approve solely because the job completed.
 The earlier conditional residual-risk decision applies only while its assumptions
 and mitigations still hold. No scanner database is downloaded by reading this guide.
+
+## Select the Compose project
+
+Staging uses `worksphere-staging` and `.env.staging`. Production defaults to
+`worksphere-production` and `.env.production` on an existing host with no fresh
+production files. To select an isolated production installation, the deployment
+operator creates `.release-production.project` in `/srv/worksphere` before
+dispatch. Write the exact project name followed by one LF newline. The selector
+must be a regular file owned by the user running the release with mode `0400` or
+`0600`, and should be kept in the operator-managed checkout with the protected
+environment files.
+
+```sh
+cd /srv/worksphere
+umask 077
+printf '%s\n' worksphere-production-fresh > .release-production.project
+```
+
+For that project, prepare a separate protected `.env.production-fresh`, a fresh
+database, and independent project-owned storage. Choose unused loopback ports
+and the approved HTTPS origin. Start only its PostgreSQL and Redis stores using
+`-p worksphere-production-fresh`, the selected env file, and the reviewed Compose
+file. Verify the containers mount `worksphere-production-fresh_postgres_data`
+and `worksphere-production-fresh_redis_data` before preparing the database. The
+release host verifies the live mounts and Compose ownership labels before health
+checks, pulls, migrations, or application changes. It expects standard local
+Compose volumes without custom driver options. Both deploy and rollback enforce
+this check.
+
+An invalid selector, a missing fresh env file, or an absent selector alongside
+fresh configuration or release history stops the release. To explicitly select
+the legacy project where both installations exist, write `worksphere-production`
+in the selector after reviewing that target. Staging keeps its own project even
+when the production selector exists. Use a genuine recovery reference for the
+selected production database and its private files. For a fresh installation,
+verify recovery from a backup of its synthetic baseline.
 
 ## Deployment
 
@@ -110,8 +147,11 @@ with the selected digest. The API receives the same effective setting.
 Readiness waits are bounded at 180 seconds for each Compose start. The functional
 smoke gate requires `/login` to return 200 and an anonymous frontend-proxied
 `/api/v1/auth/me` request to return JSON 401, each with a five-second deadline.
-Only after these checks pass does the script update `.release-staging` or
-`.release-production` (digest environment overrides) and its `.json` manifest.
+Only after these checks pass does the script update `.release-staging`,
+`.release-production` or `.release-production-fresh` (digest environment overrides)
+and its `.json` manifest. Fresh production records include their Compose project
+and use independent history. The reviewed registry artifact keeps its original
+format.
 The `.previous.json` manifest retains the previous distinct healthy release;
 redeploying the same images does not displace that rollback identity.
 
@@ -119,6 +159,7 @@ Include the release overrides in later manual Compose commands:
 
 ```sh
 docker compose --env-file .env.production --env-file .release-production -p worksphere-production -f compose.production.yaml ps
+docker compose --env-file .env.production-fresh --env-file .release-production-fresh -p worksphere-production-fresh -f compose.production.yaml ps
 ```
 
 A failure reports its phase and preserves the last successful release state.
@@ -143,12 +184,15 @@ that previous SHA, `rollback_run_id` pointing to its original successful deploym
 run, and `schema_compatible=true` only after the compatibility review. The bundle
 must match either the host's `.previous.json` (after a successful newer deployment)
 or its last healthy `.json` (after a partial failed deployment). Each host enforces
-its own history; if staging and production histories differ, stop and reconcile them
+its own selected project history; if staging and production histories differ, stop and reconcile them
 before dispatching the joint rollback. A historical commit/tag alone is insufficient. The workflow rehearses the rollback in staging, then requires
 production environment approval. The host script pulls the previous images and
 recreates application containers **without reversing database migrations**. It uses
 the target revision's Compose configuration; operators must restore that checkout
-on both hosts before dispatch. The original successful security/staging evidence
+on both hosts before dispatch. A rollback of the fresh project requires a target
+revision that supports the fresh project selector and its bound history. An ingress
+fallback to a preserved legacy installation uses the unchanged legacy deployment and
+stores under a separate operator procedure. The original successful security/staging evidence
 and all four reports must exist, and the current security approval gate still applies. It
 does not restore deleted data or roll back external provider changes. If schema
 compatibility is uncertain, stop and use the reviewed restore plan instead of

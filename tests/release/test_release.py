@@ -165,7 +165,8 @@ class HostTests(unittest.TestCase):
         shutil.copy(ROOT / "infra/release.py", self.root / "infra/release.py")
         shutil.copy(ROOT / "infra/runtime-verify.cjs", self.root / "infra/runtime-verify.cjs")
         (self.root / "compose.production.yaml").write_text("# mock Compose boundary\n")
-        (self.root / ".env.staging").write_text("IMAGE_REGISTRY=ghcr.io/codesbyhim/worksphere/\n")
+        for target in ("staging", "production"):
+            (self.root / f".env.{target}").write_text("IMAGE_REGISTRY=ghcr.io/codesbyhim/worksphere/\n")
         script = (ROOT / "infra/release-host.sh").read_text().replace("cd /srv/worksphere", f'cd "{self.root.as_posix()}"')
         (self.root / "host.sh").write_text(script, newline="\n")
         self.bash = os.environ.get("BASH_EXE") or shutil.which("bash")
@@ -182,8 +183,53 @@ class HostTests(unittest.TestCase):
 esac
 ''',
             "flock": 'test "${LOCKED:-false}" = false\n',
+            "stat": 'echo "${SELECTOR_MODE:-600}"\n',
             "docker": '''echo "$*" >> "$LOG"
 if [[ -n "${FAIL_AT:-}" && "$*" == *"$FAIL_AT"* ]]; then exit 1; fi
+case "${*: -2}" in
+  '-q postgres'|'-q redis')
+    if [[ "${VOLUME_FAULT:-}" == missing ]]; then exit 0; fi
+    case "$*" in
+      *' -p worksphere-production-fresh '*) prefix=c;;
+      *' -p worksphere-production '*) prefix=d;;
+      *' -p worksphere-staging '*) prefix=b;;
+      *) exit 1;;
+    esac
+    if [[ "${*: -1}" == postgres ]]; then suffix=1; else suffix=2; fi
+    printf '%s0000000000%s\\n' "$prefix" "$suffix"
+    ;;
+esac
+if [[ "$1" == inspect ]]; then
+  case "${*: -1}" in
+    b*) project=worksphere-staging;;
+    c*) project=worksphere-production-fresh;;
+    d*) project=worksphere-production;;
+    *) exit 1;;
+  esac
+  if [[ "${*: -1}" == *1 ]]; then service=postgres; else service=redis; fi
+  volume="${project}_${service}_data"
+  kind=volume
+  writable=true
+  case "${VOLUME_FAULT:-}" in
+    legacy-mount) volume="worksphere-production_${service}_data";;
+    legacy-redis) if [[ "$service" == redis ]]; then volume="worksphere-production_redis_data"; fi;;
+    wrong-container-project) project=worksphere-production;;
+    bind) kind=bind;;
+    read-only) writable=false;;
+  esac
+  echo "$project $service $kind $volume $writable"
+fi
+if [[ "$1 $2" == 'volume inspect' ]]; then
+  volume="${*: -1}"
+  project="${volume%_*_data}"
+  key="${volume#${project}_}"
+  case "${VOLUME_FAULT:-}" in
+    wrong-volume-owner) project=worksphere-production;;
+    wrong-volume-key) key=foreign_data;;
+    custom-volume) echo "$project $key local custom"; exit 0;;
+  esac
+  echo "$project $key local"
+fi
 if [[ "$*" == *"redis-cli --raw PING"* ]]; then echo PONG; fi
 if [[ "$*" == *"up --help"* ]]; then echo '--wait-timeout'; fi
 if [[ "$*" == *"printenv POSTGRES_DB"* ]]; then echo release_test; fi
@@ -197,16 +243,27 @@ if [[ "$*" == *" up "* && "$*" == *"email-worker"* ]]; then echo running > optio
             path.write_text("#!/usr/bin/env bash\n" + body, newline="\n")
             path.chmod(0o755)
 
-    def run_host(self, operation="deploy", integrations="false", compatible="true", candidate=None, **env):
+    def run_host(self, operation="deploy", integrations="false", compatible="true", candidate=None, environment="staging", **env):
         encoded = base64.b64encode(json.dumps(candidate or manifest()).encode()).decode()
         # Set PATH inside Bash so Windows path separators cannot change mock resolution.
         invocation = 'export PATH="$PWD/bin:$PATH"; exec bash host.sh "$@"'
-        return subprocess.run([self.bash, "-c", invocation, "fixture", "staging", SHA, integrations, operation, encoded, compatible],
+        return subprocess.run([self.bash, "-c", invocation, "fixture", environment, SHA, integrations, operation, encoded, compatible],
                               cwd=self.root, env=dict(self.env, **env), text=True, capture_output=True, timeout=20)
 
     def log(self):
         path = self.root / "commands.log"
         return path.read_text() if path.exists() else ""
+
+    def select_fresh_project(self):
+        (self.root / ".release-production.project").write_bytes(b"worksphere-production-fresh\n")
+        shutil.copy(self.root / ".env.production", self.root / ".env.production-fresh")
+
+    def assert_compose_project(self, project, target):
+        compose = [command for command in self.log().splitlines() if command.startswith("compose ")]
+        self.assertTrue(compose)
+        for command in compose:
+            self.assertIn(f" -p {project} -f compose.production.yaml ", command)
+            self.assertTrue(command.startswith(f"compose --env-file .env.{target} --env-file .release-{target}."))
 
     def test_deploy_disables_existing_workers_and_records_after_smoke(self):
         (self.root / "optional").write_text("running")
@@ -220,6 +277,105 @@ if [[ "$*" == *" up "* && "$*" == *"email-worker"* ]]; then echo running > optio
         self.assertLess(log.index(" stop -t 60 "), log.index(" up -d "))
         self.assertIn("--wait-timeout 180", log)
         self.assertNotIn("down", log)
+        self.assert_compose_project("worksphere-staging", "staging")
+
+    def test_default_production_keeps_legacy_compose_project_and_history_format(self):
+        (self.root / ".release-production.previous.json").write_text(json.dumps(manifest()))
+        result = self.run_host(environment="production", operation="rollback",
+                               COMPOSE_PROJECT_NAME="worksphere-production-fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_compose_project("worksphere-production", "production")
+        self.assertEqual(json.loads((self.root / ".release-production.json").read_text()), manifest())
+
+    def test_fresh_deploy_and_rollback_use_only_selected_project_and_history(self):
+        self.select_fresh_project()
+        legacy = self.root / ".release-production.json"
+        legacy.write_text(json.dumps(manifest()))
+        legacy_override = self.root / ".release-production"
+        legacy_override.write_text("legacy\n")
+        result = self.run_host(environment="production", integrations="true",
+                               COMPOSE_PROJECT_NAME="worksphere-production")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_compose_project("worksphere-production-fresh", "production-fresh")
+        fresh_state = self.root / ".release-production-fresh.json"
+        self.assertEqual(json.loads(fresh_state.read_text()),
+                         dict(manifest(), compose_project="worksphere-production-fresh"))
+        self.assertEqual(json.loads(legacy.read_text()), manifest())
+        self.assertEqual(legacy_override.read_text(), "legacy\n")
+        self.assertIn(" run --rm --no-deps migrate", self.log())
+        (self.root / "commands.log").unlink()
+        result = self.run_host(environment="production", operation="rollback")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_compose_project("worksphere-production-fresh", "production-fresh")
+        self.assertNotIn(" run --rm --no-deps migrate", self.log())
+
+    def test_invalid_selector_fails_before_docker(self):
+        path = self.root / ".release-production.project"
+        for value in (b"", b"worksphere-staging\n", b"worksphere-production-fresh \n",
+                      b"worksphere-production-fresh\nworksphere-production\n", b"../production\n"):
+            with self.subTest(value=value):
+                path.write_bytes(value)
+                result = self.run_host(environment="production")
+                self.assertIn("Invalid production Compose project selection", result.stderr)
+                self.assertEqual(self.log(), "")
+        self.select_fresh_project()
+        result = self.run_host(environment="production", SELECTOR_MODE="664")
+        self.assertIn("mode 0400 or 0600", result.stderr)
+        self.assertEqual(self.log(), "")
+
+    def test_missing_fresh_config_or_selector_does_not_fall_back(self):
+        self.select_fresh_project()
+        (self.root / ".env.production-fresh").unlink()
+        result = self.run_host(environment="production")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log(), "")
+        self.select_fresh_project()
+        (self.root / ".release-production.project").unlink()
+        result = self.run_host(environment="production")
+        self.assertIn("Explicit production project selection is required", result.stderr)
+        self.assertEqual(self.log(), "")
+
+    def test_fresh_config_cannot_alias_legacy_environment_file(self):
+        self.select_fresh_project()
+        config = self.root / ".env.production-fresh"
+        config.unlink()
+        os.link(self.root / ".env.production", config)
+        result = self.run_host(environment="production")
+        self.assertIn("Fresh production requires its own environment file", result.stderr)
+        self.assertEqual(self.log(), "")
+
+    def test_fresh_selection_leaves_staging_and_explicit_legacy_selection_available(self):
+        self.select_fresh_project()
+        result = self.run_host()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_compose_project("worksphere-staging", "staging")
+        (self.root / "commands.log").unlink()
+        (self.root / ".release-production.project").write_bytes(b"worksphere-production\n")
+        result = self.run_host(environment="production")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_compose_project("worksphere-production", "production")
+
+    def test_fresh_rollback_rejects_legacy_history_even_if_copied(self):
+        self.select_fresh_project()
+        legacy = self.root / ".release-production.json"
+        legacy.write_text(json.dumps(manifest()))
+        result = self.run_host(environment="production", operation="rollback")
+        self.assertIn("no verified host history", result.stderr)
+        shutil.copy(legacy, self.root / ".release-production-fresh.previous.json")
+        result = self.run_host(environment="production", operation="rollback")
+        self.assertIn("different Compose project or has no project binding", result.stderr)
+        self.assertNotIn("compose ", self.log())
+
+    def test_fresh_project_rejects_missing_or_foreign_stores_before_health_and_migrations(self):
+        self.select_fresh_project()
+        for fault in ("missing", "legacy-mount", "legacy-redis", "wrong-container-project", "bind", "read-only",
+                      "wrong-volume-owner", "wrong-volume-key", "custom-volume"):
+            with self.subTest(fault=fault):
+                result = self.run_host(environment="production", VOLUME_FAULT=fault)
+                self.assertIn("missing its expected Compose-managed data volume", result.stderr)
+                self.assertNotIn("pg_isready", self.log())
+                self.assertNotIn("pull web", self.log())
+                self.assertFalse((self.root / ".release-production-fresh.json").exists())
 
     def test_enables_workers(self):
         result = self.run_host(integrations="true")

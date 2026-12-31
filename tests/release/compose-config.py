@@ -19,28 +19,41 @@ values = {
 }
 environment = {k: v for k, v in os.environ.items() if k not in values and k not in {
     "WEB_IMAGE", "API_IMAGE", "ANALYTICS_IMAGE", "MIGRATE_IMAGE", "INTEGRATIONS_ENABLED"}}
+
+
+def resolve_project(env_file, overrides, project):
+    command = ["docker", "compose", "--env-file", str(env_file), "--env-file", str(overrides),
+               "-p", project, "-f", str(ROOT / "compose.production.yaml"),
+               "--profile", "integrations", "--profile", "tools", "config", "--format", "json"]
+    result = subprocess.run(command, cwd=ROOT, env=environment, text=True, capture_output=True, check=True, timeout=30)
+    model = json.loads(result.stdout)
+    assert model["name"] == project
+    for service, destination in (("postgres", "/var/lib/postgresql/data"), ("redis", "/data")):
+        volume = f"{service}_data"
+        assert model["volumes"][volume]["name"] == f"{project}_{volume}"
+        mount, = model["services"][service]["volumes"]
+        assert (mount["type"], mount["source"], mount["target"]) == ("volume", volume, destination)
+    return model["services"]
+
+
 with tempfile.TemporaryDirectory(prefix="worksphere-release-config-") as directory:
     env_file = Path(directory) / "synthetic.env"
     env_file.write_text("\n".join(f"{k}={v}" for k, v in values.items()) + "\n")
     overrides = Path(directory) / "release.env"
-    command = ["docker", "compose", "--env-file", str(env_file), "--env-file", str(overrides),
-               "-p", "worksphere-release-config", "-f", str(ROOT / "compose.production.yaml"),
-               "--profile", "integrations", "--profile", "tools", "config", "--format", "json"]
-    for enabled in ("true", "false"):
+    for project, enabled in (("worksphere-staging", "true"), ("worksphere-production-fresh", "false")):
         refs = {name: f"ghcr.io/codesbyhim/worksphere/worksphere-{name}@sha256:" + str(i) * 64
                 for i, name in enumerate(("web", "api", "analytics", "migrate"))}
         overrides.write_text("\n".join(f"{name.upper()}_IMAGE={ref}" for name, ref in refs.items())
                              + f"\nINTEGRATIONS_ENABLED={enabled}\n")
-        result = subprocess.run(command, cwd=ROOT, env=environment, text=True, capture_output=True, check=True, timeout=30)
-        services = json.loads(result.stdout)["services"]
+        services = resolve_project(env_file, overrides, project)
         for name, ref in refs.items():
             assert services[name]["image"] == ref, name
         for name in CORE:
             assert services[name]["image"] == refs["api"], name
         for name in ("api", "email-worker", "webhook-worker", "attachment-worker"):
             assert services[name]["environment"]["INTEGRATIONS_ENABLED"] == enabled, name
-        print(f"PASS: all four digest references, all workers and integration toggle={enabled}")
+        print(f"PASS: {project} uses its own volumes, all four digests and integration toggle={enabled}")
     overrides.write_text("")
-    result = subprocess.run(command, cwd=ROOT, env=environment, text=True, capture_output=True, check=True, timeout=30)
-    assert json.loads(result.stdout)["services"]["api"]["image"] == "ghcr.io/codesbyhim/worksphere/worksphere-api:synthetic"
-    print("PASS: manual tag configuration remains valid")
+    services = resolve_project(env_file, overrides, "worksphere-production")
+    assert services["api"]["image"] == "ghcr.io/codesbyhim/worksphere/worksphere-api:synthetic"
+    print("PASS: default production volume names and manual tag configuration remain valid")
